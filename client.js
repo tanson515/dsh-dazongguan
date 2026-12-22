@@ -138,6 +138,16 @@ window.__ModuleLoader__.load({
       const updateTask = async (t, patch) => { try { await rpc('tasks.save', { task: { ...t, ...patch } }); await load() } catch (e) { setNotice(String(e && e.message ? e.message : e)) } }
       const removeTask = async (id) => { try { await rpc('tasks.remove', { id }); await load() } catch (e) { setNotice(String(e && e.message ? e.message : e)) } }
       const setInsightStatus = async (id, status) => { try { await rpc('insight.setStatus', { id, status }); await load() } catch (e) { setNotice(String(e && e.message ? e.message : e)) } }
+      const setInsightRange = async (v) => {
+        setBusy(true); setNotice('')
+        try {
+          await rpc('settings.save', { patch: { analysisRange: v } })
+          await load()
+          const r = await rpc('run', { triggerId: 'E5' })
+          setNotice(`洞察范围已改为「${v}」，${r.summary || ''}`)
+          await load()
+        } catch (e) { setNotice(String(e && e.message ? e.message : e)) } finally { setBusy(false) }
+      }
 
       const save = async () => {
         if (!form) return
@@ -156,7 +166,7 @@ window.__ModuleLoader__.load({
             },
             channels: { sessionId: form.sessionId || '', notifyWebhook: form.notifyWebhook || '', imWebhook: form.imWebhook || '', newSessionCwd: form.newSessionCwd || '' },
             levels: { L0: form.l0, L1: form.l1, L2: form.l2, L3: form.l3, L4: form.l4 },
-            analysisRange: form.analysisRange, defaultAction: form.defaultAction,
+            defaultAction: form.defaultAction,
             sync: { enabled: !!form.syncEnabled, url: form.syncUrl || '', user: form.syncUser || '', intervalMinutes: Number(form.syncInterval) || 5 },
           }
           if (form.mailPass) patch.sources.mail.pass = form.mailPass
@@ -292,6 +302,8 @@ window.__ModuleLoader__.load({
             h('div', { style: { ...S.h2 } }, `${label}（${list.length}）`),
             list.length ? list.map((t) => h('div', { key: t.id, style: { ...S.row, padding: '3px 0' } },
               h('span', { style: { flex: 1 } }, t.title, t.nextStep ? h('span', { style: S.hint }, ` → ${t.nextStep}`) : null),
+              t.source === 'insight' ? h('span', { style: S.badge }, T('来自行为洞察', 'from insight')) : null,
+              t.agent ? h('span', { style: S.hint }, t.agent) : null,
               h('select', { style: { ...S.input, height: 24, fontSize: 12 }, value: t.status, onChange: (e) => updateTask(t, { status: e.target.value }) }, taskCols.map(([v, l]) => h('option', { key: v, value: v }, l))),
               h('button', { style: { ...S.btnGhost, height: 24, fontSize: 12 }, onClick: () => removeTask(t.id) }, '×'))) : h('div', { style: S.hint }, '—'))
         }),
@@ -312,6 +324,11 @@ window.__ModuleLoader__.load({
             h('span', { style: { ...S.hint, marginLeft: 'auto' } }, lg.generatedAt ? `${T('更新', 'Updated')} ${fmtTime(lg.generatedAt)} · ${lg.days || 7} 天 · ${lg.sessionCount || 0} 个会话` : T('还没有分析结果', 'No insight yet')),
             h('button', { style: S.btn, disabled: busy, onClick: () => { void run('E5') } }, busy ? T('开始中…', 'Starting…') : T('运行行为洞察', 'Run insight'))),
           h('div', { style: { ...S.hint, marginTop: 4 } }, T('调研你在用 DSH / opencode / Hermes 干什么：工作台账（继续推进 / 已完成 / 可归档，谁在执行）+ 用户习惯。', 'Researches what you use each agent for: work ledger + habits.')),
+          h('div', { style: { ...S.row, marginTop: 6 } },
+            h('span', { style: S.hint }, T('洞察范围', 'Range')),
+            h('select', { style: { ...S.input, width: 140 }, value: (data.settings && data.settings.analysisRange) || '7d', onChange: (e) => { void setInsightRange(e.target.value) } },
+              [['7d', T('最近 1 周', '1 week')], ['14d', T('最近 2 周', '2 weeks')], ['30d', T('最近 1 个月', '30 days')], ['all', T('全部', 'All')]].map(([v, l]) => h('option', { key: v, value: v }, l))),
+            h('span', { style: S.hint }, T('改完会自动按新范围重跑（新增会话后台逐批摘要，带进度条）', 'Changing it re-runs the insight in the background'))),
           job && job.status === 'running' ? h('div', { style: { marginTop: 8 } },
             h('div', { style: S.hint }, `${jobPhase} · ${job.done || 0}/${job.total || 0}（${jobPct}%）`),
             h('div', { style: { height: 8, borderRadius: 4, background: 'var(--dsw-alias-border-l2)', marginTop: 4, overflow: 'hidden' } },
@@ -357,7 +374,6 @@ window.__ModuleLoader__.load({
           h('div', { style: S.grid },
             field(T('启用 LLM', 'Enable LLM'), h('input', { type: 'checkbox', checked: !!form.llmEnabled, onChange: (e) => set('llmEnabled', e.target.checked) })),
             field(T('每日 token 预算（0=无限）', 'Daily token budget (0=unlimited)'), input(form.llmBudget, (v) => set('llmBudget', v), { type: 'number' })),
-            field(T('分析范围', 'Analysis range'), h('select', { style: S.input, value: form.analysisRange, onChange: (e) => set('analysisRange', e.target.value) }, [['all', T('全部', 'All')], ['30d', T('最近 1 个月', '30 days')], ['14d', T('最近 2 周', '14 days')], ['7d', T('最近 1 周', '7 days')]].map(([v, l]) => h('option', { key: v, value: v }, l)))),
             h('button', { style: S.btnGhost, disabled: busy, onClick: () => { void testLlm() } }, T('测试 LLM', 'Test LLM'))),
           h('div', { style: { ...S.hint, marginTop: 4 } }, `当前模型：${data.llm?.provider || '?'} / ${data.llm?.model || '?'}（默认用 DSH 默认模型）`)),
         h('div', { style: S.card }, h('div', { style: S.h2 }, T('兴趣与来源', 'Interests & sources')),

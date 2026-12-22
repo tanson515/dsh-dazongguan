@@ -106,6 +106,7 @@ assert.ok(text.includes('测试工作项'), 'ledger item rendered')
 assert.ok(text.includes('用户习惯'), 'habits rendered')
 assert.ok(text.includes('习惯用 opencode 做编程'), 'habit statement rendered')
 assert.ok(text.includes('可归档'), 'archive-ready badge rendered')
+assert.ok(text.includes('洞察范围'), 'insight range selector rendered')
 console.log('render ok (ledger):', text.slice(0, 90).replace(/\s+/g, ' '))
 
 await act(async () => { root.unmount() })

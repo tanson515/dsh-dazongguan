@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createStore } from '../lib/store.js'
-import { readDshSessions, groupSessions, groupKeyOf, summarizeSessions, mergeWorkItems, updateHabits, applyHabitUpdates, parseJsonObjects, sessionFingerprint, habitsBrief, rangeDays } from '../lib/insight.js'
+import { readDshSessions, groupSessions, groupKeyOf, summarizeSessions, mergeWorkItems, updateHabits, applyHabitUpdates, parseJsonObjects, sessionFingerprint, habitsBrief, rangeDays, syncTasksFromLedger } from '../lib/insight.js'
 
 let passed = 0
 async function ok(name, fn) { try { await fn(); passed += 1; console.log('ok -', name) } catch (e) { console.error('FAIL -', name, '\n ', e.message); process.exitCode = 1 } }
@@ -133,6 +133,26 @@ await ok('store persists ledger and habits', async () => {
   store.saveLedger({ generatedAt: 5, items: [{ id: 'wi:1', title: 'x', status: 'continue' }], sessions: {} })
   assert.equal(store.loadLedger().items[0].title, 'x')
   assert.equal(store.loadHabits().habits.length, 0)
+})
+
+await ok('syncTasksFromLedger upserts insight tasks (continue→doing, done→done), idempotent, leaves manual tasks', async () => {
+  const ledger = { items: [
+    { id: 'wi:aaa', title: '做游戏', status: 'continue', summary: '摘要', suggestion: '继续', nextSteps: ['下一步'], agents: ['opencode'], roles: ['game-build'], sessionCount: 3 },
+    { id: 'wi:bbb', title: '做完了', status: 'done', summary: '完成', agents: ['dsh'], roles: [], sessionCount: 1 },
+  ] }
+  const r1 = syncTasksFromLedger([{ id: 'task-user', title: '手动任务', status: 'todo' }], ledger, 1000)
+  assert.equal(r1.tasks.length, 3)
+  const a = r1.tasks.find((t) => t.insightId === 'wi:aaa')
+  assert.equal(a.status, 'doing')
+  assert.equal(a.nextStep, '下一步')
+  assert.equal(a.source, 'insight')
+  assert.equal(a.agent, 'opencode · game-build')
+  assert.equal(r1.tasks.find((t) => t.insightId === 'wi:bbb').status, 'done')
+  assert.equal(r1.tasks.find((t) => t.id === 'task-user').status, 'todo')
+  const ledger2 = { items: [{ ...ledger.items[0], status: 'done' }] }
+  const r2 = syncTasksFromLedger(r1.tasks, ledger2, 2000)
+  assert.equal(r2.tasks.filter((t) => t.insightId === 'wi:aaa').length, 1)
+  assert.equal(r2.tasks.find((t) => t.insightId === 'wi:aaa').status, 'done')
 })
 
 fs.rmSync(root, { recursive: true, force: true })
