@@ -28,6 +28,7 @@ const settings = store.loadSettings()
 settings.llm.enabled = false
 settings.channels.sessionId = 'session-bound'
 settings.channels.notifyWebhook = 'http://example.invalid/hook'
+settings.channels.windowsToast = false
 store.saveSettings(settings)
 
 const origFetch = globalThis.fetch

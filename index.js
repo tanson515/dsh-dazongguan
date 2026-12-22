@@ -265,7 +265,8 @@ export function apply(ctx, config = {}) {
         const keywords = Array.isArray(a.keywords) ? a.keywords.map(String).filter(Boolean) : []
         const kind = a.platform ? 'social' : 'watch'
         const cur = store.loadTriggers()
-        const next = sanitizeTrigger({ name: a.name || (keywords.length ? `盯着「${keywords.slice(0, 3).join('、')}」` : '自定义 watch'), kind, params: { keywords, platform: a.platform || '' }, schedule: a.intervalMinutes ? { type: 'interval', minutes: Number(a.intervalMinutes) || 30 } : { type: 'interval', minutes: 30 }, action: ['A0', 'A1', 'A2', 'A3', 'A4'].includes(a.action_) ? a.action_ : 'A0', level: 'L1', enabled: true, builtin: false }, { builtin: false, enabled: true })
+        const defAction = store.loadSettings().defaultAction || 'A0'
+        const next = sanitizeTrigger({ name: a.name || (keywords.length ? `盯着「${keywords.slice(0, 3).join('、')}」` : '自定义 watch'), kind, params: { keywords, platform: a.platform || '' }, schedule: a.intervalMinutes ? { type: 'interval', minutes: Number(a.intervalMinutes) || 30 } : { type: 'interval', minutes: 30 }, action: ['A0', 'A1', 'A2', 'A3', 'A4'].includes(a.action_) ? a.action_ : defAction, level: 'L1', enabled: true, builtin: false }, { builtin: false, enabled: true })
         next.id = `T-${hashId('t', Date.now() + Math.random()).slice(3, 11)}`
         store.saveTriggers([...cur, next])
         return { text: `已创建事件规则 ${next.id}：${next.name}（${next.kind}，动作 ${next.action}）` }
