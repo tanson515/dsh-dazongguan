@@ -1,0 +1,139 @@
+// 行为洞察（v2）：读三个 agent 的会话（含子 agent），LLM 总结「在做什么工作」，
+// 归并成工作项（继续推进 / 已完成 / 可归档），并提炼可变化的「用户习惯」。
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { createStore } from '../lib/store.js'
+import { readDshSessions, groupSessions, groupKeyOf, summarizeSessions, mergeWorkItems, updateHabits, applyHabitUpdates, parseJsonObjects, sessionFingerprint, habitsBrief, rangeDays } from '../lib/insight.js'
+
+let passed = 0
+async function ok(name, fn) { try { await fn(); passed += 1; console.log('ok -', name) } catch (e) { console.error('FAIL -', name, '\n ', e.message); process.exitCode = 1 } }
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-insight-'))
+const sd = path.join(root, 'ws1', 'session-test-1')
+fs.mkdirSync(sd, { recursive: true })
+const lines = [
+  { type: 'session', id: 'session-test-1', cwd: 'D:\\proj', createdAt: 1000, agentPreset: 'cordis', delegationDepth: 1 },
+  { type: 'session/title', data: { title: '测试会话' } },
+  { type: 'user/message', data: { source: { kind: 'schedule' }, content: [{ type: 'text', text: '系统注入' }] } },
+  { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '帮我修 bug' }] } },
+  { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '修好了' }] } } },
+]
+fs.writeFileSync(path.join(sd, 'session.v4.jsonl'), lines.map((l) => JSON.stringify(l)).join('\n'))
+
+await ok('readDshSessions reads user text, assistant reply, preset role and sub-agent flag', async () => {
+  const got = readDshSessions({ root, days: 3650 })
+  assert.equal(got.length, 1)
+  assert.equal(got[0].title, '测试会话')
+  assert.equal(got[0].userCount, 1)
+  assert.equal(got[0].userTexts[0], '帮我修 bug')
+  assert.equal(got[0].lastAssistant, '修好了')
+  assert.equal(got[0].key, 'dsh:session-test-1')
+  assert.equal(got[0].role, 'cordis')
+  assert.equal(got[0].isSub, true)
+})
+
+await ok('groupSessions collapses sessions by agent + cwd (one job, many sessions)', async () => {
+  const sessions = [
+    { key: 'a', agent: 'opencode', id: 'a', cwd: 'D:\\game', title: 't1', updatedAt: 3 },
+    { key: 'b', agent: 'opencode', id: 'b', cwd: 'D:/game/', title: 't2', updatedAt: 2 },
+    { key: 'c', agent: 'dsh', id: 'c', cwd: 'D:/game', title: 't3', updatedAt: 1 },
+  ]
+  const gs = groupSessions(sessions)
+  assert.equal(gs.length, 2)
+  assert.equal(gs.find((g) => g.agent === 'opencode').sessions.length, 2)
+  assert.equal(groupKeyOf(sessions[0]), 'opencode::D:/game')
+})
+
+await ok('parseJsonObjects salvages truncated JSONL output', async () => {
+  const text = '{"key":"a","doing":"x","result":"","state":"continue"}\n{"key":"b","doing":"y","resu'
+  const v = parseJsonObjects(text)
+  assert.equal(v.length, 1)
+  assert.equal(v[0].key, 'a')
+})
+
+await ok('summarizeSessions parses JSONL, caches by fingerprint and handles agent-prefix-less keys', async () => {
+  const sessions = [
+    { key: 'opencode:ses_1', agent: 'opencode', id: 'ses_1', title: '游戏', cwd: 'D:/game', role: 'game-build', isSub: true, updatedAt: 10, userCount: 1, userTexts: ['做任务'], lastAssistant: '', stateHint: '' },
+    { key: 'dsh:s2', agent: 'dsh', id: 's2', title: '杂项', cwd: 'D:/x', role: 'cordis', isSub: false, updatedAt: 20, userCount: 1, userTexts: ['查一下'], lastAssistant: '', stateHint: '' },
+  ]
+  const prompts = []
+  const llm = { complete: async (prompt) => { prompts.push(prompt); return { text: '{"key":"ses_1","doing":"做游戏任务","result":"完成","state":"done","nextStep":"验收"}\n{"key":"dsh:s2","doing":"查资料","result":"","state":"continue","nextStep":"继续查"}' } } }
+  const cache = {}
+  const n = await summarizeSessions({ llm, sessions, cache })
+  assert.equal(n, 2)
+  assert.equal(cache['opencode:ses_1'].state, 'done')
+  assert.equal(cache['dsh:s2'].state, 'continue')
+  assert.equal(cache['opencode:ses_1'].nextStep, '验收')
+  assert.ok(prompts[0].includes('子 agent'))
+  assert.equal(sessionFingerprint(sessions[0]).length, 12)
+  assert.equal(rangeDays('all'), 365)
+})
+
+await ok('mergeWorkItems merges groups into work items with continue/done and archiveReady', async () => {
+  const sessions = [
+    { key: 'opencode:1', agent: 'opencode', id: '1', title: '游戏画面', cwd: 'D:/game', role: 'game-build', updatedAt: 100, createdAt: 1, userCount: 2, userTexts: ['把画面做好'], lastAssistant: '做完了', stateHint: '' },
+    { key: 'hermes:2', agent: 'hermes', id: '2', title: '游戏画面继续', cwd: 'D:/game', role: 'default', updatedAt: 200, createdAt: 2, userCount: 1, userTexts: ['继续优化'], lastAssistant: '还在改', stateHint: '' },
+    { key: 'dsh:3', agent: 'dsh', id: '3', title: '小说转剧集', cwd: 'D:/novel', role: 'cordis', updatedAt: 150, createdAt: 3, userCount: 1, userTexts: ['用 H3 做剧集'], lastAssistant: '完成第一集', stateHint: '' },
+  ]
+  const cache = {
+    'opencode:1': { state: 'done', doing: '做画面', nextStep: '验收' },
+    'hermes:2': { state: 'continue', doing: '继续优化画面', nextStep: '优化' },
+    'dsh:3': { state: 'done', doing: '做剧集', nextStep: '' },
+  }
+  const groups = groupSessions(sessions)
+  const llm = { complete: async () => ({ text: '[{"title":"游戏画面打磨","summary":"在做游戏画面","status":"continue","suggestion":"继续","groups":["opencode::D:/game","hermes::D:/game"]},{"title":"小说转剧集","summary":"把小说转剧集","status":"done","suggestion":"","groups":["dsh::D:/novel"]}]' }) }
+  const items = await mergeWorkItems({ llm, groups, cache, now: 1000 })
+  assert.equal(items.length, 2)
+  const game = items.find((x) => x.title === '游戏画面打磨')
+  assert.equal(game.sessionCount, 2)
+  assert.deepEqual([...game.agents].sort(), ['hermes', 'opencode'])
+  assert.equal(game.status, 'continue')
+  assert.equal(game.archiveReady, false)
+  const novel = items.find((x) => x.title === '小说转剧集')
+  assert.equal(novel.status, 'done')
+  assert.equal(novel.archiveReady, true)
+})
+
+await ok('applyHabitUpdates can add, update and retire habits (habits can change)', async () => {
+  const prev = { updatedAt: 1, habits: [
+    { id: 'h:old', kind: 'agent-role', statement: '用 opencode 做编程', evidence: 'x', confidence: 'high', firstSeen: 1, lastSeen: 1, status: 'active' },
+    { id: 'h:gone', kind: 'workflow', statement: '用 Hermes 做视频', evidence: 'y', confidence: 'medium', firstSeen: 1, lastSeen: 1, status: 'active' },
+  ], history: [] }
+  const next = applyHabitUpdates(prev, [
+    { id: 'h:old', kind: 'agent-role', statement: '改用 DSH 做编程', evidence: '用户明说要改', confidence: 'high' },
+    { kind: 'subagent-role', statement: 'game-build 子 agent 负责执行开发', evidence: '117 个会话', confidence: 'high' },
+    { id: 'h:gone', remove: true },
+  ], 2000)
+  const active = next.habits.filter((h) => h.status === 'active')
+  assert.equal(active.length, 2)
+  assert.equal(next.habits.find((h) => h.id === 'h:old').statement, '改用 DSH 做编程')
+  assert.equal(next.habits.find((h) => h.id === 'h:gone').status, 'retired')
+  assert.ok(next.history.some((x) => x.action === 'update') && next.history.some((x) => x.action === 'retire') && next.history.some((x) => x.action === 'add'))
+})
+
+await ok('updateHabits feeds previous habits to the LLM and saves the result', async () => {
+  const store = createStore(fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-insight-store-')))
+  const prev = { updatedAt: 1, habits: [{ id: 'h:a', kind: 'agent-role', statement: '用 opencode 做编程', evidence: '', confidence: 'high', firstSeen: 1, lastSeen: 1, status: 'active' }], history: [] }
+  let prompt = ''
+  const llm = { complete: async (p) => { prompt = p; return { text: '{"id":"h:a","kind":"agent-role","statement":"用 opencode 做编程和游戏","evidence":"持续","confidence":"high"}\n{"kind":"workflow","statement":"编程习惯：新建项目→项目里新会话","evidence":"多个项目","confidence":"medium"}' } } }
+  const next = await updateHabits({ llm, prev, sessions: [{ key: 'a', agent: 'opencode', role: 'game-build', cwd: 'D:/game', userTexts: ['继续'] }], cache: { a: { doing: '写代码' } }, identities: { opencodeAgents: { 'game-build': '执行开发' } }, now: 5 })
+  assert.ok(prompt.includes('用 opencode 做编程'))
+  assert.ok(prompt.includes('game-build=执行开发'))
+  assert.equal(next.habits.filter((h) => h.status !== 'retired').length, 2)
+  store.saveHabits(next)
+  assert.equal(store.loadHabits().habits.length, 2)
+  assert.ok(habitsBrief(next).includes('编程习惯'))
+})
+
+await ok('store persists ledger and habits', async () => {
+  const store = createStore(fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-insight-store-')))
+  assert.equal(store.loadLedger().items.length, 0)
+  store.saveLedger({ generatedAt: 5, items: [{ id: 'wi:1', title: 'x', status: 'continue' }], sessions: {} })
+  assert.equal(store.loadLedger().items[0].title, 'x')
+  assert.equal(store.loadHabits().habits.length, 0)
+})
+
+fs.rmSync(root, { recursive: true, force: true })
+console.log(`\n${passed} insight checks passed`)

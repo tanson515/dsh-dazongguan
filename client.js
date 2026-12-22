@@ -102,6 +102,12 @@ window.__ModuleLoader__.load({
       }, [])
 
       useEffect(() => { void load() }, [load])
+      const jobStatus = data && data.ledger && data.ledger.job ? data.ledger.job.status : ''
+      useEffect(() => {
+        if (jobStatus !== 'running') return undefined
+        const t = setInterval(() => { void load() }, 3000)
+        return () => clearInterval(t)
+      }, [jobStatus, load])
 
       const run = async (triggerId) => {
         setBusy(true); setNotice('')
@@ -131,6 +137,7 @@ window.__ModuleLoader__.load({
       }
       const updateTask = async (t, patch) => { try { await rpc('tasks.save', { task: { ...t, ...patch } }); await load() } catch (e) { setNotice(String(e && e.message ? e.message : e)) } }
       const removeTask = async (id) => { try { await rpc('tasks.remove', { id }); await load() } catch (e) { setNotice(String(e && e.message ? e.message : e)) } }
+      const setInsightStatus = async (id, status) => { try { await rpc('insight.setStatus', { id, status }); await load() } catch (e) { setNotice(String(e && e.message ? e.message : e)) } }
 
       const save = async () => {
         if (!form) return
@@ -292,26 +299,48 @@ window.__ModuleLoader__.load({
 
       const lg = data.ledger || { items: [] }
       const lgItems = lg.items || []
-      const lgStat = { doing: lgItems.filter((x) => x.status === 'doing'), done: lgItems.filter((x) => x.status === 'done'), paused: lgItems.filter((x) => x.status !== 'doing' && x.status !== 'done') }
-      const LG_LABEL = { doing: T('进行中', 'Doing'), done: T('已完成', 'Done'), paused: T('搁置', 'Paused') }
+      const lgStat = { continue: lgItems.filter((x) => x.status !== 'done'), done: lgItems.filter((x) => x.status === 'done') }
+      const LG_LABEL = { continue: T('需要继续推进', 'Continue'), done: T('已完成', 'Done') }
       const AGENT_NAME = { dsh: 'DSH', opencode: 'opencode', hermes: 'Hermes' }
-      const ledgerTab = h('div', null,
+      const job = lg.job
+      const jobPhase = job ? ({ summarize: T('逐会话摘要', 'Summarizing'), merge: T('归并工作项 + 提炼习惯', 'Merging'), habits: T('提炼习惯', 'Habits') }[job.phase] || job.phase) : ''
+      const jobPct = job && job.total ? Math.min(100, Math.round((Number(job.done) || 0) / job.total * 100)) : 0
+      const habits = (data.habits && data.habits.habits || []).filter((x) => x.status !== 'retired')
+      const insightTab = h('div', null,
         h('div', { style: S.card },
-          h('div', { style: S.row }, h('span', { style: S.h2, margin: 0 }, T('工作台账', 'Work ledger')),
-            h('span', { style: { ...S.hint, marginLeft: 'auto' } }, lg.generatedAt ? `${T('更新', 'Updated')} ${fmtTime(lg.generatedAt)} · ${lg.days || 7} 天 · ${lg.sessionCount || 0} 个会话` : T('还没有台账', 'No ledger yet')),
-            h('button', { style: S.btn, disabled: busy, onClick: () => { void run('E5') } }, busy ? T('生成中…', 'Working…') : T('刷新台账', 'Refresh'))),
-          h('div', { style: { ...S.hint, marginTop: 4 } }, T('把 DSH / opencode / Hermes 的会话用 LLM 总结成「在做什么工作」，同一件事的多个会话归并成一个工作项。', 'LLM-summarized work items across DSH / opencode / Hermes sessions.'))),
-        ['doing', 'done', 'paused'].map((st) => {
+          h('div', { style: S.row }, h('span', { style: S.h2, margin: 0 }, T('行为洞察', 'Behavior insight')),
+            h('span', { style: { ...S.hint, marginLeft: 'auto' } }, lg.generatedAt ? `${T('更新', 'Updated')} ${fmtTime(lg.generatedAt)} · ${lg.days || 7} 天 · ${lg.sessionCount || 0} 个会话` : T('还没有分析结果', 'No insight yet')),
+            h('button', { style: S.btn, disabled: busy, onClick: () => { void run('E5') } }, busy ? T('开始中…', 'Starting…') : T('运行行为洞察', 'Run insight'))),
+          h('div', { style: { ...S.hint, marginTop: 4 } }, T('调研你在用 DSH / opencode / Hermes 干什么：工作台账（继续推进 / 已完成 / 可归档，谁在执行）+ 用户习惯。', 'Researches what you use each agent for: work ledger + habits.')),
+          job && job.status === 'running' ? h('div', { style: { marginTop: 8 } },
+            h('div', { style: S.hint }, `${jobPhase} · ${job.done || 0}/${job.total || 0}（${jobPct}%）`),
+            h('div', { style: { height: 8, borderRadius: 4, background: 'var(--dsw-alias-border-l2)', marginTop: 4, overflow: 'hidden' } },
+              h('div', { style: { height: 8, width: `${jobPct}%`, background: '#339CFF', transition: 'width .3s' } }))) : null,
+          job && job.status === 'error' ? h('div', { style: S.err, marginTop: 4 }, `行为洞察出错：${job.error || ''}`) : null),
+        habits.length ? h('div', { style: S.card },
+          h('div', { style: S.h2 }, T(`用户习惯（${habits.length} 条）`, `User habits (${habits.length})`)),
+          habits.map((x) => h('div', { key: x.id, style: { padding: '4px 0' } },
+            h('div', { style: { ...S.row } },
+              h('span', { style: S.badge }, x.kind || 'habit'),
+              h('span', { style: { flex: 1, marginLeft: 6 } }, x.statement),
+              h('span', { style: S.hint }, `${x.confidence || ''}${x.lastSeen ? ' · ' + fmtTime(x.lastSeen) : ''}`)),
+            x.evidence ? h('div', { style: { ...S.meta, marginLeft: 6 } }, `依据：${x.evidence}`) : null))) : h('div', { style: S.card }, h('div', { style: S.h2 }, T('用户习惯', 'User habits')), h('div', { style: S.hint }, T('还没有用户习惯（首次分析完成前先按没有习惯来）。', 'No habits yet.'))),
+        ['continue', 'done'].map((st) => {
           const list = lgStat[st]
           return h('div', { key: st, style: S.card },
             h('div', { style: S.h2 }, `${LG_LABEL[st]}（${list.length}）`),
             list.length ? list.map((it) => h('div', { key: it.id, style: { padding: '6px 0', borderBottom: '1px solid var(--dsw-alias-border-l2)' } },
               h('div', { style: S.row },
                 h('span', { style: { fontWeight: 600 } }, it.title),
-                h('span', { style: { ...S.hint, marginLeft: 'auto' } }, `${(it.agents || []).map((a) => AGENT_NAME[a] || a).join('/')} · ${it.sessionCount} ${T('个会话', 'sessions')} · ${fmtTime(it.recentAt)}`)),
+                st === 'done' ? h('span', { style: { ...S.badge, color: '#2e7d32' } }, T('可归档', 'Archivable')) : null,
+                h('span', { style: { ...S.hint, marginLeft: 'auto' } }, `${(it.agents || []).map((a) => AGENT_NAME[a] || a).join('/')}${(it.roles || []).length ? ' · ' + it.roles.slice(0, 3).join('/') : ''} · ${it.sessionCount} ${T('个会话', 'sessions')} · ${fmtTime(it.recentAt)}`)),
               it.summary ? h('div', { style: S.itemSum }, it.summary) : null,
               it.suggestion ? h('div', { style: { ...S.meta, marginTop: 2 } }, `💡 ${it.suggestion}`) : null,
-              (it.samples || []).length ? h('div', { style: { ...S.meta, marginTop: 2 } }, it.samples.join(' ／ ').slice(0, 240)) : null)) : h('div', { style: S.hint }, '—'))
+              (it.nextSteps || []).length ? h('div', { style: { ...S.meta, marginTop: 2 } }, `下一步：${it.nextSteps.join(' ／ ').slice(0, 200)}`) : null,
+              h('div', { style: { ...S.row, marginTop: 4 } },
+                st === 'continue'
+                  ? h('button', { style: { ...S.btnGhost, height: 22, fontSize: 12 }, onClick: () => { void setInsightStatus(it.id, 'done') } }, T('标为已完成', 'Mark done'))
+                  : h('button', { style: { ...S.btnGhost, height: 22, fontSize: 12 }, onClick: () => { void setInsightStatus(it.id, 'continue') } }, T('标为继续推进', 'Mark continue'))))) : h('div', { style: S.hint }, '—'))
         }),
         notice ? h('div', { style: { ...S.ok, marginTop: 4 } }, notice) : null)
 
@@ -393,8 +422,8 @@ window.__ModuleLoader__.load({
       return h('div', { style: S.wrap },
         h('div', { style: S.hero }, h('span', { style: S.title }, '🏛️ ' + T('大总管', 'Dazongguan')), h('div', { style: S.row }, h('button', { style: S.btnGhost, onClick: () => { void load() } }, T('刷新', 'Refresh')), h('button', { style: S.btnGhost, onClick: async () => { try { const a = await rpc('audit.list', { limit: 60 }); setAudit(a.items) } catch (e) { setNotice(String(e && e.message ? e.message : e)) } } }, T('审计', 'Audit')))),
         h('div', { style: S.sub }, T('贾维斯式的主动管家：自己醒来，看邮件、刷帖子、读会话、盯任务；该提醒的提醒，该做的做。', 'A Jarvis-style proactive butler.')),
-        h('div', { style: S.tabs }, tabBtn('inbox', `${T('收件箱', 'Inbox')} (${counts.inbox ?? 0})`), tabBtn('triggers', T('事件', 'Triggers')), tabBtn('tasks', T('任务', 'Tasks')), tabBtn('ledger', T('台账', 'Ledger')), tabBtn('settings', T('设置', 'Settings'))),
-        tab === 'inbox' ? inboxTab : tab === 'triggers' ? triggersTab : tab === 'tasks' ? tasksTab : tab === 'ledger' ? ledgerTab : settingsTab,
+        h('div', { style: S.tabs }, tabBtn('inbox', `${T('收件箱', 'Inbox')} (${counts.inbox ?? 0})`), tabBtn('triggers', T('事件', 'Triggers')), tabBtn('tasks', T('任务', 'Tasks')), tabBtn('insight', T('行为洞察', 'Insight')), tabBtn('settings', T('设置', 'Settings'))),
+        tab === 'inbox' ? inboxTab : tab === 'triggers' ? triggersTab : tab === 'tasks' ? tasksTab : tab === 'insight' ? insightTab : settingsTab,
         audit ? h('div', { style: { ...S.card, marginTop: 10 } }, h('div', { style: S.row }, h('span', { style: S.h2, margin: 0 }, T('最近审计', 'Recent audit')), h('button', { style: { ...S.btnGhost, height: 24, fontSize: 12, marginLeft: 'auto' }, onClick: () => setAudit(null) }, T('关闭', 'Close'))), audit.length ? audit.map((a, i) => h('div', { key: i, style: { ...S.hint, padding: '2px 0' } }, `${fmtTime(a.ts)} · ${a.type}${a.triggerId ? ` · ${a.triggerId}` : ''}${a.title ? ` · ${a.title}` : ''}${a.summary ? ` · ${a.summary}` : ''}${a.error ? ` · ${a.error}` : ''}${a.reason ? ` · ${a.reason}` : ''}`)) : h('div', { style: S.hint }, T('暂无审计记录', 'No audit yet'))) : null)
     }
 

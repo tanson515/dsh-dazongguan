@@ -51,8 +51,23 @@ export function apply(ctx, config = {}) {
         }
         const sel = engine.llm.resolveModel(store.loadSettings())
         const lg = store.loadLedger()
-        const ledger = { generatedAt: lg.generatedAt || 0, days: lg.days || 7, items: lg.items || [], sessionCount: lg.sessionCount || 0, agents: lg.agents || {}, errors: lg.errors || {} }
-        return { settings, state, events: events.slice(0, 200), triggers, tasks, digests: digests.slice(0, 5), counts, llm: { provider: sel.provider, model: sel.model }, dataDir, running: engine.getRunning(), ledger }
+        const ledger = { generatedAt: lg.generatedAt || 0, days: lg.days || 7, items: lg.items || [], sessionCount: lg.sessionCount || 0, agents: lg.agents || {}, errors: lg.errors || {}, job: lg.job || null }
+        const hb = store.loadHabits()
+        const habits = { updatedAt: hb.updatedAt || 0, habits: hb.habits || [] }
+        return { settings, state, events: events.slice(0, 200), triggers, tasks, digests: digests.slice(0, 5), counts, llm: { provider: sel.provider, model: sel.model }, dataDir, running: engine.getRunning(), ledger, habits }
+      }
+      case 'insight.setStatus': {
+        const id = String(payload.id || '')
+        const status = payload.status === 'done' ? 'done' : 'continue'
+        const lg = store.loadLedger()
+        const it = (lg.items || []).find((x) => x.id === id)
+        if (!it) throw new Error('没有这个工作项')
+        it.status = status
+        it.archiveReady = status === 'done'
+        lg.overrides = { ...(lg.overrides || {}), [id]: status }
+        store.saveLedger(lg)
+        store.appendAudit({ type: 'insight_status_manual', id, status })
+        return { ok: true }
       }
       case 'events.list': {
         let items = store.loadEvents()
@@ -213,7 +228,9 @@ export function apply(ctx, config = {}) {
         const awaiting = events.filter((x) => x.status === 'awaiting_confirm')
         const last = st.lastRunAt ? new Date(st.lastRunAt).toLocaleString('zh-CN') : '还没跑过'
         const sel = engine.llm.resolveModel(s)
-        return { text: [`大总管：${s.enabled ? '已开启' : '已暂停'}；巡检默认 ${s.intervalMinutes} 分钟；静默 ${s.quiet.enabled ? `${s.quiet.start}–${s.quiet.end}` : '关闭'}；每日条数上限 ${s.dailyLimit || '无限'}；LLM：${sel.provider}/${sel.model}，今日 ${st.llmTokensToday || 0} tokens。`, `上次巡检：${last}${st.lastRunSummary ? `（${st.lastRunSummary}）` : ''}`, `收件箱：未读 ${fresh.length} 条，待确认 ${awaiting.length} 条，共 ${events.length} 条。`, fresh.length ? `最近几条：\n${fresh.slice(0, 8).map((x) => `- [${x.kind}] ${x.title}（${x.source}）`).join('\n')}` : ''].filter(Boolean).join('\n') }
+        const hb = store.loadHabits()
+        const ah = (hb.habits || []).filter((x) => x.status !== 'retired')
+        return { text: [`大总管：${s.enabled ? '已开启' : '已暂停'}；巡检默认 ${s.intervalMinutes} 分钟；静默 ${s.quiet.enabled ? `${s.quiet.start}–${s.quiet.end}` : '关闭'}；每日条数上限 ${s.dailyLimit || '无限'}；LLM：${sel.provider}/${sel.model}，今日 ${st.llmTokensToday || 0} tokens。`, `上次巡检：${last}${st.lastRunSummary ? `（${st.lastRunSummary}）` : ''}`, `收件箱：未读 ${fresh.length} 条，待确认 ${awaiting.length} 条，共 ${events.length} 条。`, `用户习惯：${ah.length} 条${ah.length ? `（${ah.slice(0, 3).map((x) => x.statement).join('；')}）` : ''}`, fresh.length ? `最近几条：\n${fresh.slice(0, 8).map((x) => `- [${x.kind}] ${x.title}（${x.source}）`).join('\n')}` : ''].filter(Boolean).join('\n') }
       },
     },
     {
@@ -328,6 +345,18 @@ export function apply(ctx, config = {}) {
           return { text: `已删除任务 ${args.id}` }
         }
         return { text: '未知 action' }
+      },
+    },
+    {
+      name: 'dazongguan_habits',
+      description: '读取「行为洞察」提炼的用户习惯（用户习惯用哪个 agent / 子 agent 做什么类型的工作、身份安排、工作流程等）。大总管给建议或安排工作前先看这个。',
+      parameters: { type: 'object', properties: { all: { type: 'boolean', description: '包含已失效的习惯（默认只给有效）' } }, additionalProperties: false },
+      output: textOut, timeoutMs: 5000, isConcurrencySafe: () => true,
+      async execute(args = {}) {
+        const h = store.loadHabits()
+        const list = (h.habits || []).filter((x) => args.all || x.status !== 'retired')
+        if (!list.length) return { text: '还没有用户习惯（行为洞察还没跑完或没有足够数据）。' }
+        return { text: list.map((x) => `- [${x.kind}] ${x.statement}（${x.confidence}${x.evidence ? `；依据：${x.evidence}` : ''}）`).join('\n') }
       },
     },
     {
