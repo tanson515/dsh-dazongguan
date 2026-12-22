@@ -2,8 +2,8 @@
 
 一个给 DeepSeek Harness 用的「贾维斯式」主动管家：它自己醒来，看邮件、刷帖子、读会话、盯任务，判断值不值得说；该提醒的提醒、该做的做，并守住分寸和边界。
 
-> 状态：v0.2.0 开发中（按 [docs/实现计划.md](docs/实现计划.md) 推进，M0–M9）。
-> 需求与边界以 [docs/PRD.md](docs/PRD.md) 为准。
+> 状态：v0.2.0 开发中（按 [docs-internal/实现计划.md](docs-internal/实现计划.md) 推进，M0–M9）。
+> 需求与边界以 [docs-internal/PRD.md](docs-internal/PRD.md) 为准。
 
 ## 它做什么
 

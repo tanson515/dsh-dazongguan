@@ -18,7 +18,7 @@
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",
-    "docs",
+    "docs/DETAIL.md",
     "scripts",
     "icon.svg",
     "README.md",
