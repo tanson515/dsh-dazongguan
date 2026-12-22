@@ -50,7 +50,7 @@ function overview(onboardingDone = false) {
       { id: 'ev:2', kind: 'hn', title: 'Show HN: 测试', summary: '100 分', source: 'Hacker News', status: 'awaiting_confirm', foundAt: Date.now(), score: 2 },
     ] : [],
     triggers: [{ id: 'E1', name: '每日晨间巡检', kind: 'schedule', schedule: { type: 'daily', time: '09:00' }, action: 'A1', level: 'L1', enabled: true, builtin: true }],
-    tasks: onboardingDone ? [{ id: 'task-1', title: '测试任务', status: 'todo', nextStep: '下一步' }] : [],
+    tasks: onboardingDone ? [{ id: 'task-1', title: '测试任务', status: 'todo', nextStep: '下一步', source: 'insight', agent: 'opencode' }] : [],
     digests: [], counts: { inbox: onboardingDone ? 2 : 0, new: 1, awaiting: 1 },
     llm: { provider: 'opencode-go', model: 'deepseek-v4.1-flash' }, dataDir: 'C:/x', running: false,
     ledger: onboardingDone ? { generatedAt: Date.now(), days: 7, sessionCount: 3, agents: { dsh: 1, opencode: 2 }, job: null, items: [
@@ -73,30 +73,22 @@ assert.ok(text.includes('欢迎使用大总管'), 'onboarding rendered')
 assert.ok(text.includes('行为分析看多久'), 'onboarding question rendered')
 console.log('render ok (onboarding):', text.slice(0, 70).replace(/\s+/g, ' '))
 
-// 2) loaded inbox view (same module, new ctx)
+// 2) loaded view: default tab is config (settings + triggers); inbox is gone
 await act(async () => { root.unmount() })
 mod.apply(makeCtx(() => overview(true)))
 root = createRoot(document.getElementById('root'))
 await act(async () => { root.render(React.createElement(Panel)) })
 await new Promise((r) => setTimeout(r, 80))
 text = document.getElementById('root').textContent
-assert.ok(text.includes('收件箱'), 'inbox tab rendered')
-assert.ok(text.includes('测试邮件'), 'event rendered')
-assert.ok(text.includes('确认执行'), 'confirm button rendered')
-console.log('render ok (inbox):', text.slice(0, 90).replace(/\s+/g, ' '))
-
-// 3) switch to settings tab and check fields
-const btns = [...document.querySelectorAll('button')]
-const settingsBtn = btns.find((b) => b.textContent.includes('设置'))
-assert.ok(settingsBtn, 'settings tab button exists')
-await act(async () => { settingsBtn.click() })
-await new Promise((r) => setTimeout(r, 40))
-text = document.getElementById('root').textContent
+assert.ok(text.includes('配置'), 'config tab rendered')
 assert.ok(text.includes('巡检节律'), 'settings form rendered')
 assert.ok(text.includes('跨设备同步'), 'sync card rendered')
-console.log('render ok (settings):', text.slice(0, 90).replace(/\s+/g, ' '))
+assert.ok(text.includes('事件规则'), 'triggers rendered in config tab')
+assert.ok(![...document.querySelectorAll('button')].some((b) => b.textContent.includes('收件箱')), 'inbox tab removed')
+assert.ok(text.includes('立即巡检'), 'scan now button kept')
+console.log('render ok (config):', text.slice(0, 90).replace(/\s+/g, ' '))
 
-// 4) switch to the insight tab and check work items + habits render
+// 3) insight tab: work items + habits render, read-only (no status buttons)
 const ledgerBtn = [...document.querySelectorAll('button')].find((b) => b.textContent.includes('行为洞察'))
 assert.ok(ledgerBtn, 'insight tab button exists')
 await act(async () => { ledgerBtn.click() })
@@ -109,7 +101,27 @@ assert.ok(text.includes('习惯用 opencode 做编程'), 'habit statement render
 assert.ok(text.includes('可归档'), 'archive-ready badge rendered')
 assert.ok(text.includes('洞察范围'), 'insight range selector rendered')
 assert.ok(text.includes('等待中'), 'waiting column rendered')
-console.log('render ok (ledger):', text.slice(0, 90).replace(/\s+/g, ' '))
+console.log('render ok (insight):', text.slice(0, 90).replace(/\s+/g, ' '))
+
+// 4) tasks tab: read-only list
+const tasksBtn = [...document.querySelectorAll('button')].find((b) => b.textContent === '任务')
+assert.ok(tasksBtn, 'tasks tab button exists')
+await act(async () => { tasksBtn.click() })
+await new Promise((r) => setTimeout(r, 40))
+text = document.getElementById('root').textContent
+assert.ok(text.includes('任务看板'), 'tasks tab rendered')
+assert.ok(text.includes('测试任务'), 'task rendered')
+assert.ok(text.includes('来自行为洞察'), 'insight task badge rendered')
+console.log('render ok (tasks):', text.slice(0, 90).replace(/\s+/g, ' '))
+
+// 5) logs tab
+const logsBtn = [...document.querySelectorAll('button')].find((b) => b.textContent.includes('运行日志'))
+assert.ok(logsBtn, 'logs tab button exists')
+await act(async () => { logsBtn.click() })
+await new Promise((r) => setTimeout(r, 40))
+text = document.getElementById('root').textContent
+assert.ok(text.includes('运行状态'), 'logs tab rendered')
+console.log('render ok (logs):', text.slice(0, 90).replace(/\s+/g, ' '))
 
 await act(async () => { root.unmount() })
 console.log('render smoke done')

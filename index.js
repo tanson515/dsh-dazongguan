@@ -2,6 +2,7 @@
 import crypto from 'node:crypto'
 import { createStore, defaultDataDir, sanitizeTrigger, localDateString } from './lib/store.js'
 import { createEngine } from './lib/engine.js'
+import { syncTasksFromLedger } from './lib/insight.js'
 import { fetchMail, hashId } from './lib/sources.js'
 
 export const name = 'dazongguan'
@@ -343,6 +344,34 @@ export function apply(ctx, config = {}) {
           if (!args.id) return { text: 'remove 需要 id' }
           store.removeTask(args.id)
           return { text: `已删除任务 ${args.id}` }
+        }
+        return { text: '未知 action' }
+      },
+    },
+    {
+      name: 'dazongguan_insight',
+      description: '查看/修改「行为洞察」工作台账：list 列出工作项（状态/摘要/下一步），setStatus 改工作项状态（continue=需要继续推进 / waiting=等待中 / done=已完成），并同步任务看板。',
+      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'setStatus'] }, id: { type: 'string', description: '工作项 id（list 里可见）' }, status: { type: 'string', enum: ['continue', 'waiting', 'done'] } }, required: ['action'], additionalProperties: false },
+      output: textOut, timeoutMs: 5000, isConcurrencySafe: () => false,
+      async execute(args = {}) {
+        if (args.action === 'list') {
+          const lg = store.loadLedger()
+          const items = lg.items || []
+          if (!items.length) return { text: '行为洞察台账还是空的（行为洞察还没跑完）。' }
+          return { text: items.map((x) => `${x.id} [${x.status}] ${x.title}${x.nextSteps && x.nextSteps.length ? ` → ${x.nextSteps[0]}` : ''}`).join('\n') }
+        }
+        if (args.action === 'setStatus') {
+          if (!args.id || !args.status) return { text: 'setStatus 需要 id 和 status' }
+          const lg = store.loadLedger()
+          const it = (lg.items || []).find((x) => x.id === args.id)
+          if (!it) return { text: '没有找到这个工作项' }
+          it.status = args.status
+          it.archiveReady = args.status === 'done'
+          lg.overrides = { ...(lg.overrides || {}), [it.id]: args.status }
+          store.saveLedger(lg)
+          try { const r = syncTasksFromLedger(store.loadTasks(), lg); if (r.changed) store.saveTasks(r.tasks) } catch { /* ignore */ }
+          store.appendAudit({ type: 'insight_status_manual', id: it.id, status: it.status, via: 'tool' })
+          return { text: `已把「${it.title}」标为 ${args.status}（任务看板已同步）` }
         }
         return { text: '未知 action' }
       },
