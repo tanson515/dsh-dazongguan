@@ -1,0 +1,27 @@
+# 变更记录
+
+## 0.2.0（开发中）
+
+### 新增
+- 事件引擎：Trigger / Event / Decision / Action + 审计（`lib/engine.js`、`lib/store.js`）。
+- 默认事件 E1–E8（晨间巡检、心跳巡检、重要邮件、订阅源新文章、行为洞察、会话卡在等确认、任务完成/失败、自定义 watch）。
+- 来源：邮件（IMAP，headers/body 可配）、RSS/Atom、Hacker News、本地 DSH 会话、微博热搜、B站热门（知乎热榜需登录态）。
+- LLM 层（`lib/llm.js`）：用 DSH 默认模型做「值不值得说」判断、行为洞察语义总结、邮件回复/草稿；token 预算可配（默认无限）。
+- 动作 A0–A4：收件箱 / 投递会话 / 新建会话执行 / 通知 Webhook / 工具动作（`mail.reply`、`mail.draft`）。
+- 权限 L0–L4：默认 L0–L2 自动、L3 逐次确认、L4 禁止；均可在设置里调整。
+- 任务看板（任务总账）与任务巡检（E6/E7）。
+- 跨设备同步 / 多用户：`lib/sync.js` + `scripts/sync-server.mjs`（每用户 token）。
+- 面板：收件箱 / 事件 / 任务 / 设置 + 首次使用引导。
+- 工具：`dazongguan_status` / `_run` / `_inbox` / `_ack` / `_confirm` / `_watch` / `_task` / `_prefs`。
+- 邮件授权码存 DSH credentials（`dazongguan.mail.pass`）。
+
+### 测试
+- `node test/smoke.mjs`：10 项。
+- `node test/engine.mjs`：9 项（闸门、权限、确认流、A0–A4、审计）。
+- `node test/sync.mjs`：同步与鉴权。
+- `node test/client-smoke.mjs`：客户端槽位注册。
+
+### 已知限制
+- 自动发帖/点赞的社交平台适配尚未实现（需平台登录态）；邮件回复/草稿需配置 SMTP 与授权码后真实测试。
+- 知乎热榜 401（需登录）；跨设备同步需用户自建同步端点。
+- npm 发布 / GitHub 开源 / dshmarket 上架待账号权限。

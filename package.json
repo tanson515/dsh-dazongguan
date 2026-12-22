@@ -1,0 +1,57 @@
+{
+  "name": "dsh-dazongguan",
+  "version": "0.2.0",
+  "description": "大总管 — proactive butler for DeepSeek Harness: wakes up on its own, watches mail, feeds, social trends and your sessions, decides what is worth telling or doing.",
+  "type": "module",
+  "main": "index.js",
+  "icon": "./icon.svg",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "scripts",
+    "icon.svg",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "proactive",
+    "assistant",
+    "butler",
+    "digest"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.15.0",
+    "dsh": ">=0.3.0-rc.1 <0.4.0-0"
+  },
+  "dependencies": {
+    "imapflow": "^2.15.1",
+    "nodemailer": "^10.6.10"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale"
+      ]
+    }
+  }
+}

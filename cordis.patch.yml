@@ -1,0 +1,10 @@
+# dsh-dazongguan（大总管）bundle layer.
+# Data lives outside the package by default: <DSH_HOME>/dazongguan.
+# Pin another directory in the profile's own cordis.patch.yml:
+#   - id: dazongguan
+#     config:
+#       dataDir: D:/your/path
+- insert:
+    - id: dazongguan
+      name: dsh-dazongguan
+      config: {}
