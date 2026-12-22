@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createStore } from '../lib/store.js'
-import { readDshSessions, groupSessions, groupKeyOf, summarizeSessions, mergeWorkItems, updateHabits, applyHabitUpdates, parseJsonObjects, sessionFingerprint, habitsBrief, rangeDays, syncTasksFromLedger } from '../lib/insight.js'
+import { readDshSessions, groupSessions, groupKeyOf, summarizeSessions, mergeWorkItems, updateHabits, applyHabitUpdates, parseJsonObjects, sessionFingerprint, habitsBrief, rangeDays, syncTasksFromLedger, isOwnerSession } from '../lib/insight.js'
 
 let passed = 0
 async function ok(name, fn) { try { await fn(); passed += 1; console.log('ok -', name) } catch (e) { console.error('FAIL -', name, '\n ', e.message); process.exitCode = 1 } }
@@ -159,6 +159,12 @@ await ok('syncTasksFromLedger upserts insight tasks (continue→doing, done→do
   assert.equal(r3.tasks.filter((t) => t.source === 'insight').length, 1)
   assert.equal(r3.tasks.find((t) => t.insightId === 'wi:ccc').status, 'waiting')
   assert.ok(r3.tasks.find((t) => t.id === 'task-user'))
+})
+
+await ok('isOwnerSession excludes 大总管 owner/notification sessions from insight', async () => {
+  assert.equal(isOwnerSession({ agent: 'dsh', title: '大总管' }, ''), true)
+  assert.equal(isOwnerSession({ agent: 'dsh', id: 'x', title: '其他' }, 'x'), true)
+  assert.equal(isOwnerSession({ agent: 'dsh', id: 'y', title: '主动型贾维斯代理插件' }, 'x'), false)
 })
 
 fs.rmSync(root, { recursive: true, force: true })
