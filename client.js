@@ -88,6 +88,7 @@ window.__ModuleLoader__.load({
           l0: s.levels.L0, l1: s.levels.L1, l2: s.levels.L2, l3: s.levels.L3, l4: s.levels.L4,
           analysisRange: s.analysisRange, defaultAction: s.defaultAction,
           syncEnabled: s.sync.enabled, syncUrl: s.sync.url, syncUser: s.sync.user, syncToken: '', syncHasToken: !!s.sync.token, syncInterval: s.sync.intervalMinutes,
+          biliCookie: '', weiboCookie: '',
         }))
         if (!s.onboardingDone && !onboard) setOnboard({ analysisRange: s.analysisRange, defaultAction: s.defaultAction, interests: (s.interests || []).join(', ') })
       }
@@ -334,6 +335,12 @@ window.__ModuleLoader__.load({
           h('label', { style: S.label }, T('关注关键词', 'Watch keywords')),
           h('textarea', { style: S.area, value: form.mailKeywords, onChange: (e) => set('mailKeywords', e.target.value) }),
           h('div', { style: { ...S.row, marginTop: 6 } }, h('button', { style: S.btnGhost, disabled: busy, onClick: () => { void testMail() } }, T('测试连接', 'Test connection')))),
+        h('div', { style: S.card }, h('div', { style: S.h2 }, T('社交平台登录态（Cookie，可选）', 'Social cookies (optional)')),
+          h('div', { style: S.grid },
+            field('B站 Cookie', input(form.biliCookie, (v) => set('biliCookie', v), { type: 'password', placeholder: T('用于 bilibili.like 动作', 'for bilibili.like') })),
+            field('微博 Cookie', input(form.weiboCookie, (v) => set('weiboCookie', v), { type: 'password', placeholder: T('用于 weibo.post 动作', 'for weibo.post') })),
+            h('button', { style: S.btnGhost, disabled: busy, onClick: async () => { setBusy(true); try { if (form.biliCookie) await rpc('cred.set', { name: 'bilibili.cookie', value: form.biliCookie }); if (form.weiboCookie) await rpc('cred.set', { name: 'weibo.cookie', value: form.weiboCookie }); setForm((p) => p ? { ...p, biliCookie: '', weiboCookie: '' } : p); setNotice(T('登录态已保存到 DSH credentials', 'Cookies saved')) } catch (e) { setNotice(String(e && e.message ? e.message : e)) } finally { setBusy(false) } } }, T('保存登录态', 'Save cookies'))),
+          h('div', { ...S.hint, marginTop: 4 }, T('Cookie 只存 DSH credentials，不进 settings.json。动作 A4 的 tool 选 bilibili.like / weibo.post 时使用。', 'Cookies go to DSH credentials; used by A4 tools bilibili.like / weibo.post.'))),
         h('div', { style: S.card }, h('div', { style: S.h2 }, T('动作与投递', 'Actions & channels')),
           h('div', { style: S.grid },
             field(T('默认动作', 'Default action'), h('select', { style: S.input, value: form.defaultAction, onChange: (e) => set('defaultAction', e.target.value) }, ACTIONS.map((a) => h('option', { key: a, value: a }, ACTION_LABEL[a])))),

@@ -154,6 +154,17 @@ export function apply(ctx, config = {}) {
       case 'digest.latest': return { digest: store.loadDigests()[0] || null }
       case 'sync.run': { const r = await engine.sync.syncNow(store.loadSettings()); return r }
       case 'sync.status': { const s = store.loadSettings(); const st = store.loadState(); return { enabled: s.sync.enabled, url: s.sync.url, user: s.sync.user, lastSyncAt: st.lastSyncAt || 0 } }
+      case 'cred.status': {
+        const bili = await engine.getCred('dazongguan.bilibili.cookie')
+        const weibo = await engine.getCred('dazongguan.weibo.cookie')
+        return { bilibili: !!bili, weibo: !!weibo }
+      }
+      case 'cred.set': {
+        const name = String(payload.name || '')
+        if (!['bilibili.cookie', 'weibo.cookie'].includes(name)) throw new Error('unsupported credential name')
+        await engine.setCred('dazongguan.' + name, String(payload.value || ''))
+        return { ok: true }
+      }
       default: throw new Error(`unknown endpoint: ${endpoint}`)
     }
   }

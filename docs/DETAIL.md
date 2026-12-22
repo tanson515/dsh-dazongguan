@@ -46,6 +46,17 @@
 
 权限：`levels` 把 L0–L4 映射为 auto / confirm / deny；默认 L0–L2 auto、L3 confirm、L4 deny，全部可在设置里改。处于 confirm 的事件状态为 `awaiting_confirm`，在收件箱点「确认执行」才会执行。
 
+## 社交动作（A4 工具动作）
+
+A4 的 `trigger.params.tool` 可选：
+
+- `mail.reply`：用 DSH 默认模型写回复，经 nodemailer + SMTP 发出（需邮件账号/授权码 + SMTP 主机）
+- `mail.draft`：写草稿到 `<数据目录>/drafts/*.md`
+- `bilibili.like`：对事件里的 B站视频链接点赞（需在设置页「社交平台登录态」保存 B站 Cookie，含 `bili_jct`）
+- `weibo.post`：发一条微博（可用 `trigger.params.text` 模板，支持 `{event}` `{title}` `{url}`；未填则用 LLM 生成；需微博 Cookie 含 `XSRF-TOKEN`）
+
+Cookie 存 DSH credentials（`dazongguan.bilibili.cookie` / `dazongguan.weibo.cookie`），不写 settings.json。这些是平台私有接口，可能随平台改版失效；默认按 L3 逐次确认。
+
 ## 数据
 
 `<DSH_HOME>/dazongguan/`：`settings.json`、`triggers.json`、`events.json`、`tasks.json`、`profile.json`、`state.json`、`digests.json`、`audit.jsonl`。
