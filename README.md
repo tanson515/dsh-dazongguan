@@ -20,6 +20,7 @@
 | 邮件回复 / 草稿（M7） | A4 工具动作：`mail.reply` 用 LLM 写回复并通过 SMTP 发出；`mail.draft` 生成草稿到 `drafts/` |
 | 跨设备同步 / 多用户（M8） | 自建同步端点 `scripts/sync-server.mjs`（每用户 token）；同步用户创建的事件、任务、画像 |
 | 社交动作（M7） | A4 工具动作 `bilibili.like`（B站点赞）、`weibo.post`（微博发帖），使用 DSH credentials 里的平台 Cookie；默认需确认 |
+| 跨 agent 任务巡检（M5） | 读 opencode 会话库（`opencode.db`，只读）提示失败/未收尾会话；读 DSH 定时任务存储提示即将执行/过期任务 |
 
 ## 安装
 
@@ -60,3 +61,4 @@ node test/client-smoke.mjs
 - 2026-12-22：M0 改名与骨架：包名 `dsh-dazongguan`、中文名「大总管」；新增事件引擎（Trigger/Event/Action/审计）、默认事件 E1–E8、LLM 判断、社交热搜来源、任务看板、首次使用引导；旧 v0.1.0 原型归档。依据：PRD Q1–Q32 + 实现计划 M0–M1。
 - 2026-12-22：M7/M8 首轮：A4 工具动作 `mail.reply` / `mail.draft`（nodemailer SMTP + LLM 草稿）；`lib/sync.js` + `scripts/sync-server.mjs`（每用户 token，跨设备同步任务/自定义事件/画像）；本地 link 安装需先 `npm install`。依据：PRD Q28 全做 + 实现计划 M7/M8。
 - 2026-12-22：第 2 轮：`lib/social-actions.js`（bilibili.like / weibo.post）；`test/watch.mjs`、`test/social.mjs`；设置页社交 Cookie 卡片；本地 git 仓库首次提交。依据：实现计划 M6/M7/M9。
+- 2026-12-22：第 3 轮：`scanOpencodeSessions()` 接入 E6（opencode 失败/未收尾会话，node:sqlite 只读）。依据：实现计划 M5 跨 agent。
