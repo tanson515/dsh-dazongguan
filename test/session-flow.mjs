@@ -72,11 +72,22 @@ await ok('patrol batch is delivered as ONE message into that session asking how 
   assert.equal(newPrompts.length, 1, 'one batched message per run')
   assert.equal(newPrompts[0].sessionId, 'session-dzg-1')
   const text = newPrompts[0].content[0].text
-  assert.ok(text.includes('你想怎么处理'), 'asks how to handle')
+  assert.ok(text.includes('请以「大总管」的口吻向老板汇报'), 'instructs the session agent to report to the boss')
+  assert.ok(text.includes('大总管巡检'), 'marked as a scheduler-format patrol message')
   assert.ok(text.includes('会话在等你'), 'lists the pending-session item')
   const evs = store.loadEvents().filter((e) => e.triggerId === 'E6')
   assert.ok(evs.length >= 2, 'two pending sessions in this batch')
   assert.ok(evs.every((e) => e.delivered === true), 'events marked delivered')
+})
+
+await ok('deliverToSession marks the injected prompt as schedule context (not the user voice)', async () => {
+  const sent = []
+  ctx.get = (name) => (name === 'agents' ? { get: (id) => (id === 'session-dzg-1' ? { followup: (m) => sent.push(m), session: {} } : undefined) } : undefined)
+  await engine.deliverToSession('session-dzg-1', 'hello')
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].source.kind, 'schedule')
+  assert.equal(sent[0].role, 'user')
+  assert.ok(String(sent[0].content[0].text).includes('hello'))
 })
 
 fs.rmSync(dir, { recursive: true, force: true })
