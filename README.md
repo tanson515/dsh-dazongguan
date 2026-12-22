@@ -48,11 +48,11 @@ dsh plugin --profile desktop add dsh-dazongguan
 ## 开发
 
 ```powershell
-node --check index.js
-node --check client.js
-node test/smoke.mjs
-node test/client-smoke.mjs
+npm install
+npm test
 ```
+
+`npm test` 会跑：smoke（设置/解析/洞察）、engine（闸门/权限/确认/动作）、watch（真实源 watch）、social（社交动作 mock）、sync（同步端点）、client-smoke（槽位注册）、render（jsdom 面板渲染）。
 
 旧 v0.1.0 原型源码归档在 `archive/dsh-proactive-assistant-v0.1.0.zip`。
 

@@ -34,6 +34,10 @@
     "digest"
   ],
   "license": "MIT",
+  "scripts": {
+    "test": "node test/smoke.mjs && node test/engine.mjs && node test/watch.mjs && node test/social.mjs && node test/sync.mjs && node test/client-smoke.mjs && node test/render.mjs",
+    "test:render": "node test/render.mjs"
+  },
   "engines": {
     "node": ">=22.15.0",
     "dsh": ">=0.3.0-rc.1 <0.4.0-0"
@@ -53,5 +57,10 @@
         "@deepseek-ai/dsh-client-locale"
       ]
     }
+  },
+  "devDependencies": {
+    "jsdom": "^31.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   }
 }

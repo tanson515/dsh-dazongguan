@@ -16,7 +16,7 @@ window.__ModuleLoader__.load({
       sub: { fontSize: 12, color: 'var(--dsw-alias-label-tertiary)', margin: '0 0 12px' },
       tabs: { display: 'flex', gap: 6, margin: '0 0 12px', borderBottom: '1px solid var(--dsw-alias-border-l2)', paddingBottom: 8, flexWrap: 'wrap' },
       tab: { height: 28, padding: '0 13px', borderRadius: 9, border: '1px solid var(--dsw-alias-border-l2)', background: 'transparent', color: 'var(--dsw-alias-label-secondary)', fontSize: 12.5, cursor: 'pointer' },
-      tabOn: { background: '#339CFF', borderColor: '#339CFF', color: '#fff' },
+      tabOn: { background: '#339CFF', border: '1px solid #339CFF', color: '#fff' },
       card: { border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 12, padding: '10px 12px', margin: '0 0 10px' },
       row: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
       btn: { height: 28, padding: '0 12px', borderRadius: 8, border: '1px solid #339CFF', background: '#339CFF', color: '#fff', fontSize: 12.5, cursor: 'pointer' },
@@ -196,7 +196,7 @@ window.__ModuleLoader__.load({
           h('div', { style: S.card },
             h('div', { style: S.h2 }, T('2. 发现之后默认做什么？', '2. Default action after a finding?')),
             h('div', { style: S.row }, ACTIONS.map((a) => h('button', { key: a, style: onboard.defaultAction === a ? { ...S.btn, padding: '0 10px' } : { ...S.btnGhost, padding: '0 10px' }, onClick: () => setOnboard({ ...onboard, defaultAction: a }) }, ACTION_LABEL[a]))),
-            h('div', { ...S.hint, marginTop: 4 }, T('之后每条事件也可以单独选动作。', 'Each trigger can override this later.'))),
+            h('div', { style: { ...S.hint, marginTop: 4 } }, T('之后每条事件也可以单独选动作。', 'Each trigger can override this later.'))),
           h('div', { style: S.card },
             h('div', { style: S.h2 }, T('3. 兴趣关键词（可选）', '3. Interest keywords (optional)')),
             h('textarea', { style: S.area, value: onboard.interests, onChange: (e) => setOnboard({ ...onboard, interests: e.target.value }), placeholder: 'AI, 开源, 游戏, 数码' })),
@@ -266,7 +266,7 @@ window.__ModuleLoader__.load({
             field(T('间隔（分钟）', 'Interval (min)'), input(newTrig.interval, (v) => setNewTrig({ ...newTrig, interval: v }), { type: 'number' })),
             field(T('动作', 'Action'), h('select', { style: S.input, value: newTrig.action, onChange: (e) => setNewTrig({ ...newTrig, action: e.target.value }) }, ACTIONS.map((a) => h('option', { key: a, value: a }, ACTION_LABEL[a])))),
             h('button', { style: S.btn, onClick: () => { void addTrigger() } }, T('添加', 'Add'))),
-          h('div', { ...S.hint, marginTop: 4 }, T('也可以在对话里对大总管说「帮我盯着 XX」来创建。', 'You can also ask Dazongguan in chat to watch something.'))),
+          h('div', { style: { ...S.hint, marginTop: 4 } }, T('也可以在对话里对大总管说「帮我盯着 XX」来创建。', 'You can also ask Dazongguan in chat to watch something.'))),
         notice ? h('div', { style: { ...S.ok, marginTop: 4 } }, notice) : null)
 
       const taskCols = [['todo', T('待办', 'To do')], ['doing', T('进行中', 'Doing')], ['waiting', T('等待中', 'Waiting')], ['review', T('待验收', 'Review')], ['done', T('已完成', 'Done')]]
@@ -305,13 +305,13 @@ window.__ModuleLoader__.load({
             field(T('每日 token 预算（0=无限）', 'Daily token budget (0=unlimited)'), input(form.llmBudget, (v) => set('llmBudget', v), { type: 'number' })),
             field(T('分析范围', 'Analysis range'), h('select', { style: S.input, value: form.analysisRange, onChange: (e) => set('analysisRange', e.target.value) }, [['all', T('全部', 'All')], ['30d', T('最近 1 个月', '30 days')], ['14d', T('最近 2 周', '14 days')], ['7d', T('最近 1 周', '7 days')]].map(([v, l]) => h('option', { key: v, value: v }, l)))),
             h('button', { style: S.btnGhost, disabled: busy, onClick: () => { void testLlm() } }, T('测试 LLM', 'Test LLM'))),
-          h('div', { ...S.hint, marginTop: 4 }, `当前模型：${data.llm?.provider || '?'} / ${data.llm?.model || '?'}（默认用 DSH 默认模型）`)),
+          h('div', { style: { ...S.hint, marginTop: 4 } }, `当前模型：${data.llm?.provider || '?'} / ${data.llm?.model || '?'}（默认用 DSH 默认模型）`)),
         h('div', { style: S.card }, h('div', { style: S.h2 }, T('兴趣与来源', 'Interests & sources')),
           h('label', { style: S.label }, T('兴趣关键词（逗号分隔）', 'Interest keywords')),
           h('textarea', { style: S.area, value: form.interests, onChange: (e) => set('interests', e.target.value) }),
           h('label', { style: S.label }, T('RSS / Atom 订阅（每行一个 URL）', 'RSS / Atom feeds')),
           h('textarea', { style: S.area, value: form.rss, onChange: (e) => set('rss', e.target.value), placeholder: 'https://example.com/feed.xml' }),
-          h('div', { ...S.grid, marginTop: 8 },
+          h('div', { style: { ...S.grid, marginTop: 8 } },
             field('Hacker News', h('input', { type: 'checkbox', checked: !!form.hackerNews, onChange: (e) => set('hackerNews', e.target.checked) })),
             field(T('本地会话洞察', 'Local session insight'), h('input', { type: 'checkbox', checked: !!form.session, onChange: (e) => set('session', e.target.checked) })),
             field('微博热搜', h('input', { type: 'checkbox', checked: !!form.weibo, onChange: (e) => set('weibo', e.target.checked) })),
@@ -340,7 +340,7 @@ window.__ModuleLoader__.load({
             field('B站 Cookie', input(form.biliCookie, (v) => set('biliCookie', v), { type: 'password', placeholder: T('用于 bilibili.like 动作', 'for bilibili.like') })),
             field('微博 Cookie', input(form.weiboCookie, (v) => set('weiboCookie', v), { type: 'password', placeholder: T('用于 weibo.post 动作', 'for weibo.post') })),
             h('button', { style: S.btnGhost, disabled: busy, onClick: async () => { setBusy(true); try { if (form.biliCookie) await rpc('cred.set', { name: 'bilibili.cookie', value: form.biliCookie }); if (form.weiboCookie) await rpc('cred.set', { name: 'weibo.cookie', value: form.weiboCookie }); setForm((p) => p ? { ...p, biliCookie: '', weiboCookie: '' } : p); setNotice(T('登录态已保存到 DSH credentials', 'Cookies saved')) } catch (e) { setNotice(String(e && e.message ? e.message : e)) } finally { setBusy(false) } } }, T('保存登录态', 'Save cookies'))),
-          h('div', { ...S.hint, marginTop: 4 }, T('Cookie 只存 DSH credentials，不进 settings.json。动作 A4 的 tool 选 bilibili.like / weibo.post 时使用。', 'Cookies go to DSH credentials; used by A4 tools bilibili.like / weibo.post.'))),
+          h('div', { style: { ...S.hint, marginTop: 4 } }, T('Cookie 只存 DSH credentials，不进 settings.json。动作 A4 的 tool 选 bilibili.like / weibo.post 时使用。', 'Cookies go to DSH credentials; used by A4 tools bilibili.like / weibo.post.'))),
         h('div', { style: S.card }, h('div', { style: S.h2 }, T('动作与投递', 'Actions & channels')),
           h('div', { style: S.grid },
             field(T('默认动作', 'Default action'), h('select', { style: S.input, value: form.defaultAction, onChange: (e) => set('defaultAction', e.target.value) }, ACTIONS.map((a) => h('option', { key: a, value: a }, ACTION_LABEL[a])))),
@@ -349,7 +349,7 @@ window.__ModuleLoader__.load({
             field(T('IM Webhook', 'IM webhook'), input(form.imWebhook, (v) => set('imWebhook', v))),
             field(T('新建会话工作目录', 'New session cwd'), input(form.newSessionCwd, (v) => set('newSessionCwd', v), { placeholder: 'D:\\DSH Workspace' }))),
           h('div', { style: { ...S.grid, marginTop: 8 } },
-            [['l0', 'L0'], ['l1', 'L1'], ['l2', 'L2'], ['l3', 'L3'], ['l4', 'L4']].map(([k, label]) => field(`${label} 授权`, h('select', { style: S.input, value: form[k], onChange: (e) => set(k, e.target.value) }, h('option', { value: 'auto' }, T('自动', 'Auto')), h('option', { value: 'confirm' }, T('逐次确认', 'Confirm')), h('option', { value: 'deny' }, T('禁止', 'Deny'))))))),
+            [['l0', 'L0'], ['l1', 'L1'], ['l2', 'L2'], ['l3', 'L3'], ['l4', 'L4']].map(([k, label]) => h('div', { key: k, style: S.field }, h('label', { style: S.label }, `${label} 授权`), h('select', { style: S.input, value: form[k], onChange: (e) => set(k, e.target.value) }, h('option', { value: 'auto' }, T('自动', 'Auto')), h('option', { value: 'confirm' }, T('逐次确认', 'Confirm')), h('option', { value: 'deny' }, T('禁止', 'Deny'))))))),
         h('div', { style: S.card }, h('div', { style: S.h2 }, T('跨设备同步 / 多用户', 'Cross-device sync / multi-user')),
           h('div', { style: S.grid },
             field(T('启用同步', 'Enable sync'), h('input', { type: 'checkbox', checked: !!form.syncEnabled, onChange: (e) => set('syncEnabled', e.target.checked) })),
@@ -358,7 +358,7 @@ window.__ModuleLoader__.load({
             field(T('令牌（留空不改）', 'Token'), input(form.syncToken, (v) => set('syncToken', v), { type: 'password', placeholder: form.syncHasToken ? T('已保存', 'Saved') : '' })),
             field(T('同步间隔（分钟）', 'Sync interval (min)'), input(form.syncInterval, (v) => set('syncInterval', v), { type: 'number' })),
             h('button', { style: S.btnGhost, disabled: busy, onClick: async () => { setBusy(true); try { const r = await rpc('sync.run'); setNotice(r.skipped ? T('同步未启用', 'Sync disabled') : T('同步完成', 'Synced')) } catch (e) { setNotice(String(e && e.message ? e.message : e)) } finally { setBusy(false) } } }, T('立即同步', 'Sync now'))),
-          h('div', { ...S.hint, marginTop: 4 }, T('同步用户创建的事件、任务和画像；内置事件与设置（含凭据）不上传。服务端可用 scripts/sync-server.mjs 自建。', 'Syncs user triggers, tasks and profile; built-in triggers and settings are not uploaded. Self-host with scripts/sync-server.mjs.'))),
+          h('div', { style: { ...S.hint, marginTop: 4 } }, T('同步用户创建的事件、任务和画像；内置事件与设置（含凭据）不上传。服务端可用 scripts/sync-server.mjs 自建。', 'Syncs user triggers, tasks and profile; built-in triggers and settings are not uploaded. Self-host with scripts/sync-server.mjs.'))),
         h('div', { style: S.row },
           h('button', { style: S.btn, disabled: busy, onClick: () => { void save() } }, busy ? T('保存中…', 'Saving…') : T('保存设置', 'Save settings')),
           notice ? h('span', { style: S.ok }, notice) : null),
@@ -369,7 +369,7 @@ window.__ModuleLoader__.load({
         h('div', { style: S.sub }, T('贾维斯式的主动管家：自己醒来，看邮件、刷帖子、读会话、盯任务；该提醒的提醒，该做的做。', 'A Jarvis-style proactive butler.')),
         h('div', { style: S.tabs }, tabBtn('inbox', `${T('收件箱', 'Inbox')} (${counts.inbox ?? 0})`), tabBtn('triggers', T('事件', 'Triggers')), tabBtn('tasks', T('任务', 'Tasks')), tabBtn('settings', T('设置', 'Settings'))),
         tab === 'inbox' ? inboxTab : tab === 'triggers' ? triggersTab : tab === 'tasks' ? tasksTab : settingsTab,
-        audit ? h('div', { style: S.card, marginTop: 10 }, h('div', { style: S.row }, h('span', { style: S.h2, margin: 0 }, T('最近审计', 'Recent audit')), h('button', { style: { ...S.btnGhost, height: 24, fontSize: 12, marginLeft: 'auto' }, onClick: () => setAudit(null) }, T('关闭', 'Close'))), audit.length ? audit.map((a, i) => h('div', { key: i, style: { ...S.hint, padding: '2px 0' } }, `${fmtTime(a.ts)} · ${a.type}${a.triggerId ? ` · ${a.triggerId}` : ''}${a.title ? ` · ${a.title}` : ''}${a.summary ? ` · ${a.summary}` : ''}${a.error ? ` · ${a.error}` : ''}${a.reason ? ` · ${a.reason}` : ''}`)) : h('div', { style: S.hint }, T('暂无审计记录', 'No audit yet'))) : null)
+        audit ? h('div', { style: { ...S.card, marginTop: 10 } }, h('div', { style: S.row }, h('span', { style: S.h2, margin: 0 }, T('最近审计', 'Recent audit')), h('button', { style: { ...S.btnGhost, height: 24, fontSize: 12, marginLeft: 'auto' }, onClick: () => setAudit(null) }, T('关闭', 'Close'))), audit.length ? audit.map((a, i) => h('div', { key: i, style: { ...S.hint, padding: '2px 0' } }, `${fmtTime(a.ts)} · ${a.type}${a.triggerId ? ` · ${a.triggerId}` : ''}${a.title ? ` · ${a.title}` : ''}${a.summary ? ` · ${a.summary}` : ''}${a.error ? ` · ${a.error}` : ''}${a.reason ? ` · ${a.reason}` : ''}`)) : h('div', { style: S.hint }, T('暂无审计记录', 'No audit yet'))) : null)
     }
 
     let ctxRef = null
