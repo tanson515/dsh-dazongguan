@@ -19,7 +19,13 @@ export function apply(ctx, config = {}) {
     const s = store.loadSettings()
     let hasPass = false
     try { hasPass = await engine.hasMailPass() } catch { /* ignore */ }
-    return { ...s, sync: { ...s.sync, token: s.sync.token ? '••••••••' : '' }, sources: { ...s.sources, mail: { ...s.sources.mail, hasPass } } }
+    const mailAccounts = []
+    for (const a of s.sources.mailAccounts || []) {
+      let hp = false
+      try { hp = await engine.hasMailPass(a.id) } catch { /* ignore */ }
+      mailAccounts.push({ ...a, hasPass: hp })
+    }
+    return { ...s, sync: { ...s.sync, token: s.sync.token ? '••••••••' : '' }, sources: { ...s.sources, mail: { ...s.sources.mail, hasPass }, mailAccounts } }
   }
 
   // ── RPC endpoints ────────────────────────────────────────────────────────
@@ -115,6 +121,20 @@ export function apply(ctx, config = {}) {
           patch.sources = { ...patch.sources, mail: m }
         }
         if (pass) await engine.setMailPass(pass)
+        if (Array.isArray(patch.sources?.mailAccounts)) {
+          const cleaned = []
+          for (const a of patch.sources.mailAccounts) {
+            if (!a || typeof a !== 'object') continue
+            const c = { ...a }
+            if (c.pass !== undefined) {
+              const ap = String(c.pass || '')
+              if (ap) await engine.setMailPass(ap, String(c.id || ''))
+              delete c.pass
+            }
+            cleaned.push(c)
+          }
+          patch.sources = { ...patch.sources, mailAccounts: cleaned }
+        }
         if (patch.sync && typeof patch.sync === 'object' && (patch.sync.token === '' || patch.sync.token === '••••••••')) delete patch.sync.token
         store.saveSettings(patch)
         store.appendAudit({ type: 'settings_saved' })
@@ -122,8 +142,10 @@ export function apply(ctx, config = {}) {
       }
       case 'settings.testMail': {
         const s = store.loadSettings()
-        const pass = await engine.getMailPass()
-        const mail = { ...s.sources.mail, ...(payload.mail && typeof payload.mail === 'object' ? payload.mail : {}) }
+        const accountId = String(payload.accountId || '')
+        const base = accountId ? ((s.sources.mailAccounts || []).find((a) => a.id === accountId) || {}) : s.sources.mail
+        let pass = await engine.getMailPass(accountId)
+        const mail = { ...base, ...(payload.mail && typeof payload.mail === 'object' ? payload.mail : {}) }
         if (mail.pass) { pass = String(mail.pass); delete mail.pass }
         mail.enabled = true
         const r = await fetchMail(mail, pass)
