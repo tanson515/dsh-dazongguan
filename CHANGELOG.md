@@ -15,6 +15,7 @@
 - 左侧面板入口：`sidebar.panellist`（id=dazongguan，order=30）+ `main`（key=dazongguan），与插件市场 / 自动化任务 / 代码评审同排。
 - 会话通知：首次使用自动新建长期会话「大总管」；巡检/事件按批合并成一条消息投递到该会话并询问怎么处理（内置事件默认动作 A1）。
 - 会话通知修正：投递消息带 `source.kind = schedule`（调度上下文，不显示成 user 消息），文本为给会话 agent 的巡检指令，由「大总管」回复老板；旧会话自动归档。
+- 知乎热榜：可用 `zhihu-cli auth import` 的登录态（读取 `~/.zhihu-cli/config.json` 的 Cookie）拉取；无登录态时保持原行为。
 - 工具：`dazongguan_status` / `_run` / `_inbox` / `_ack` / `_confirm` / `_watch` / `_task` / `_prefs`。
 - 邮件授权码存 DSH credentials（`dazongguan.mail.pass`）。
 
