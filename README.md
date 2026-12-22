@@ -10,9 +10,9 @@
 | 能力 | 说明 |
 |---|---|
 | 事件引擎 | Trigger（事件规则）→ 来源 → 判定闸门 → 动作 → 审计；常驻调度，默认每 60 分钟巡检 |
-| 默认事件 E1–E8 | 晨间巡检、心跳巡检、重要邮件、订阅源新文章、行为洞察、会话卡在等确认、任务完成/失败、自定义 watch |
+| 默认事件 E1–E8 | 晨间巡检、心跳巡检、重要邮件、订阅源新文章、工作台账（行为洞察 2.0）、会话卡在等确认、任务完成/失败、自定义 watch |
 | 来源 | 邮件（IMAP，读取程度可配：邮件头/正文）、RSS/Atom、Hacker News、本地 DSH 会话、微博热搜、知乎热榜（需 `zhihu-cli` 已登录，Cookie 在 `~/.zhihu-cli/config.json`）、B站热门、X 时间线（需 `xreach-cli` 已登录，`~/.config/xfetch/session.json`） |
-| LLM | 用 DSH 默认模型：判断值不值得说、行为洞察语义分析；预算默认无限、可配 |
+| LLM | 用 DSH 默认模型：判断值不值得说、工作台账（会话摘要 + 工作项归并）；预算默认无限、可配 |
 | 动作 A0–A4 | 收件箱 / 投递会话 / 新建会话执行 / 通知 Webhook / 工具动作 |
 | 权限 L0–L4 | 默认 L0–L2 自动、L3 逐次确认、L4 禁止；所有级别可在设置里调整 |
 | 任务看板 | 任务总账（待办/进行中/等待中/待验收/已完成） |
@@ -41,10 +41,10 @@ dsh plugin --profile desktop add dsh-dazongguan
 
 ## 数据与隐私
 
-- 数据目录：`<DSH_HOME>/dazongguan/`（默认 `~/.dsh/dazongguan/`）：settings / triggers / events / tasks / profile / state / digests / audit。
+- 数据目录：`<DSH_HOME>/dazongguan/`（默认 `~/.dsh/dazongguan/`）：settings / triggers / events / tasks / profile / state / digests / ledger / audit。
 - 邮件授权码存 DSH credentials（`dazongguan.mail.pass`），不写进 settings.json。
 - 数据只存本机；LLM 分析会把相关摘要发给当前 DSH 默认模型（可在设置里关闭 LLM 或设预算）。
-- 行为洞察读本机会话日志（zstd JSONL），范围由「分析范围」设置决定。
+- 工作台账读三个 agent 的本地会话：DSH（`~/.dsh/sessions` zstd JSONL）、opencode（`~/.local/share/opencode/opencode.db`）、Hermes（`%LOCALAPPDATA%/hermes/state.db`）；范围由「分析范围」设置决定。每个会话用 LLM 总结「在做什么工作 / 产出 / 状态」，同一件事的多个会话归并成一个工作项（进行中 / 已完成 / 搁置），存 `ledger.json`，面板有「台账」页。会话摘要按指纹缓存，没变化不重算。
 
 ## 给 Agent 的工具
 
@@ -57,7 +57,7 @@ npm install
 npm test
 ```
 
-`npm test` 会跑：smoke（设置/解析/洞察）、engine（闸门/权限/确认/动作）、watch（真实源 watch）、social（社交动作 mock）、sync（同步端点）、client-smoke（槽位注册）、render（jsdom 面板渲染）。
+`npm test` 会跑：smoke（设置/解析/洞察）、engine（闸门/权限/确认/动作）、session-flow（会话投递）、ledger（工作台账）、watch（真实源 watch）、social（社交动作 mock）、sync（同步端点）、client-smoke（槽位注册）、render（jsdom 面板渲染）。
 
 旧 v0.1.0 原型源码归档在 `archive/dsh-proactive-assistant-v0.1.0.zip`。
 

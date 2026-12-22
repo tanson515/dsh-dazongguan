@@ -53,6 +53,9 @@ function overview(onboardingDone = false) {
     tasks: onboardingDone ? [{ id: 'task-1', title: '测试任务', status: 'todo', nextStep: '下一步' }] : [],
     digests: [], counts: { inbox: onboardingDone ? 2 : 0, new: 1, awaiting: 1 },
     llm: { provider: 'opencode-go', model: 'deepseek-v4.1-flash' }, dataDir: 'C:/x', running: false,
+    ledger: onboardingDone ? { generatedAt: Date.now(), days: 7, sessionCount: 3, agents: { dsh: 1, opencode: 2 }, items: [
+      { id: 'wi:1', title: '测试工作项', summary: '在做某件工作', status: 'doing', suggestion: '继续推进', agents: ['dsh', 'opencode'], sessionCount: 3, recentAt: Date.now(), samples: ['在写代码'] },
+    ] } : undefined,
   }
 }
 
@@ -89,6 +92,16 @@ text = document.getElementById('root').textContent
 assert.ok(text.includes('巡检节律'), 'settings form rendered')
 assert.ok(text.includes('跨设备同步'), 'sync card rendered')
 console.log('render ok (settings):', text.slice(0, 90).replace(/\s+/g, ' '))
+
+// 4) switch to the ledger tab and check the work item renders
+const ledgerBtn = [...document.querySelectorAll('button')].find((b) => b.textContent.includes('台账'))
+assert.ok(ledgerBtn, 'ledger tab button exists')
+await act(async () => { ledgerBtn.click() })
+await new Promise((r) => setTimeout(r, 40))
+text = document.getElementById('root').textContent
+assert.ok(text.includes('工作台账'), 'ledger tab rendered')
+assert.ok(text.includes('测试工作项'), 'ledger item rendered')
+console.log('render ok (ledger):', text.slice(0, 90).replace(/\s+/g, ' '))
 
 await act(async () => { root.unmount() })
 console.log('render smoke done')

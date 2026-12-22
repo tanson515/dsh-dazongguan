@@ -50,7 +50,9 @@ export function apply(ctx, config = {}) {
           task: events.filter((x) => x.kind === 'task' && x.status === 'new').length,
         }
         const sel = engine.llm.resolveModel(store.loadSettings())
-        return { settings, state, events: events.slice(0, 200), triggers, tasks, digests: digests.slice(0, 5), counts, llm: { provider: sel.provider, model: sel.model }, dataDir, running: engine.getRunning() }
+        const lg = store.loadLedger()
+        const ledger = { generatedAt: lg.generatedAt || 0, days: lg.days || 7, items: lg.items || [], sessionCount: lg.sessionCount || 0, agents: lg.agents || {}, errors: lg.errors || {} }
+        return { settings, state, events: events.slice(0, 200), triggers, tasks, digests: digests.slice(0, 5), counts, llm: { provider: sel.provider, model: sel.model }, dataDir, running: engine.getRunning(), ledger }
       }
       case 'events.list': {
         let items = store.loadEvents()
