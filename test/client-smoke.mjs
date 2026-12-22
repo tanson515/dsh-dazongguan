@@ -32,8 +32,13 @@ mod.apply({
     register: (opts, comp) => { registered.push({ opts, comp }); return () => {} },
   },
 })
-assert.equal(registered.length, 1)
-assert.equal(registered[0].opts.name, 'plugins.bundle.config')
-assert.equal(registered[0].opts.key, 'dsh-dazongguan')
-assert.equal(typeof registered[0].comp, 'function')
+assert.equal(registered.length, 3)
+const byName = Object.fromEntries(registered.map((r) => [r.opts.name, r]))
+assert.equal(byName['plugins.bundle.config'].opts.key, 'dsh-dazongguan')
+assert.equal(byName['main'].opts.key, 'dazongguan')
+assert.equal(byName['sidebar.panellist'].opts.id, 'dazongguan')
+assert.equal(byName['sidebar.panellist'].opts.order, 30)
+assert.equal(byName['sidebar.panellist'].opts.label(), '大总管')
+assert.equal(typeof byName['sidebar.panellist'].comp, 'function')
+assert.equal(byName['sidebar.panellist'].comp({ size: 18 })[0], 'svg')
 console.log('client smoke ok')

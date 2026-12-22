@@ -12,6 +12,8 @@
 - 任务看板（任务总账）与任务巡检（E6/E7）。
 - 跨设备同步 / 多用户：`lib/sync.js` + `scripts/sync-server.mjs`（每用户 token）。
 - 面板：收件箱 / 事件 / 任务 / 设置 + 首次使用引导。
+- 左侧面板入口：`sidebar.panellist`（id=dazongguan，order=30）+ `main`（key=dazongguan），与插件市场 / 自动化任务 / 代码评审同排。
+- 会话通知：首次使用自动新建长期会话「大总管」；巡检/事件按批合并成一条消息投递到该会话并询问怎么处理（内置事件默认动作 A1）。
 - 工具：`dazongguan_status` / `_run` / `_inbox` / `_ack` / `_confirm` / `_watch` / `_task` / `_prefs`。
 - 邮件授权码存 DSH credentials（`dazongguan.mail.pass`）。
 

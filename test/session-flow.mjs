@@ -1,0 +1,83 @@
+// New-session notification flow: the first use creates one long-lived 大总管
+// session; later patrol batches are delivered into that same session as one
+// message that asks the boss how to handle the items.
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { createStore } from '../lib/store.js'
+import { createEngine } from '../lib/engine.js'
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-session-'))
+const store = createStore(dir)
+const calls = { create: 0, prompt: [], rename: [] }
+const ctx = {
+  get(name) {
+    if (name !== 'sessionController') return undefined
+    return {
+      async create() { calls.create += 1; return { sessionId: 'session-dzg-' + calls.create } },
+      async rename(r) { calls.rename.push(r); return r },
+      async prompt(req) { calls.prompt.push(req); return { accepted: true } },
+      async list() { return { items: [
+        { sessionId: 's-a', updatedAt: Date.now(), blank: false },
+        { sessionId: 's-b', updatedAt: Date.now() - 1000, blank: false },
+      ] } },
+      async state() { return { running: false, pendingInput: ['approval'] } },
+    }
+  },
+}
+const engine = createEngine({ ctx, store })
+const s0 = store.loadSettings()
+s0.llm.enabled = false
+s0.onboardingDone = true
+s0.sources.hackerNews = false
+s0.sources.session = false
+s0.sources.mail.enabled = false
+s0.sources.mailAccounts = []
+s0.channels.sessionId = ''
+store.saveSettings(s0)
+
+let passed = 0
+async function ok(name, fn) { try { await fn(); passed += 1; console.log('ok -', name) } catch (e) { console.error('FAIL -', name, '\n ', e.message); process.exitCode = 1 } }
+
+await ok('default builtin triggers now deliver to the session (A1)', async () => {
+  const t = store.loadTriggers()
+  const e2 = t.find((x) => x.id === 'E2'), e3 = t.find((x) => x.id === 'E3')
+  assert.equal(e2.action, 'A1')
+  assert.equal(e3.action, 'A1')
+})
+
+await ok('first use creates one owner session and stores its id', async () => {
+  const sid = await engine.ensureOwnerSession()
+  assert.equal(sid, 'session-dzg-1')
+  assert.equal(store.loadSettings().channels.sessionId, 'session-dzg-1')
+  assert.equal(calls.create, 1)
+  assert.equal(calls.prompt.length, 1)
+  assert.ok(String(calls.prompt[0].content[0].text).includes('大总管上线'))
+  assert.equal(calls.rename[0].title, '大总管')
+})
+
+await ok('ensureOwnerSession is idempotent', async () => {
+  const sid = await engine.ensureOwnerSession()
+  assert.equal(sid, 'session-dzg-1')
+  assert.equal(calls.create, 1)
+})
+
+await ok('patrol batch is delivered as ONE message into that session asking how to handle', async () => {
+  const trigger = { id: 'E6', name: '会话卡在等确认', kind: 'task', schedule: { type: 'interval', minutes: 5 }, params: { watch: 'pending' }, action: 'A1', level: 'L1', enabled: true }
+  const before = calls.prompt.length
+  const r = await engine.runTrigger(trigger, { manual: true })
+  assert.match(r.summary, /任务巡检：发现/)
+  const newPrompts = calls.prompt.slice(before)
+  assert.equal(newPrompts.length, 1, 'one batched message per run')
+  assert.equal(newPrompts[0].sessionId, 'session-dzg-1')
+  const text = newPrompts[0].content[0].text
+  assert.ok(text.includes('你想怎么处理'), 'asks how to handle')
+  assert.ok(text.includes('会话在等你'), 'lists the pending-session item')
+  const evs = store.loadEvents().filter((e) => e.triggerId === 'E6')
+  assert.ok(evs.length >= 2, 'two pending sessions in this batch')
+  assert.ok(evs.every((e) => e.delivered === true), 'events marked delivered')
+})
+
+fs.rmSync(dir, { recursive: true, force: true })
+console.log(`\n${passed} session-flow checks passed`)

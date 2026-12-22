@@ -23,7 +23,7 @@ let Panel = null
 function makeCtx(dataFn) {
   return {
     get(name) { return name === 'connection' ? { rpc: { call: async () => ({ ok: true, value: dataFn() }) } } : undefined },
-    slots: { inject: (_slot, cb) => cb(), register: (_opts, comp) => { Panel = comp; return () => {} } },
+    slots: { inject: (_slot, cb) => cb(), register: (opts, comp) => { if (opts.name === 'main' || opts.name === 'plugins.bundle.config') Panel = comp; return () => {} } },
   }
 }
 

@@ -158,6 +158,7 @@ export function apply(ctx, config = {}) {
         if (payload.interests) patch.interests = payload.interests
         if (payload.levels && typeof payload.levels === 'object') patch.levels = payload.levels
         const next = store.saveSettings(patch)
+        try { await engine.ensureOwnerSession() } catch { /* ignore */ }
         return { settings: await settingsForClient() }
       }
       case 'tasks.list': return { items: store.loadTasks() }

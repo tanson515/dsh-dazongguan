@@ -373,6 +373,15 @@ window.__ModuleLoader__.load({
     }
 
     let ctxRef = null
+    function PanelIcon({ size }) {
+      const s = size || 18
+      return h('svg', { width: s, height: s, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true', style: { display: 'block' } },
+        h('circle', { cx: 12, cy: 12, r: 8.5 }),
+        h('circle', { cx: 12, cy: 12, r: 4.5, opacity: 0.6 }),
+        h('path', { d: 'M12 12V3.5A8.5 8.5 0 0 1 18.5 6' }),
+        h('path', { d: 'M12 12l5.5-5.5' }),
+        h('circle', { cx: 15.5, cy: 8, r: 1.1, fill: 'currentColor', stroke: 'none' }))
+    }
     return {
       inject: ['slots'],
       apply(ctx) {
@@ -381,6 +390,11 @@ window.__ModuleLoader__.load({
           try { ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({ name: 'plugins.bundle.config', key }, Panel)) }
           catch (e) { console.warn('[dsh-dazongguan] failed to register panel: ' + ((e && e.message) || e)) }
         }
+        // Global panel entry: same left-hand panel list as 插件市场 / 自动化任务 / 代码评审.
+        try { ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: 'dazongguan' }, Panel)) }
+        catch (e) { console.warn('[dsh-dazongguan] failed to register main panel: ' + ((e && e.message) || e)) }
+        try { ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: 'dazongguan', order: 30, label: () => T('大总管', 'Dazongguan') }, PanelIcon)) }
+        catch (e) { console.warn('[dsh-dazongguan] failed to register sidebar entry: ' + ((e && e.message) || e)) }
       },
     }
   },

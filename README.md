@@ -22,6 +22,8 @@
 | 社交动作（M7） | A4 工具动作 `bilibili.like`（B站点赞）、`weibo.post`（微博发帖），使用 DSH credentials 里的平台 Cookie；默认需确认 |
 | 跨 agent 任务巡检（M5） | 读 opencode 会话库（`opencode.db`，只读）提示失败/未收尾会话；读 DSH 定时任务存储提示即将执行/过期任务 |
 | 通知（M4） | A3：Webhook（notifyWebhook / imWebhook）+ Windows toast（`channels.windowsToast`，默认开） |
+| 桌面入口 | 左侧面板栏（与插件市场 / 自动化任务 / 代码评审同一排）新增「大总管」入口；原插件配置页保留 |
+| 会话通知 | 首次使用自动新建长期会话「大总管」；之后巡检 / 事件按批合并成一条消息投递到该会话并问「你想怎么处理」；收件箱仍留档 |
 
 ## 安装
 
@@ -32,6 +34,8 @@ dsh plugin --profile desktop add dsh-dazongguan
 ```
 
 本地目录安装用 `plugin_manager install_bundle`，目标为本目录绝对路径。首次安装后按面板引导完成设置。
+
+首次使用完成后，大总管会自动新建一个名为「大总管」的会话，之后每次巡检（邮件 / 订阅 / 热榜 / 任务等）发现值得说的事，都会在这个会话里列出并问你想怎么处理。
 
 > 本地 `link:` 安装时 pnpm 不会安装本包的依赖；请在插件目录执行 `npm install --omit=dev`（安装 imapflow、nodemailer）。npm 发布安装则自动处理。
 
