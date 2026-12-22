@@ -311,8 +311,9 @@ window.__ModuleLoader__.load({
 
       const lg = data.ledger || { items: [] }
       const lgItems = lg.items || []
-      const lgStat = { continue: lgItems.filter((x) => x.status !== 'done'), done: lgItems.filter((x) => x.status === 'done') }
-      const LG_LABEL = { continue: T('需要继续推进', 'Continue'), done: T('已完成', 'Done') }
+      const lgStat = { continue: lgItems.filter((x) => x.status === 'continue' || !x.status), waiting: lgItems.filter((x) => x.status === 'waiting'), done: lgItems.filter((x) => x.status === 'done') }
+      const LG_LABEL = { continue: T('需要继续推进', 'Continue'), waiting: T('等待中', 'Waiting'), done: T('已完成', 'Done') }
+      const LG_BTN = { continue: T('继续推进', 'Continue'), waiting: T('等待中', 'Waiting'), done: T('已完成', 'Done') }
       const AGENT_NAME = { dsh: 'DSH', opencode: 'opencode', hermes: 'Hermes' }
       const job = lg.job
       const jobPhase = job ? ({ summarize: T('逐会话摘要', 'Summarizing'), merge: T('归并工作项 + 提炼习惯', 'Merging'), habits: T('提炼习惯', 'Habits') }[job.phase] || job.phase) : ''
@@ -342,7 +343,7 @@ window.__ModuleLoader__.load({
               h('span', { style: { flex: 1, marginLeft: 6 } }, x.statement),
               h('span', { style: S.hint }, `${x.confidence || ''}${x.lastSeen ? ' · ' + fmtTime(x.lastSeen) : ''}`)),
             x.evidence ? h('div', { style: { ...S.meta, marginLeft: 6 } }, `依据：${x.evidence}`) : null))) : h('div', { style: S.card }, h('div', { style: S.h2 }, T('用户习惯', 'User habits')), h('div', { style: S.hint }, T('还没有用户习惯（首次分析完成前先按没有习惯来）。', 'No habits yet.'))),
-        ['continue', 'done'].map((st) => {
+        ['continue', 'waiting', 'done'].map((st) => {
           const list = lgStat[st]
           return h('div', { key: st, style: S.card },
             h('div', { style: S.h2 }, `${LG_LABEL[st]}（${list.length}）`),
@@ -355,9 +356,7 @@ window.__ModuleLoader__.load({
               it.suggestion ? h('div', { style: { ...S.meta, marginTop: 2 } }, `💡 ${it.suggestion}`) : null,
               (it.nextSteps || []).length ? h('div', { style: { ...S.meta, marginTop: 2 } }, `下一步：${it.nextSteps.join(' ／ ').slice(0, 200)}`) : null,
               h('div', { style: { ...S.row, marginTop: 4 } },
-                st === 'continue'
-                  ? h('button', { style: { ...S.btnGhost, height: 22, fontSize: 12 }, onClick: () => { void setInsightStatus(it.id, 'done') } }, T('标为已完成', 'Mark done'))
-                  : h('button', { style: { ...S.btnGhost, height: 22, fontSize: 12 }, onClick: () => { void setInsightStatus(it.id, 'continue') } }, T('标为继续推进', 'Mark continue'))))) : h('div', { style: S.hint }, '—'))
+                ['continue', 'waiting', 'done'].filter((s) => s !== st).map((s) => h('button', { key: s, style: { ...S.btnGhost, height: 22, fontSize: 12 }, onClick: () => { void setInsightStatus(it.id, s) } }, `${T('标为', 'Mark ')}${LG_BTN[s]}`))))) : h('div', { style: S.hint }, '—'))
         }),
         notice ? h('div', { style: { ...S.ok, marginTop: 4 } }, notice) : null)
 

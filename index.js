@@ -58,7 +58,7 @@ export function apply(ctx, config = {}) {
       }
       case 'insight.setStatus': {
         const id = String(payload.id || '')
-        const status = payload.status === 'done' ? 'done' : 'continue'
+        const status = ['continue', 'waiting', 'done'].includes(payload.status) ? payload.status : 'continue'
         const lg = store.loadLedger()
         const it = (lg.items || []).find((x) => x.id === id)
         if (!it) throw new Error('没有这个工作项')

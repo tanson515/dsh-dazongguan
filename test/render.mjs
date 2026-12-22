@@ -56,6 +56,7 @@ function overview(onboardingDone = false) {
     ledger: onboardingDone ? { generatedAt: Date.now(), days: 7, sessionCount: 3, agents: { dsh: 1, opencode: 2 }, job: null, items: [
       { id: 'wi:1', title: '测试工作项', summary: '在做某件工作', status: 'continue', suggestion: '继续推进', agents: ['dsh', 'opencode'], roles: ['game-build'], sessionCount: 3, recentAt: Date.now(), samples: ['在写代码'], nextSteps: ['下一步'] },
       { id: 'wi:2', title: '已完成工作项', summary: '做完了', status: 'done', archiveReady: true, agents: ['opencode'], sessionCount: 1, recentAt: Date.now() },
+      { id: 'wi:3', title: '等待中的工作项', summary: '等用户确认', status: 'waiting', agents: ['dsh'], sessionCount: 1, recentAt: Date.now() },
     ] } : undefined,
     habits: onboardingDone ? { updatedAt: Date.now(), habits: [{ id: 'h:1', kind: 'agent-role', statement: '习惯用 opencode 做编程', evidence: '依据', confidence: 'high', status: 'active' }] } : undefined,
   }
@@ -107,6 +108,7 @@ assert.ok(text.includes('用户习惯'), 'habits rendered')
 assert.ok(text.includes('习惯用 opencode 做编程'), 'habit statement rendered')
 assert.ok(text.includes('可归档'), 'archive-ready badge rendered')
 assert.ok(text.includes('洞察范围'), 'insight range selector rendered')
+assert.ok(text.includes('等待中'), 'waiting column rendered')
 console.log('render ok (ledger):', text.slice(0, 90).replace(/\s+/g, ' '))
 
 await act(async () => { root.unmount() })

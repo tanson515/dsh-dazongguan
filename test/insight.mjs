@@ -153,6 +153,12 @@ await ok('syncTasksFromLedger upserts insight tasks (continue→doing, done→do
   const r2 = syncTasksFromLedger(r1.tasks, ledger2, 2000)
   assert.equal(r2.tasks.filter((t) => t.insightId === 'wi:aaa').length, 1)
   assert.equal(r2.tasks.find((t) => t.insightId === 'wi:aaa').status, 'done')
+  // waiting → waiting；不在台账里的旧 insight 任务会被清掉
+  const ledger3 = { items: [{ ...ledger.items[0], id: 'wi:ccc', title: '等待任务', status: 'waiting' }] }
+  const r3 = syncTasksFromLedger(r2.tasks, ledger3, 3000)
+  assert.equal(r3.tasks.filter((t) => t.source === 'insight').length, 1)
+  assert.equal(r3.tasks.find((t) => t.insightId === 'wi:ccc').status, 'waiting')
+  assert.ok(r3.tasks.find((t) => t.id === 'task-user'))
 })
 
 fs.rmSync(root, { recursive: true, force: true })
