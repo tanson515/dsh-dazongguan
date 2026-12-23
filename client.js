@@ -55,6 +55,26 @@ window.__ModuleLoader__.load({
       const d = new Date(ms); const p = (n) => String(n).padStart(2, '0')
       return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
     }
+    function parseStartMs(s) {
+      const m = String(s || '').match(/(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[ T](\d{1,2}):(\d{2}))?/)
+      if (!m) return 0
+      return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4] || 0), Number(m[5] || 0)).getTime()
+    }
+    function durText(ms) {
+      const mins = Math.floor(Math.max(0, ms) / 60000)
+      if (mins < 1) return '不到 1 分钟'
+      const h = Math.floor(mins / 60), m = mins % 60
+      const d = Math.floor(h / 24), hh = h % 24
+      if (d >= 1) return `${d} 天${hh ? ' ' + hh + ' 小时' : ''}`
+      if (h >= 1) return `${h} 小时${m ? ' ' + m + ' 分' : ''}`
+      return `${m} 分钟`
+    }
+    function elapsedOf(t) {
+      const st = parseStartMs(t.startedAt)
+      if (!st) return ''
+      const end = t.status === 'done' ? Math.max(Number(t.updatedAt) || 0, st) : Date.now()
+      return durText(end - st)
+    }
     function triggerDesc(t) {
       const info = TRIGGER_INFO[t.id]
       return info ? `${info[0]} — ${T(info[1], info[2])}` : (t.name || t.id)
@@ -201,7 +221,7 @@ window.__ModuleLoader__.load({
         return h('details', { style: { marginTop: 2 } },
           h('summary', { style: { ...S.hint, cursor: 'pointer' } }, `📄 任务档案 · 更新 ${fmtTime(d.updatedAt)}`),
           h('div', { style: { ...S.meta, marginTop: 2, whiteSpace: 'pre-wrap', lineHeight: 1.6, color: 'var(--dsw-alias-label-secondary)' } },
-            `【初衷】${d.origin}\n【需求】${d.requirements}\n【设计】${d.design}\n【变动】${d.changes}\n【时间节点】起 ${d.startedAt || '—'} · 截止 ${d.due || '—'} · 下一节点 ${d.nextAt || '—'} ${d.nextNode || ''}\n【完成标准】${(d.criteria || []).map((c) => `[${c.check}] ${c.text}`).join('；') || '—'}\n【出处】${(d.sources || []).join('；') || '—'}`))
+            `【初衷】${d.origin}\n【需求】${d.requirements}\n【设计】${d.design}\n【变动】${d.changes}\n【时间节点】起 ${d.startedAt || '—'} · 已用 ${elapsedOf({ startedAt: d.startedAt, status: t.status, updatedAt: t.updatedAt }) || '—'} · 截止 ${d.due || '—'} · 下一节点 ${d.nextAt || '—'} ${d.nextNode || ''}\n【完成标准】${(d.criteria || []).map((c) => `[${c.check}] ${c.text}`).join('；') || '—'}\n【出处】${(d.sources || []).join('；') || '—'}`))
       }
 
       const tasksTab = h('div', null,
@@ -219,7 +239,7 @@ window.__ModuleLoader__.load({
                 t.source === 'dispatch' ? h('span', { style: S.badge }, T('大总管派活', 'dispatched')) : null,
                 t.agent ? h('span', { style: S.hint }, t.agent) : null,
                 t.meshTaskId ? h('span', { style: S.hint }, t.meshTaskId) : null),
-              h('div', { style: S.meta }, `⏱ ${t.nextAt || t.due || '—'}${t.nextNode ? ' · ' + String(t.nextNode).slice(0, 24) : ''}`),
+              h('div', { style: S.meta }, elapsedOf(t) ? `⏱ ${t.status === 'done' ? '耗时共 ' : '已 '}${elapsedOf(t)}${t.startedAt ? ' · 起 ' + String(t.startedAt).slice(0, 16) : ''}` : '⏱ 无时间节点'),
               dossierView(t),
               (t.resultSummary || t.error) ? h('div', { style: { ...S.meta, marginTop: 2 } }, t.error ? `失败：${t.error}` : `结果：${String(t.resultSummary).slice(0, 400)}`) : null)) : h('div', { style: S.hint }, '—'))
         }),
