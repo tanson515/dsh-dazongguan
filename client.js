@@ -195,7 +195,7 @@ window.__ModuleLoader__.load({
       if (onboard && data && !data.settings.onboardingDone) {
         return h('div', { style: S.wrap },
           h('div', { style: S.title }, '👋 ' + T('欢迎使用大总管', 'Welcome to Dazongguan')),
-          h('div', { style: S.sub }, T('三步完成首次设置，之后它会自己醒来、看邮件、刷帖子、读会话、盯任务。', 'Three quick choices; then it works on its own.')),
+          h('div', { style: S.sub }, T('三步完成首次设置，之后它会自己醒来：读会话、看任务、调研建档、派活跟进。', 'Three quick choices; then it works on its own.')),
           h('div', { style: S.card },
             h('div', { style: S.h2 }, T('1. 行为分析看多久的会话？', '1. How far back should it analyse your sessions?')),
             h('div', { style: S.row }, [['all', T('全部', 'All')], ['30d', T('最近 1 个月', 'Last month')], ['14d', T('最近 2 周', '2 weeks')], ['7d', T('最近 1 周', '1 week')]].map(([v, label]) => h('button', { key: v, style: onboard.analysisRange === v ? { ...S.btn, padding: '0 10px' } : { ...S.btnGhost, padding: '0 10px' }, onClick: () => setOnboard({ ...onboard, analysisRange: v }) }, label)))),
@@ -417,7 +417,7 @@ window.__ModuleLoader__.load({
         h('div', { style: S.hero }, h('span', { style: S.title }, '🏛️ ' + T('大总管', 'Dazongguan')), h('div', { style: S.row },
           h('button', { style: S.btnGhost, onClick: () => { void load() } }, T('刷新', 'Refresh')),
           h('button', { style: S.btn, disabled: busy, onClick: () => { void run() } }, busy ? T('巡检中…', 'Scanning…') : T('立即巡检', 'Scan now')))),
-        h('div', { style: S.sub }, T('贾维斯式的主动管家：自己醒来，看邮件、刷帖子、读会话、盯任务；该提醒的提醒，该做的做。', 'A Jarvis-style proactive butler.')),
+        h('div', { style: S.sub }, T('主动型管家：自己醒来，读会话、看任务、调研建档、派活跟进；该提醒的提醒，该做的做。', 'A Jarvis-style proactive butler.')),
         h('div', { style: { ...S.row, marginTop: 4, flexWrap: 'wrap' } },
           h('span', { style: S.badge }, s.enabled ? T('已开启', 'On') : T('已暂停', 'Paused')),
           h('span', { style: S.hint }, st.lastRunAt ? `上次巡检 ${fmtTime(st.lastRunAt)}${st.lastRunSummary ? ' · ' + st.lastRunSummary : ''}` : T('还没巡检过', 'Not scanned yet')),
