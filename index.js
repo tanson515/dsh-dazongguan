@@ -1,5 +1,6 @@
 // dsh-dazongguan — Host half. 大总管：常驻事件引擎 + 来源 + LLM 判断 + 动作 + 面板 RPC + agent 工具。
 import crypto from 'node:crypto'
+import fs from 'node:fs'
 import { createStore, defaultDataDir, sanitizeTrigger, localDateString } from './lib/store.js'
 import { createEngine } from './lib/engine.js'
 import { syncTasksFromLedger } from './lib/insight.js'
@@ -210,6 +211,24 @@ export function apply(ctx, config = {}) {
     }
   }
 
+  // ── agent-mesh 派活 ───────────────────────────────────────────────────────
+  function meshToken() { try { return JSON.parse(fs.readFileSync('D:/agent-mesh/agents.json', 'utf8')).token || '' } catch { return '' } }
+  async function meshFetch(pathname, opts = {}) {
+    const base = (process.env.AGENT_MESH_URL || 'http://127.0.0.1:4317').replace(/\/$/, '')
+    const token = meshToken() || process.env.AGENT_MESH_TOKEN || ''
+    const res = await fetch(base + pathname, {
+      method: opts.method || 'GET',
+      headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) },
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+      signal: AbortSignal.timeout(opts.timeoutMs || 20000),
+    })
+    const raw = await res.text()
+    let data = null
+    try { data = JSON.parse(raw) } catch { data = { raw: raw.slice(0, 400) } }
+    if (!res.ok) throw new Error('mesh ' + res.status + ': ' + (data && data.error ? data.error : raw.slice(0, 200)))
+    return data
+  }
+
   // ── agent tools ──────────────────────────────────────────────────────────
   const textOut = {
     schema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'], additionalProperties: false },
@@ -374,6 +393,39 @@ export function apply(ctx, config = {}) {
           return { text: `已把「${it.title}」标为 ${args.status}（任务看板已同步）` }
         }
         return { text: '未知 action' }
+      },
+    },
+    {
+      name: 'dazongguan_dispatch',
+      description: '把任务派给其他 agent（agent-mesh 任务总线）：action=send 发给 opencode / hermes / dsh（跨机写 d70/opencode）；status 查任务进度/结果；agents 看可派活的 agent；tasks 看最近任务。老板的活该由别的 agent 做时用它，不要自己硬做。',
+      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['send', 'status', 'agents', 'tasks'] }, agent: { type: 'string', description: '目标 agent：opencode / hermes / dsh / d70/opencode' }, message: { type: 'string', description: '任务说明（含目录/文件/目标/验收）' }, session: { type: 'string' }, cwd: { type: 'string' }, wait: { type: 'boolean', description: 'true = 等这一轮跑完再返回结果（长任务别用）' }, taskId: { type: 'string' } }, required: ['action'], additionalProperties: false },
+      output: textOut, timeoutMs: 60000, isConcurrencySafe: () => true,
+      async execute(args = {}) {
+        try {
+          if (args.action === 'agents') {
+            const d = await meshFetch('/agents')
+            const local = (d.agents || []).map((a) => `${a.id}（${a.type}${a.cwd ? '，' + a.cwd : ''}）`).join('、')
+            const rem = (d.remotes || []).map((r) => `${r.name || r.id || r.machine || '?'}:${r.online === false ? '离线' : '在线'}`).join('、')
+            return { text: `可派活的 agent：${local || '无'}${rem ? `；远端：${rem}` : ''}` }
+          }
+          if (args.action === 'tasks') {
+            const d = await meshFetch('/tasks?limit=10')
+            return { text: (d.tasks || []).map((t) => `${t.id} [${t.status}] ${t.agent} · ${String(t.message || '').slice(0, 60)}`).join('\n') || '没有任务' }
+          }
+          if (args.action === 'status') {
+            if (!args.taskId) return { text: 'status 需要 taskId' }
+            const t = await meshFetch('/tasks/' + encodeURIComponent(args.taskId))
+            const result = t.result ? String(typeof t.result === 'string' ? t.result : JSON.stringify(t.result)).slice(0, 4000) : null
+            return { text: JSON.stringify({ id: t.id, agent: t.agent, status: t.status, createdAt: t.createdAt, startedAt: t.startedAt, finishedAt: t.finishedAt, durationMs: t.durationMs, result, error: t.error || null }, null, 1) }
+          }
+          if (!args.agent || !args.message) return { text: 'send 需要 agent 和 message' }
+          const body = { agent: args.agent, message: args.message, from: 'dazongguan', waitTurn: args.wait === true }
+          if (args.session) body.session = args.session
+          if (args.cwd) body.cwd = args.cwd
+          const d = await meshFetch('/send', { method: 'POST', body })
+          store.appendAudit({ type: 'dispatch', agent: args.agent, taskId: d.taskId, by: 'dazongguan' })
+          return { text: `已派给 ${args.agent}，taskId=${d.taskId}（status=${d.status}）。用 {action:"status", taskId:"${d.taskId}"} 查结果。` }
+        } catch (e) { return { text: '派活失败：' + String(e?.message || e) } }
       },
     },
     {

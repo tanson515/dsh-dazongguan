@@ -53,7 +53,7 @@ function overview(onboardingDone = false) {
     tasks: onboardingDone ? [{ id: 'task-1', title: '测试任务', status: 'todo', nextStep: '下一步', source: 'insight', agent: 'opencode' }] : [],
     digests: [], counts: { inbox: onboardingDone ? 2 : 0, new: 1, awaiting: 1 },
     llm: { provider: 'opencode-go', model: 'deepseek-v4.1-flash' }, dataDir: 'C:/x', running: false,
-    ledger: onboardingDone ? { generatedAt: Date.now(), days: 7, sessionCount: 3, agents: { dsh: 1, opencode: 2 }, job: null, items: [
+    ledger: onboardingDone ? { generatedAt: Date.now(), days: 7, sessionCount: 3, agents: { dsh: 1, opencode: 2 }, job: null, roster: { generatedAt: Date.now(), agents: [ { id: 'dsh', label: 'DSH', sessions: 1, usedFor: '主动巡检与插件开发', lastAt: Date.now(), projects: ['DSH Workspace'], roles: [{ id: 'cordis', sessions: 1, isSub: false, usedFor: '大总管插件' }] }, { id: 'opencode', label: 'opencode', sessions: 2, usedFor: '主力编程开发', lastAt: Date.now(), projects: ['i-want-to-be-god'], roles: [{ id: 'game-build', sessions: 2, isSub: true, usedFor: '按规划执行开发' }] } ] }, items: [
       { id: 'wi:1', title: '测试工作项', summary: '在做某件工作', status: 'continue', suggestion: '继续推进', agents: ['dsh', 'opencode'], roles: ['game-build'], sessionCount: 3, recentAt: Date.now(), samples: ['在写代码'], nextSteps: ['下一步'] },
       { id: 'wi:2', title: '已完成工作项', summary: '做完了', status: 'done', archiveReady: true, agents: ['opencode'], sessionCount: 1, recentAt: Date.now() },
       { id: 'wi:3', title: '等待中的工作项', summary: '等用户确认', status: 'waiting', agents: ['dsh'], sessionCount: 1, recentAt: Date.now() },
@@ -101,6 +101,9 @@ assert.ok(text.includes('习惯用 opencode 做编程'), 'habit statement render
 assert.ok(text.includes('可归档'), 'archive-ready badge rendered')
 assert.ok(text.includes('洞察范围'), 'insight range selector rendered')
 assert.ok(text.includes('等待中'), 'waiting column rendered')
+assert.ok(text.includes('Agent 一览'), 'agent roster rendered')
+assert.ok(text.includes('game-build'), 'subagent rendered')
+assert.ok(text.includes('按规划执行开发'), 'subagent usedFor rendered')
 console.log('render ok (insight):', text.slice(0, 90).replace(/\s+/g, ' '))
 
 // 4) tasks tab: read-only list

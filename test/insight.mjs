@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createStore } from '../lib/store.js'
-import { readDshSessions, groupSessions, groupKeyOf, summarizeSessions, mergeWorkItems, updateHabits, applyHabitUpdates, parseJsonObjects, sessionFingerprint, habitsBrief, rangeDays, syncTasksFromLedger, isOwnerSession } from '../lib/insight.js'
+import { readDshSessions, groupSessions, groupKeyOf, summarizeSessions, mergeWorkItems, updateHabits, applyHabitUpdates, parseJsonObjects, sessionFingerprint, habitsBrief, rangeDays, syncTasksFromLedger, isOwnerSession, rosterStats, buildRoster, buildHabitsInjection } from '../lib/insight.js'
 
 let passed = 0
 async function ok(name, fn) { try { await fn(); passed += 1; console.log('ok -', name) } catch (e) { console.error('FAIL -', name, '\n ', e.message); process.exitCode = 1 } }
@@ -165,6 +165,30 @@ await ok('isOwnerSession excludes 大总管 owner/notification sessions from ins
   assert.equal(isOwnerSession({ agent: 'dsh', title: '大总管' }, ''), true)
   assert.equal(isOwnerSession({ agent: 'dsh', id: 'x', title: '其他' }, 'x'), true)
   assert.equal(isOwnerSession({ agent: 'dsh', id: 'y', title: '主动型贾维斯代理插件' }, 'x'), false)
+})
+
+await ok('roster: agents/subagents counts + habits injection text', async () => {
+  const sessions = [
+    { key: 'opencode:a', agent: 'opencode', role: 'game-build', isSub: true, cwd: 'D:/x/i-want-to-be-god', updatedAt: 5 },
+    { key: 'opencode:b', agent: 'opencode', role: 'game-plan', isSub: true, cwd: 'D:/x/i-want-to-be-god', updatedAt: 6 },
+    { key: 'dsh:c', agent: 'dsh', role: 'cordis', isSub: false, cwd: 'D:/DSH Workspace', updatedAt: 7 },
+  ]
+  const cache = { 'opencode:a': { doing: '写渲染器' }, 'dsh:c': { doing: '巡检' } }
+  const stats = rosterStats(sessions, cache)
+  assert.equal(stats.length, 2)
+  const oc = stats.find((x) => x.id === 'opencode')
+  assert.equal(oc.sessions, 2)
+  assert.equal(oc.roles.size, 2)
+  const roster = await buildRoster({ llm: null, sessions, cache, identities: { opencodeAgents: { 'trellis-check': '|', 'game-build': '按规划执行开发' } }, habits: null, now: 1000 })
+  const ocR = roster.agents.find((x) => x.id === 'opencode')
+  assert.ok(ocR.roles.some((r) => r.id === 'trellis-check' && r.sessions === 0))
+  assert.ok(roster.agents.find((x) => x.id === 'opencode').roles.some((r) => r.id === 'game-build' && r.usedFor === '按规划执行开发'))
+  const text = buildHabitsInjection({ roster }, { habits: [{ id: 'h1', kind: 'workflow', statement: '先问再动', status: 'active' }] })
+  assert.ok(text.includes('用户习惯'))
+  assert.ok(text.includes('Agent 一览'))
+  assert.ok(text.includes('game-build'))
+  assert.ok(text.includes('dazongguan_dispatch'))
+  assert.ok(text.includes('先问再动'))
 })
 
 fs.rmSync(root, { recursive: true, force: true })
