@@ -201,7 +201,7 @@ window.__ModuleLoader__.load({
         return h('details', { style: { marginTop: 2 } },
           h('summary', { style: { ...S.hint, cursor: 'pointer' } }, `📄 任务档案 · 更新 ${fmtTime(d.updatedAt)}`),
           h('div', { style: { ...S.meta, marginTop: 2, whiteSpace: 'pre-wrap', lineHeight: 1.6, color: 'var(--dsw-alias-label-secondary)' } },
-            `【初衷】${d.origin}\n【需求】${d.requirements}\n【设计】${d.design}\n【变动】${d.changes}\n【完成标准】${(d.criteria || []).map((c) => `[${c.check}] ${c.text}`).join('；') || '—'}\n【出处】${(d.sources || []).join('；') || '—'}`))
+            `【初衷】${d.origin}\n【需求】${d.requirements}\n【设计】${d.design}\n【变动】${d.changes}\n【时间节点】起 ${d.startedAt || '—'} · 截止 ${d.due || '—'} · 下一节点 ${d.nextAt || '—'} ${d.nextNode || ''}\n【完成标准】${(d.criteria || []).map((c) => `[${c.check}] ${c.text}`).join('；') || '—'}\n【出处】${(d.sources || []).join('；') || '—'}`))
       }
 
       const tasksTab = h('div', null,
@@ -219,7 +219,7 @@ window.__ModuleLoader__.load({
                 t.source === 'dispatch' ? h('span', { style: S.badge }, T('大总管派活', 'dispatched')) : null,
                 t.agent ? h('span', { style: S.hint }, t.agent) : null,
                 t.meshTaskId ? h('span', { style: S.hint }, t.meshTaskId) : null),
-              t.due ? h('div', { style: S.meta }, `⏰ ${t.due}`) : null,
+              h('div', { style: S.meta }, `起 ${t.startedAt || '—'} · 更 ${fmtTime(t.updatedAt)} · 节点 ${t.nextAt || '—'}${t.nextNode ? ' ' + t.nextNode : ''} · 截止 ${t.due || '—'}`),
               dossierView(t),
               (t.resultSummary || t.error) ? h('div', { style: { ...S.meta, marginTop: 2 } }, t.error ? `失败：${t.error}` : `结果：${String(t.resultSummary).slice(0, 400)}`) : null)) : h('div', { style: S.hint }, '—'))
         }),

@@ -238,7 +238,7 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_dossier',
-      description: '任务档案（大总管深入调研后的任务理解）：action=get 读档案；write 写/更新档案（origin 初衷 / requirements 需求 / design 设计 / changes 变动 四节必填，另 criteria 完成标准 [{text, check:"auto"|"boss"}]、sources 出处）；list 列出建档情况。洞察发现任务后，先用工具调研（会话原文/文档/git/现状）再 write。',
+      description: '任务档案（大总管深入调研后的任务理解）：action=get 读档案；write 写/更新档案（origin 初衷 / requirements 需求 / design 设计 / changes 变动 四节必填，另 criteria 完成标准 [{text, check:"auto"|"boss"}]、sources 出处；时间节点：startedAt 开始、due 截止/计划完成、nextAt 下一节点时间、nextNode 下一节点做什么）；list 列出建档情况。洞察发现任务后，先用工具调研（会话原文/文档/git/现状）再 write。',
       parameters: { type: 'object', properties: {
         action: { type: 'string', enum: ['get', 'write', 'list'] },
         taskId: { type: 'string' },
@@ -246,6 +246,10 @@ export function apply(ctx, config = {}) {
         requirements: { type: 'string', description: '需求：做什么、范围、不做什么' },
         design: { type: 'string', description: '设计：方案、架构、关键决策' },
         changes: { type: 'string', description: '变动：最近改了什么、现在到哪一步' },
+        startedAt: { type: 'string', description: '开始时间（如 2026-12-23 或 12-23）' },
+        due: { type: 'string', description: '截止/计划完成时间（没有就写「待定」）' },
+        nextAt: { type: 'string', description: '下一节点时间（下一件要交付或检查的时间）' },
+        nextNode: { type: 'string', description: '下一节点做什么' },
         criteria: { type: 'array', items: { type: 'object', properties: { text: { type: 'string' }, check: { type: 'string', enum: ['auto', 'boss'] } }, required: ['text'] } },
         sources: { type: 'array', items: { type: 'string' } },
       }, required: ['action'] },
@@ -265,7 +269,7 @@ export function apply(ctx, config = {}) {
           const d = doss[task.id]
           if (!d) return { text: '《' + task.title + '》还没有档案（未建档），请先调研再 write。' }
           const when = new Date(d.updatedAt).toLocaleString('zh-CN')
-          return { text: ['《' + task.title + '》任务档案（更新 ' + when + '）', '【初衷】' + d.origin, '【需求】' + d.requirements, '【设计】' + d.design, '【变动】' + d.changes, '【完成标准】' + (d.criteria || []).map((c) => '[' + c.check + '] ' + c.text).join('；'), '【出处】' + (d.sources || []).join('；')].join('\n') }
+          return { text: ['《' + task.title + '》任务档案（更新 ' + when + '）', '【初衷】' + d.origin, '【需求】' + d.requirements, '【设计】' + d.design, '【变动】' + d.changes, '【时间节点】起 ' + (d.startedAt || '-') + ' · 截止 ' + (d.due || '-') + ' · 下一节点 ' + (d.nextAt || '-') + ' ' + (d.nextNode || ''), '【完成标准】' + (d.criteria || []).map((c) => '[' + c.check + '] ' + c.text).join('；'), '【出处】' + (d.sources || []).join('；')].join('\n') }
         }
         if (a.action === 'write') {
           const s = (v) => String(v || '').trim()
@@ -273,17 +277,18 @@ export function apply(ctx, config = {}) {
           if (!origin || !requirements || !design || !changes) return { text: '四节必填：origin（初衷）、requirements（需求）、design（设计）、changes（变动）。原始 agent 没有文档也要根据你读到的证据自己形成；不确定的写「待核实」。' }
           const criteria = Array.isArray(a.criteria) ? a.criteria.filter((x) => x && x.text).slice(0, 20).map((x) => ({ text: String(x.text).slice(0, 300), check: x.check === 'boss' ? 'boss' : 'auto' })) : []
           const sources = Array.isArray(a.sources) ? a.sources.map(String).slice(0, 30) : []
+          const startedAt = s(a.startedAt).slice(0, 40), due = s(a.due).slice(0, 40), nextAt = s(a.nextAt).slice(0, 40), nextNode = s(a.nextNode).slice(0, 120)
           const prev = doss[task.id] || {}
-          const rec = { taskId: task.id, title: task.title, origin, requirements, design, changes, criteria, sources, stem: engine.dossierStemOfTask(task.id) || '', createdAt: prev.createdAt || Date.now(), updatedAt: Date.now() }
+          const rec = { taskId: task.id, title: task.title, origin, requirements, design, changes, startedAt, due, nextAt, nextNode, criteria, sources, stem: engine.dossierStemOfTask(task.id) || '', createdAt: prev.createdAt || Date.now(), updatedAt: Date.now() }
           doss[task.id] = rec
           store.saveDossiers(doss)
           try {
             fs.mkdirSync(store.files.dossierDir, { recursive: true })
-            const md = ['# 任务档案 · ' + task.title, '', '- taskId: ' + task.id, '- 状态: ' + task.status, '- 负责 agent: ' + (task.agent || '(未标注)'), '- 最近更新: ' + new Date(rec.updatedAt).toLocaleString('zh-CN'), '', '## 初衷', origin, '', '## 需求', requirements, '', '## 设计', design, '', '## 变动', changes, '', '## 完成标准', ...(criteria.length ? criteria.map((c) => '- [' + c.check + '] ' + c.text) : ['- （未写）']), '', '## 出处', ...(sources.length ? sources.map((x) => '- ' + x) : ['- （未写）']), ''].join('\n')
+            const md = ['# 任务档案 · ' + task.title, '', '- taskId: ' + task.id, '- 状态: ' + task.status, '- 负责 agent: ' + (task.agent || '(未标注)'), '- 最近更新: ' + new Date(rec.updatedAt).toLocaleString('zh-CN'), '', '## 初衷', origin, '', '## 需求', requirements, '', '## 设计', design, '', '## 变动', changes, '', '## 时间节点', '- 开始: ' + (startedAt || '-'), '- 截止/计划完成: ' + (due || '-'), '- 下一节点: ' + (nextAt || '-') + ' ' + (nextNode || ''), '', '## 完成标准', ...(criteria.length ? criteria.map((c) => '- [' + c.check + '] ' + c.text) : ['- （未写）']), '', '## 出处', ...(sources.length ? sources.map((x) => '- ' + x) : ['- （未写）']), ''].join('\n')
             fs.writeFileSync(path.join(store.files.dossierDir, String(task.id).replace(/[^a-zA-Z0-9_-]/g, '_') + '.md'), md, 'utf8')
           } catch { /* md 写失败不影响档案保存 */ }
           const all = store.loadTasks(); const cur = all.find((t) => t.id === task.id)
-          if (cur) { cur.dossierUpdatedAt = Date.now(); store.saveTasks(all) }
+          if (cur) { cur.dossierUpdatedAt = Date.now(); if (startedAt) cur.startedAt = startedAt; if (due) cur.due = due; if (nextAt) cur.nextAt = nextAt; if (nextNode) cur.nextNode = nextNode; store.saveTasks(all) }
           store.appendAudit({ type: 'dossier_written', taskId: task.id, title: task.title })
           return { text: '已写入任务档案：' + task.title + '（' + criteria.length + ' 条完成标准）' }
         }
@@ -293,17 +298,17 @@ export function apply(ctx, config = {}) {
     {
       name: 'dazongguan_task',
       description: '管理大总管的任务看板（任务总账）：add/list/update/remove。状态 todo/doing/waiting/review/done。',
-      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['add', 'list', 'update', 'remove'] }, id: { type: 'string' }, title: { type: 'string' }, status: { type: 'string', enum: ['todo', 'doing', 'waiting', 'review', 'done'] }, nextStep: { type: 'string' }, due: { type: 'string' }, agent: { type: 'string' }, notes: { type: 'string' } }, required: ['action'], additionalProperties: false },
+      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['add', 'list', 'update', 'remove'] }, id: { type: 'string' }, title: { type: 'string' }, status: { type: 'string', enum: ['todo', 'doing', 'waiting', 'review', 'done'] }, nextStep: { type: 'string' }, due: { type: 'string', description: '截止/计划完成时间' }, nextAt: { type: 'string', description: '下一节点时间' }, nextNode: { type: 'string', description: '下一节点做什么' }, startedAt: { type: 'string', description: '开始时间' }, agent: { type: 'string' }, notes: { type: 'string' } }, required: ['action'], additionalProperties: false },
       output: textOut, timeoutMs: 5000, isConcurrencySafe: () => false,
       async execute(args = {}) {
         if (args.action === 'list') {
           const list = store.loadTasks()
           if (!list.length) return { text: '任务看板是空的。' }
-          return { text: list.map((t) => `${t.id} [${t.status}] ${t.title}${t.nextStep ? ` → ${t.nextStep}` : ''}${t.due ? ` · 截止 ${t.due}` : ''}`).join('\n') }
+          return { text: list.map((t) => `${t.id} [${t.status}] ${t.title}${t.agent ? ` [${t.agent}]` : ''}${t.nextStep ? ` → ${t.nextStep}` : ''}${t.startedAt ? ` · 起 ${t.startedAt}` : ''}${t.nextAt ? ` · 节点 ${t.nextAt} ${t.nextNode || ''}` : ''}${t.due ? ` · 截止 ${t.due}` : ''}`).join('\n') }
         }
         if (args.action === 'add') {
           if (!args.title) return { text: 'add 需要 title' }
-          const t = store.upsertTask({ id: `task-${Date.now()}-${Math.floor(Math.random() * 1e4)}`, title: args.title, status: args.status || 'todo', source: 'agent', nextStep: args.nextStep || '', due: args.due || '', agent: args.agent || '', notes: args.notes || '' })
+          const t = store.upsertTask({ id: `task-${Date.now()}-${Math.floor(Math.random() * 1e4)}`, title: args.title, status: args.status || 'todo', source: 'agent', nextStep: args.nextStep || '', due: args.due || '', nextAt: args.nextAt || '', nextNode: args.nextNode || '', startedAt: args.startedAt || '', agent: args.agent || '', notes: args.notes || '' })
           return { text: `已添加任务 ${t.id}：${t.title}` }
         }
         if (args.action === 'update') {
@@ -311,7 +316,7 @@ export function apply(ctx, config = {}) {
           const cur = store.loadTasks().find((t) => t.id === args.id)
           if (!cur) return { text: '没有找到这个任务' }
           const patch = {}
-          for (const k of ['title', 'status', 'nextStep', 'due', 'agent', 'notes']) if (args[k] !== undefined) patch[k] = args[k]
+          for (const k of ['title', 'status', 'nextStep', 'due', 'nextAt', 'nextNode', 'startedAt', 'agent', 'notes']) if (args[k] !== undefined) patch[k] = args[k]
           store.upsertTask({ ...cur, ...patch })
           return { text: `已更新任务 ${args.id}` }
         }
