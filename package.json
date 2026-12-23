@@ -35,7 +35,7 @@
   ],
   "license": "MIT",
   "scripts": {
-    "test": "node test/smoke.mjs && node test/engine.mjs && node test/session-flow.mjs && node test/insight.mjs && node test/watch.mjs && node test/social.mjs && node test/sync.mjs && node test/client-smoke.mjs && node test/render.mjs",
+    "test": "node test/smoke.mjs && node test/engine.mjs && node test/session-flow.mjs && node test/insight.mjs && node test/watch.mjs && node test/social.mjs && node test/sync.mjs && node test/client-smoke.mjs && node test/mesh.mjs && node test/render.mjs",
     "test:render": "node test/render.mjs"
   },
   "engines": {

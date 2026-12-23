@@ -300,7 +300,10 @@ window.__ModuleLoader__.load({
               h('div', { style: S.row },
                 h('span', { style: { flex: 1 } }, t.title, t.nextStep ? h('span', { style: S.hint }, ` → ${t.nextStep}`) : null),
                 t.source === 'insight' ? h('span', { style: S.badge }, T('来自行为洞察', 'from insight')) : null,
-                t.agent ? h('span', { style: S.hint }, t.agent) : null))) : h('div', { style: S.hint }, '—'))
+                t.source === 'dispatch' ? h('span', { style: S.badge }, T('大总管派活', 'dispatched')) : null,
+                t.agent ? h('span', { style: S.hint }, t.agent) : null,
+                t.meshTaskId ? h('span', { style: S.hint }, t.meshTaskId) : null),
+              (t.resultSummary || t.error) ? h('div', { style: { ...S.meta, marginTop: 2 } }, t.error ? `失败：${t.error}` : `结果：${String(t.resultSummary).slice(0, 300)}`) : null)) : h('div', { style: S.hint }, '—'))
         }),
         notice ? h('div', { style: { ...S.ok, marginTop: 4 } }, notice) : null)
 

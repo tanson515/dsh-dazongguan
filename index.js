@@ -1,6 +1,7 @@
 // dsh-dazongguan — Host half. 大总管：常驻事件引擎 + 来源 + LLM 判断 + 动作 + 面板 RPC + agent 工具。
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import { meshFetch } from './lib/mesh.js'
 import { createStore, defaultDataDir, sanitizeTrigger, localDateString } from './lib/store.js'
 import { createEngine } from './lib/engine.js'
 import { syncTasksFromLedger } from './lib/insight.js'
@@ -211,24 +212,6 @@ export function apply(ctx, config = {}) {
     }
   }
 
-  // ── agent-mesh 派活 ───────────────────────────────────────────────────────
-  function meshToken() { try { return JSON.parse(fs.readFileSync('D:/agent-mesh/agents.json', 'utf8')).token || '' } catch { return '' } }
-  async function meshFetch(pathname, opts = {}) {
-    const base = (process.env.AGENT_MESH_URL || 'http://127.0.0.1:4317').replace(/\/$/, '')
-    const token = meshToken() || process.env.AGENT_MESH_TOKEN || ''
-    const res = await fetch(base + pathname, {
-      method: opts.method || 'GET',
-      headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) },
-      body: opts.body ? JSON.stringify(opts.body) : undefined,
-      signal: AbortSignal.timeout(opts.timeoutMs || 20000),
-    })
-    const raw = await res.text()
-    let data = null
-    try { data = JSON.parse(raw) } catch { data = { raw: raw.slice(0, 400) } }
-    if (!res.ok) throw new Error('mesh ' + res.status + ': ' + (data && data.error ? data.error : raw.slice(0, 200)))
-    return data
-  }
-
   // ── agent tools ──────────────────────────────────────────────────────────
   const textOut = {
     schema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'], additionalProperties: false },
@@ -424,7 +407,26 @@ export function apply(ctx, config = {}) {
           if (args.cwd) body.cwd = args.cwd
           const d = await meshFetch('/send', { method: 'POST', body })
           store.appendAudit({ type: 'dispatch', agent: args.agent, taskId: d.taskId, by: 'dazongguan' })
-          return { text: `已派给 ${args.agent}，taskId=${d.taskId}（status=${d.status}）。用 {action:"status", taskId:"${d.taskId}"} 查结果。` }
+          let taskNote = ''
+          try {
+            const now = Date.now()
+            const firstLine = String(args.message || '').replace(/^【[^】]*】\s*/, '').split('\n')[0].trim()
+            store.upsertTask({
+              id: 'task-mesh-' + d.taskId,
+              title: (firstLine || ('派活给 ' + args.agent)).slice(0, 90),
+              status: 'todo',
+              nextStep: `已派给 ${args.agent}，等待开始（mesh ${d.taskId}）`,
+              agent: args.agent,
+              notes: String(args.message || '').slice(0, 2000),
+              source: 'dispatch',
+              meshTaskId: d.taskId,
+              meshStatus: 'queued',
+              createdAt: now,
+              updatedAt: now,
+            })
+            taskNote = '已加入任务看板。'
+          } catch (e) { store.appendAudit({ type: 'dispatch_task_error', error: String(e?.message || e).slice(0, 120) }) }
+          return { text: `已派给 ${args.agent}，taskId=${d.taskId}（status=${d.status}）。${taskNote}用 {action:"status", taskId:"${d.taskId}"} 查结果。` }
         } catch (e) { return { text: '派活失败：' + String(e?.message || e) } }
       },
     },

@@ -50,7 +50,7 @@ function overview(onboardingDone = false) {
       { id: 'ev:2', kind: 'hn', title: 'Show HN: 测试', summary: '100 分', source: 'Hacker News', status: 'awaiting_confirm', foundAt: Date.now(), score: 2 },
     ] : [],
     triggers: [{ id: 'E1', name: '每日晨间巡检', kind: 'schedule', schedule: { type: 'daily', time: '09:00' }, action: 'A1', level: 'L1', enabled: true, builtin: true }],
-    tasks: onboardingDone ? [{ id: 'task-1', title: '测试任务', status: 'todo', nextStep: '下一步', source: 'insight', agent: 'opencode' }] : [],
+    tasks: onboardingDone ? [{ id: 'task-1', title: '测试任务', status: 'todo', nextStep: '下一步', source: 'insight', agent: 'opencode' }, { id: 'task-mesh-t_x', title: '派活任务', status: 'doing', nextStep: '正在执行（opencode）', source: 'dispatch', agent: 'opencode', meshTaskId: 't_x', resultSummary: '派活结果摘要' }] : [],
     digests: [], counts: { inbox: onboardingDone ? 2 : 0, new: 1, awaiting: 1 },
     llm: { provider: 'opencode-go', model: 'deepseek-v4.1-flash' }, dataDir: 'C:/x', running: false,
     ledger: onboardingDone ? { generatedAt: Date.now(), days: 7, sessionCount: 3, agents: { dsh: 1, opencode: 2 }, job: null, roster: { generatedAt: Date.now(), agents: [ { id: 'dsh', label: 'DSH', sessions: 1, usedFor: '主动巡检与插件开发', lastAt: Date.now(), projects: ['DSH Workspace'], roles: [{ id: 'cordis', sessions: 1, isSub: false, usedFor: '大总管插件' }] }, { id: 'opencode', label: 'opencode', sessions: 2, usedFor: '主力编程开发', lastAt: Date.now(), projects: ['i-want-to-be-god'], roles: [{ id: 'game-build', sessions: 2, isSub: true, usedFor: '按规划执行开发' }] } ] }, items: [
@@ -115,6 +115,8 @@ text = document.getElementById('root').textContent
 assert.ok(text.includes('任务看板'), 'tasks tab rendered')
 assert.ok(text.includes('测试任务'), 'task rendered')
 assert.ok(text.includes('来自行为洞察'), 'insight task badge rendered')
+assert.ok(text.includes('大总管派活'), 'dispatch task badge rendered')
+assert.ok(text.includes('派活结果摘要'), 'dispatch task result rendered')
 console.log('render ok (tasks):', text.slice(0, 90).replace(/\s+/g, ' '))
 
 // 5) logs tab
