@@ -75,7 +75,9 @@ await ok('patrol batch is delivered as ONE message into that session asking how 
   assert.equal(newPrompts[0].sessionId, 'session-dzg-1')
   const text = newPrompts[0].content[0].text
   assert.ok(text.includes('请以「大总管」的口吻向老板汇报'), 'instructs the session agent to report to the boss')
-  assert.ok(text.includes('大总管巡检'), 'marked as a scheduler-format patrol message')
+  assert.ok(text.includes('[大总管 · 巡检]'), 'marked as a scheduler-format patrol message')
+  assert.ok(text.includes('汇报规范'), 'includes unified report format guide')
+  assert.ok(text.includes('⏳ 等待你决策'), 'includes task-board buckets snapshot')
   assert.ok(text.includes('会话在等你'), 'lists the pending-session item')
   const evs = store.loadEvents().filter((e) => e.triggerId === 'E6')
   assert.ok(evs.length >= 2, 'two pending sessions in this batch')
