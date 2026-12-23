@@ -40,11 +40,13 @@ store.saveSettings(s0)
 let passed = 0
 async function ok(name, fn) { try { await fn(); passed += 1; console.log('ok -', name) } catch (e) { console.error('FAIL -', name, '\n ', e.message); process.exitCode = 1 } }
 
-await ok('default builtin triggers now deliver to the session (A1)', async () => {
+await ok('default builtin triggers v3: E2 patrol wake-up + E5 insight + task scans', async () => {
   const t = store.loadTriggers()
-  const e2 = t.find((x) => x.id === 'E2'), e3 = t.find((x) => x.id === 'E3')
+  const e2 = t.find((x) => x.id === 'E2'), e5 = t.find((x) => x.id === 'E5')
   assert.equal(e2.action, 'A1')
-  assert.equal(e3.action, 'A1')
+  assert.equal(e2.params.patrol, true)
+  assert.equal(e5.kind, 'session')
+  assert.equal(t.find((x) => x.id === 'E3'), undefined)
 })
 
 await ok('first use creates one owner session and stores its id', async () => {

@@ -160,29 +160,16 @@ window.__ModuleLoader__.load({
             quiet: { enabled: !!form.quietEnabled, start: form.quietStart, end: form.quietEnd },
             llm: { enabled: !!form.llmEnabled, dailyBudget: Number(form.llmBudget) || 0 },
             interests: String(form.interests || '').split(/[,，\n]/).map((x) => x.trim()).filter(Boolean),
-            sources: {
-              hackerNews: !!form.hackerNews, session: !!form.session,
-              rss: String(form.rss || '').split(/\n/).map((x) => x.trim()).filter(Boolean),
-              mail: { enabled: !!form.mailEnabled, host: form.mailHost, port: Number(form.mailPort) || 993, secure: !!form.mailSecure, user: form.mailUser, mailbox: form.mailMailbox || 'INBOX', maxMessages: Number(form.mailMax) || 20, lookbackDays: Number(form.mailLookback) || 3, keywords: String(form.mailKeywords || '').split(/[,，\n]/).map((x) => x.trim()).filter(Boolean), readMode: form.mailReadMode || 'headers', smtpHost: form.mailSmtpHost || '', smtpPort: Number(form.mailSmtpPort) || 465, smtpSecure: !!form.mailSmtpSecure },
-            social: { weibo: !!form.weibo, zhihu: !!form.zhihu, bilibili: !!form.bilibili, x: !!form.x },
-            },
+            sources: { session: !!form.session },
             channels: { sessionId: form.sessionId || '', notifyWebhook: form.notifyWebhook || '', imWebhook: form.imWebhook || '', newSessionCwd: form.newSessionCwd || '' },
             levels: { L0: form.l0, L1: form.l1, L2: form.l2, L3: form.l3, L4: form.l4 },
             defaultAction: form.defaultAction,
             sync: { enabled: !!form.syncEnabled, url: form.syncUrl || '', user: form.syncUser || '', intervalMinutes: Number(form.syncInterval) || 5 },
           }
-          if (form.mailPass) patch.sources.mail.pass = form.mailPass
           if (form.syncToken) patch.sync.token = form.syncToken
           const v = await rpc('settings.save', { patch })
           setData((prev) => prev ? { ...prev, settings: v.settings } : prev)
           setNotice(T('设置已保存', 'Settings saved'))
-        } catch (e) { setNotice(String(e && e.message ? e.message : e)) } finally { setBusy(false) }
-      }
-      const testMail = async () => {
-        setBusy(true); setNotice('')
-        try {
-          const r = await rpc('settings.testMail', { mail: { host: form.mailHost, port: Number(form.mailPort) || 993, secure: !!form.mailSecure, user: form.mailUser, pass: form.mailPass || '', mailbox: form.mailMailbox || 'INBOX', maxMessages: Number(form.mailMax) || 20, lookbackDays: Number(form.mailLookback) || 3, keywords: [], readMode: form.mailReadMode || 'headers' } })
-          setNotice(r.ok ? `邮件连接成功，读到 ${r.count} 封` : `邮件连接失败：${r.error}`)
         } catch (e) { setNotice(String(e && e.message ? e.message : e)) } finally { setBusy(false) }
       }
       const testLlm = async () => {
@@ -385,42 +372,6 @@ window.__ModuleLoader__.load({
             field(T('每日 token 预算（0=无限）', 'Daily token budget (0=unlimited)'), input(form.llmBudget, (v) => set('llmBudget', v), { type: 'number' })),
             h('button', { style: S.btnGhost, disabled: busy, onClick: () => { void testLlm() } }, T('测试 LLM', 'Test LLM'))),
           h('div', { style: { style: { ...S.hint, marginTop: 4 } } }, `当前模型：${data.llm?.provider || '?'} / ${data.llm?.model || '?'}（默认用 DSH 默认模型）`)),
-        h('div', { style: S.card }, h('div', { style: S.h2 }, T('兴趣与来源', 'Interests & sources')),
-          h('label', { style: S.label }, T('兴趣关键词（逗号分隔）', 'Interest keywords')),
-          h('textarea', { style: S.area, value: form.interests, onChange: (e) => set('interests', e.target.value) }),
-          h('label', { style: S.label }, T('RSS / Atom 订阅（每行一个 URL）', 'RSS / Atom feeds')),
-          h('textarea', { style: S.area, value: form.rss, onChange: (e) => set('rss', e.target.value), placeholder: 'https://example.com/feed.xml' }),
-          h('div', { style: { ...S.grid, marginTop: 8 } },
-            field('Hacker News', h('input', { type: 'checkbox', checked: !!form.hackerNews, onChange: (e) => set('hackerNews', e.target.checked) })),
-            field(T('本地会话洞察', 'Local session insight'), h('input', { type: 'checkbox', checked: !!form.session, onChange: (e) => set('session', e.target.checked) })),
-            field('微博热搜', h('input', { type: 'checkbox', checked: !!form.weibo, onChange: (e) => set('weibo', e.target.checked) })),
-            field('知乎热榜', h('input', { type: 'checkbox', checked: !!form.zhihu, onChange: (e) => set('zhihu', e.target.checked) })),
-            field('B站热门', h('input', { type: 'checkbox', checked: !!form.bilibili, onChange: (e) => set('bilibili', e.target.checked) })),
-            field(T('X 时间线', 'X timeline'), h('input', { type: 'checkbox', checked: !!form.x, onChange: (e) => set('x', e.target.checked) })))),
-        h('div', { style: S.card }, h('div', { style: S.h2 }, T('邮件（只读 IMAP）', 'Mail (IMAP)')),
-          h('div', { style: S.grid },
-            field(T('启用', 'Enable'), h('input', { type: 'checkbox', checked: !!form.mailEnabled, onChange: (e) => set('mailEnabled', e.target.checked) })),
-            field('IMAP 主机', input(form.mailHost, (v) => set('mailHost', v))),
-            field(T('端口', 'Port'), input(form.mailPort, (v) => set('mailPort', v), { type: 'number' })),
-            field('SSL', h('input', { type: 'checkbox', checked: !!form.mailSecure, onChange: (e) => set('mailSecure', e.target.checked) })),
-            field(T('账号', 'User'), input(form.mailUser, (v) => set('mailUser', v))),
-            field(T('授权码（留空不改）', 'Auth code'), input(form.mailPass, (v) => set('mailPass', v), { type: 'password', placeholder: form.mailHasPass ? T('已保存在 DSH credentials', 'Stored in DSH credentials') : '' })),
-            field(T('文件夹', 'Mailbox'), input(form.mailMailbox, (v) => set('mailMailbox', v))),
-            field(T('最多读取', 'Max messages'), input(form.mailMax, (v) => set('mailMax', v), { type: 'number' })),
-            field(T('回看天数', 'Lookback days'), input(form.mailLookback, (v) => set('mailLookback', v), { type: 'number' })),
-            field(T('读取程度', 'Read mode'), h('select', { style: S.input, value: form.mailReadMode, onChange: (e) => set('mailReadMode', e.target.value) }, h('option', { value: 'headers' }, T('只读邮件头', 'Headers only')), h('option', { value: 'body' }, T('读正文', 'Headers + body')))),
-            field(T('SMTP 主机（回复用）', 'SMTP host (reply)'), input(form.mailSmtpHost, (v) => set('mailSmtpHost', v), { placeholder: 'smtp.qq.com' })),
-            field(T('SMTP 端口', 'SMTP port'), input(form.mailSmtpPort, (v) => set('mailSmtpPort', v), { type: 'number' })),
-            field(T('SMTP SSL', 'SMTP SSL'), h('input', { type: 'checkbox', checked: !!form.mailSmtpSecure, onChange: (e) => set('mailSmtpSecure', e.target.checked) }))),
-          h('label', { style: S.label }, T('关注关键词', 'Watch keywords')),
-          h('textarea', { style: S.area, value: form.mailKeywords, onChange: (e) => set('mailKeywords', e.target.value) }),
-          h('div', { style: { ...S.row, marginTop: 6 } }, h('button', { style: S.btnGhost, disabled: busy, onClick: () => { void testMail() } }, T('测试连接', 'Test connection')))),
-        h('div', { style: S.card }, h('div', { style: S.h2 }, T('社交平台登录态（Cookie，可选）', 'Social cookies (optional)')),
-          h('div', { style: S.grid },
-            field('B站 Cookie', input(form.biliCookie, (v) => set('biliCookie', v), { type: 'password', placeholder: T('用于 bilibili.like 动作', 'for bilibili.like') })),
-            field('微博 Cookie', input(form.weiboCookie, (v) => set('weiboCookie', v), { type: 'password', placeholder: T('用于 weibo.post 动作', 'for weibo.post') })),
-            h('button', { style: S.btnGhost, disabled: busy, onClick: async () => { setBusy(true); try { if (form.biliCookie) await rpc('cred.set', { name: 'bilibili.cookie', value: form.biliCookie }); if (form.weiboCookie) await rpc('cred.set', { name: 'weibo.cookie', value: form.weiboCookie }); setForm((p) => p ? { ...p, biliCookie: '', weiboCookie: '' } : p); setNotice(T('登录态已保存到 DSH credentials', 'Cookies saved')) } catch (e) { setNotice(String(e && e.message ? e.message : e)) } finally { setBusy(false) } } }, T('保存登录态', 'Save cookies'))),
-          h('div', { style: { style: { ...S.hint, marginTop: 4 } } }, T('Cookie 只存 DSH credentials，不进 settings.json。动作 A4 的 tool 选 bilibili.like / weibo.post 时使用。', 'Cookies go to DSH credentials; used by A4 tools bilibili.like / weibo.post.'))),
         h('div', { style: S.card }, h('div', { style: S.h2 }, T('动作与投递', 'Actions & channels')),
           h('div', { style: S.grid },
             field(T('默认动作', 'Default action'), h('select', { style: S.input, value: form.defaultAction, onChange: (e) => set('defaultAction', e.target.value) }, ACTIONS.map((a) => h('option', { key: a, value: a }, ACTION_LABEL[a])))),

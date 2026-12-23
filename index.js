@@ -5,7 +5,7 @@ import { meshFetch } from './lib/mesh.js'
 import { createStore, defaultDataDir, sanitizeTrigger, localDateString } from './lib/store.js'
 import { createEngine } from './lib/engine.js'
 import { syncTasksFromLedger } from './lib/insight.js'
-import { fetchMail, hashId } from './lib/sources.js'
+import { hashId } from './lib/sources.js'
 
 export const name = 'dazongguan'
 
@@ -20,15 +20,7 @@ export function apply(ctx, config = {}) {
 
   async function settingsForClient() {
     const s = store.loadSettings()
-    let hasPass = false
-    try { hasPass = await engine.hasMailPass() } catch { /* ignore */ }
-    const mailAccounts = []
-    for (const a of s.sources.mailAccounts || []) {
-      let hp = false
-      try { hp = await engine.hasMailPass(a.id) } catch { /* ignore */ }
-      mailAccounts.push({ ...a, hasPass: hp })
-    }
-    return { ...s, sync: { ...s.sync, token: s.sync.token ? '••••••••' : '' }, sources: { ...s.sources, mail: { ...s.sources.mail, hasPass }, mailAccounts } }
+    return { ...s, sync: { ...s.sync, token: s.sync.token ? '••••••••' : '' } }
   }
 
   // ── RPC endpoints ────────────────────────────────────────────────────────
@@ -131,45 +123,10 @@ export function apply(ctx, config = {}) {
       }
       case 'settings.save': {
         const patch = payload.patch && typeof payload.patch === 'object' ? { ...payload.patch } : {}
-        let pass = ''
-        if (patch.sources?.mail && typeof patch.sources.mail === 'object') {
-          const m = { ...patch.sources.mail }
-          if (m.pass !== undefined) {
-            pass = String(m.pass || '')
-            delete m.pass
-          }
-          patch.sources = { ...patch.sources, mail: m }
-        }
-        if (pass) await engine.setMailPass(pass)
-        if (Array.isArray(patch.sources?.mailAccounts)) {
-          const cleaned = []
-          for (const a of patch.sources.mailAccounts) {
-            if (!a || typeof a !== 'object') continue
-            const c = { ...a }
-            if (c.pass !== undefined) {
-              const ap = String(c.pass || '')
-              if (ap) await engine.setMailPass(ap, String(c.id || ''))
-              delete c.pass
-            }
-            cleaned.push(c)
-          }
-          patch.sources = { ...patch.sources, mailAccounts: cleaned }
-        }
         if (patch.sync && typeof patch.sync === 'object' && (patch.sync.token === '' || patch.sync.token === '••••••••')) delete patch.sync.token
         store.saveSettings(patch)
         store.appendAudit({ type: 'settings_saved' })
         return { settings: await settingsForClient() }
-      }
-      case 'settings.testMail': {
-        const s = store.loadSettings()
-        const accountId = String(payload.accountId || '')
-        const base = accountId ? ((s.sources.mailAccounts || []).find((a) => a.id === accountId) || {}) : s.sources.mail
-        let pass = await engine.getMailPass(accountId)
-        const mail = { ...base, ...(payload.mail && typeof payload.mail === 'object' ? payload.mail : {}) }
-        if (mail.pass) { pass = String(mail.pass); delete mail.pass }
-        mail.enabled = true
-        const r = await fetchMail(mail, pass)
-        return { ok: r.ok, count: r.items?.length || 0, error: r.error || '' }
       }
       case 'onboarding.complete': {
         const patch = { onboardingDone: true }
@@ -197,17 +154,6 @@ export function apply(ctx, config = {}) {
       case 'digest.latest': return { digest: store.loadDigests()[0] || null }
       case 'sync.run': { const r = await engine.sync.syncNow(store.loadSettings()); return r }
       case 'sync.status': { const s = store.loadSettings(); const st = store.loadState(); return { enabled: s.sync.enabled, url: s.sync.url, user: s.sync.user, lastSyncAt: st.lastSyncAt || 0 } }
-      case 'cred.status': {
-        const bili = await engine.getCred('dazongguan.bilibili.cookie')
-        const weibo = await engine.getCred('dazongguan.weibo.cookie')
-        return { bilibili: !!bili, weibo: !!weibo }
-      }
-      case 'cred.set': {
-        const name = String(payload.name || '')
-        if (!['bilibili.cookie', 'weibo.cookie'].includes(name)) throw new Error('unsupported credential name')
-        await engine.setCred('dazongguan.' + name, String(payload.value || ''))
-        return { ok: true }
-      }
       default: throw new Error(`unknown endpoint: ${endpoint}`)
     }
   }
@@ -289,35 +235,6 @@ export function apply(ctx, config = {}) {
       },
     },
     {
-      name: 'dazongguan_watch',
-      description: '管理自定义事件规则（watch）：add 创建、list 列出、remove 删除。用户说「帮我盯着 X」「每天早上 9 点汇总 Y」时用它创建规则。',
-      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['add', 'list', 'remove'] }, name: { type: 'string' }, keywords: { type: 'array', items: { type: 'string' }, description: '关注关键词（add 用）' }, platform: { type: 'string', description: 'social 平台：weibo/zhihu/bilibili（可选）' }, intervalMinutes: { type: 'number', description: '轮询间隔分钟（可选，默认 30）' }, action_: { type: 'string', description: '动作 A0–A4（可选，默认 A0）' }, id: { type: 'string', description: 'remove 时必填' } }, required: ['action'], additionalProperties: false },
-      output: textOut, timeoutMs: 10000, isConcurrencySafe: () => false,
-      async execute(args = {}) {
-        const a = args
-        if (a.action === 'list') {
-          const list = store.loadTriggers()
-          return { text: list.map((t) => `${t.id} [${t.kind}${t.builtin ? '/内置' : ''}] ${t.name} — ${t.enabled ? '开' : '关'} · 动作 ${t.action}`).join('\n') || '暂无事件规则' }
-        }
-        if (a.action === 'remove') {
-          if (!a.id) return { text: 'remove 需要 id' }
-          const t = store.loadTriggers().find((x) => x.id === a.id)
-          if (t?.builtin) return { text: '内置事件不能删除，可以停用' }
-          store.removeTrigger(a.id)
-          return { text: `已删除 ${a.id}` }
-        }
-        // add
-        const keywords = Array.isArray(a.keywords) ? a.keywords.map(String).filter(Boolean) : []
-        const kind = a.platform ? 'social' : 'watch'
-        const cur = store.loadTriggers()
-        const defAction = store.loadSettings().defaultAction || 'A0'
-        const next = sanitizeTrigger({ name: a.name || (keywords.length ? `盯着「${keywords.slice(0, 3).join('、')}」` : '自定义 watch'), kind, params: { keywords, platform: a.platform || '' }, schedule: a.intervalMinutes ? { type: 'interval', minutes: Number(a.intervalMinutes) || 30 } : { type: 'interval', minutes: 30 }, action: ['A0', 'A1', 'A2', 'A3', 'A4'].includes(a.action_) ? a.action_ : defAction, level: 'L1', enabled: true, builtin: false }, { builtin: false, enabled: true })
-        next.id = `T-${hashId('t', Date.now() + Math.random()).slice(3, 11)}`
-        store.saveTriggers([...cur, next])
-        return { text: `已创建事件规则 ${next.id}：${next.name}（${next.kind}，动作 ${next.action}）` }
-      },
-    },
-    {
       name: 'dazongguan_task',
       description: '管理大总管的任务看板（任务总账）：add/list/update/remove。状态 todo/doing/waiting/review/done。',
       parameters: { type: 'object', properties: { action: { type: 'string', enum: ['add', 'list', 'update', 'remove'] }, id: { type: 'string' }, title: { type: 'string' }, status: { type: 'string', enum: ['todo', 'doing', 'waiting', 'review', 'done'] }, nextStep: { type: 'string' }, due: { type: 'string' }, agent: { type: 'string' }, notes: { type: 'string' } }, required: ['action'], additionalProperties: false },
@@ -380,8 +297,8 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_dispatch',
-      description: '把任务派给其他 agent（agent-mesh 任务总线）：action=send 发给 opencode / hermes / dsh（跨机写 d70/opencode）；status 查任务进度/结果；agents 看可派活的 agent；tasks 看最近任务。老板的活该由别的 agent 做时用它，不要自己硬做。',
-      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['send', 'status', 'agents', 'tasks'] }, agent: { type: 'string', description: '目标 agent：opencode / hermes / dsh / d70/opencode' }, message: { type: 'string', description: '任务说明（含目录/文件/目标/验收）' }, session: { type: 'string' }, cwd: { type: 'string' }, wait: { type: 'boolean', description: 'true = 等这一轮跑完再返回结果（长任务别用）' }, taskId: { type: 'string' } }, required: ['action'], additionalProperties: false },
+      description: '把任务派给其他 agent（agent-mesh 任务总线），或让它继续之前的对话：action=send 发给 opencode / hermes / dsh（跨机写 d70/opencode；不带 session=新建会话，带 session=续接之前的对话）；sessions 列出该 agent 最近的会话（拿 session id）；status 查任务进度/结果；agents 看可派活的 agent；tasks 看最近任务。老板的活该由别的 agent 做时用它，不要自己硬做。',
+      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['send', 'status', 'agents', 'tasks', 'sessions'] }, agent: { type: 'string', description: '目标 agent：opencode / hermes / dsh / d70/opencode' }, message: { type: 'string', description: '任务说明（含目录/文件/目标/验收）' }, session: { type: 'string' }, cwd: { type: 'string' }, wait: { type: 'boolean', description: 'true = 等这一轮跑完再返回结果（长任务别用）' }, taskId: { type: 'string' } }, required: ['action'], additionalProperties: false },
       output: textOut, timeoutMs: 60000, isConcurrencySafe: () => true,
       async execute(args = {}) {
         try {
@@ -394,6 +311,12 @@ export function apply(ctx, config = {}) {
           if (args.action === 'tasks') {
             const d = await meshFetch('/tasks?limit=10')
             return { text: (d.tasks || []).map((t) => `${t.id} [${t.status}] ${t.agent} · ${String(t.message || '').slice(0, 60)}`).join('\n') || '没有任务' }
+          }
+          if (args.action === 'sessions') {
+            if (!args.agent) return { text: 'sessions 需要 agent' }
+            const d = await meshFetch('/agents/' + encodeURIComponent(args.agent) + '/sessions?limit=10')
+            if (!d.supported) return { text: '该 agent 不支持列出会话：' + (d.note || '') }
+            return { text: (d.sessions || []).map((s) => `${s.id} · ${s.title || s.name || ''} · ${s.updated || s.updatedAt || ''}`).join('\n') || '没有会话' }
           }
           if (args.action === 'status') {
             if (!args.taskId) return { text: 'status 需要 taskId' }
