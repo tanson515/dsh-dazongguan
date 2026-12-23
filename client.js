@@ -219,7 +219,7 @@ window.__ModuleLoader__.load({
                 t.source === 'dispatch' ? h('span', { style: S.badge }, T('大总管派活', 'dispatched')) : null,
                 t.agent ? h('span', { style: S.hint }, t.agent) : null,
                 t.meshTaskId ? h('span', { style: S.hint }, t.meshTaskId) : null),
-              h('div', { style: S.meta }, `起 ${t.startedAt || '—'} · 更 ${fmtTime(t.updatedAt)} · 节点 ${t.nextAt || '—'}${t.nextNode ? ' ' + t.nextNode : ''} · 截止 ${t.due || '—'}`),
+              h('div', { style: S.meta }, `⏱ ${t.nextAt || t.due || '—'}${t.nextNode ? ' · ' + String(t.nextNode).slice(0, 24) : ''}`),
               dossierView(t),
               (t.resultSummary || t.error) ? h('div', { style: { ...S.meta, marginTop: 2 } }, t.error ? `失败：${t.error}` : `结果：${String(t.resultSummary).slice(0, 400)}`) : null)) : h('div', { style: S.hint }, '—'))
         }),
