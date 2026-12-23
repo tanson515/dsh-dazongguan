@@ -83,7 +83,7 @@ text = document.getElementById('root').textContent
 assert.ok(text.includes('配置'), 'config tab rendered')
 assert.ok(text.includes('巡检节律'), 'settings form rendered')
 assert.ok(text.includes('跨设备同步'), 'sync card rendered')
-assert.ok(text.includes('事件规则'), 'triggers rendered in config tab')
+assert.ok(text.includes('触发规则'), 'triggers rendered in config tab')
 assert.ok(![...document.querySelectorAll('button')].some((b) => b.textContent.includes('收件箱')), 'inbox tab removed')
 assert.ok(text.includes('立即巡检'), 'scan now button kept')
 console.log('render ok (config):', text.slice(0, 90).replace(/\s+/g, ' '))

@@ -255,7 +255,7 @@ window.__ModuleLoader__.load({
 
       const triggersTab = h('div', null,
         h('div', { style: S.card },
-          h('div', { style: S.h2 }, T('事件规则（默认 E1–E8 全开）', 'Event triggers')),
+          h('div', { style: S.h2 }, T('触发规则', 'Triggers')),
           (data.triggers || []).map((t) => h('div', { key: t.id, style: { ...S.row, padding: '4px 0', borderBottom: '1px solid var(--dsw-alias-border-l2)' } },
             h('span', { style: S.badge }, t.id),
             h('span', { style: { flex: 1 } }, `${t.name} · ${t.kind}${t.schedule ? ` · ${t.schedule.type === 'interval' ? `每 ${t.schedule.minutes} 分钟` : `每天 ${t.schedule.time}`}` : ''} · ${t.action}`),

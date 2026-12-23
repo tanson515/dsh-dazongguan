@@ -42,12 +42,13 @@ ok('settings sanitize + defaults', () => {
   assert.equal(s.sources.rss.length, 1)
 })
 
-ok('default triggers v3: E1/E2 patrol, E5 insight, E6/E7/E9 task', () => {
+ok('default triggers v3: E2 patrol, E5 insight, E6/E7/E9 task (E1 removed)', () => {
   const t = defaultTriggers()
-  assert.equal(t.length, 6)
-  assert.deepEqual(t.map((x) => x.id), ['E1', 'E2', 'E5', 'E6', 'E7', 'E9'])
+  assert.equal(t.length, 5)
+  assert.deepEqual(t.map((x) => x.id), ['E2', 'E5', 'E6', 'E7', 'E9'])
+  assert.equal(t.find((x) => x.id === 'E1'), undefined)
   assert.equal(t.find((x) => x.id === 'E2').schedule.minutes, 60)
-  assert.equal(t.find((x) => x.id === 'E1').params.patrol, true)
+  assert.equal(t.find((x) => x.id === 'E2').params.patrol, true)
   assert.equal(t.find((x) => x.id === 'E5').schedule.minutes, 360)
   assert.equal(t.find((x) => x.id === 'E9').params.watch, 'board')
 })
