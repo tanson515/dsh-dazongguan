@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createStore } from '../lib/store.js'
-import { readDshSessions, groupSessions, groupKeyOf, summarizeSessions, mergeWorkItems, updateHabits, applyHabitUpdates, parseJsonObjects, sessionFingerprint, habitsBrief, rangeDays, syncTasksFromLedger, isOwnerSession, rosterStats, buildRoster, buildHabitsInjection } from '../lib/insight.js'
+import { readDshSessions, groupSessions, groupKeyOf, summarizeSessions, mergeWorkItems, updateHabits, applyHabitUpdates, parseJsonObjects, sessionFingerprint, habitsBrief, rangeDays, syncTasksFromLedger, isOwnerSession, rosterStats, buildRoster, buildHabitsInjection, buildAgentDirectory } from '../lib/insight.js'
 
 let passed = 0
 async function ok(name, fn) { try { await fn(); passed += 1; console.log('ok -', name) } catch (e) { console.error('FAIL -', name, '\n ', e.message); process.exitCode = 1 } }
@@ -185,10 +185,17 @@ await ok('roster: agents/subagents counts + habits injection text', async () => 
   assert.ok(roster.agents.find((x) => x.id === 'opencode').roles.some((r) => r.id === 'game-build' && r.usedFor === '按规划执行开发'))
   const text = buildHabitsInjection({ roster }, { habits: [{ id: 'h1', kind: 'workflow', statement: '先问再动', status: 'active' }] })
   assert.ok(text.includes('用户习惯'))
-  assert.ok(text.includes('Agent 一览'))
-  assert.ok(text.includes('game-build'))
-  assert.ok(text.includes('dazongguan_dispatch'))
   assert.ok(text.includes('先问再动'))
+  assert.ok(!text.includes('【Agent 一览')) // 按需加载：不再常驻注入
+  assert.ok(text.includes('dazongguan_dispatch action=agents'))
+  // 按需的 Agent 一览 + 忙闲 + 派活规则 由 action=agents 返回
+  const dir = buildAgentDirectory({ roster, sessionMeta: { 'opencode:a': { agent: 'opencode', updatedAt: Date.now() - 60000 } } }, [{ title: '联机服', status: 'doing', agent: 'opencode/general' }, { title: '旧任务', status: 'done', agent: 'hermes' }], Date.now())
+  assert.ok(dir.includes('【Agent 一览'))
+  assert.ok(dir.includes('game-build'))
+  assert.ok(dir.includes('【忙闲'))
+  assert.ok(dir.includes('进行中：联机服'))
+  assert.ok(!dir.includes('旧任务'))
+  assert.ok(dir.includes('【派活规则'))
 })
 
 fs.rmSync(root, { recursive: true, force: true })
