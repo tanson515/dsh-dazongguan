@@ -1,6 +1,7 @@
 // dsh-dazongguan — Host half. 大总管：常驻事件引擎 + 来源 + LLM 判断 + 动作 + 面板 RPC + agent 工具。
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import path from 'node:path'
 import { meshFetch } from './lib/mesh.js'
 import { createStore, defaultDataDir, sanitizeTrigger, localDateString } from './lib/store.js'
 import { createEngine } from './lib/engine.js'
@@ -49,7 +50,8 @@ export function apply(ctx, config = {}) {
         const ledger = { generatedAt: lg.generatedAt || 0, days: lg.days || 7, items: lg.items || [], sessionCount: lg.sessionCount || 0, agents: lg.agents || {}, errors: lg.errors || {}, job: lg.job || null }
         const hb = store.loadHabits()
         const habits = { updatedAt: hb.updatedAt || 0, habits: hb.habits || [] }
-        return { settings, state, events: events.slice(0, 200), triggers, tasks, digests: digests.slice(0, 5), counts, llm: { provider: sel.provider, model: sel.model }, dataDir, running: engine.getRunning(), ledger, habits }
+        const dossiers = store.loadDossiers()
+        return { settings, state, events: events.slice(0, 200), triggers, tasks, digests: digests.slice(0, 5), counts, llm: { provider: sel.provider, model: sel.model }, dataDir, running: engine.getRunning(), ledger, habits, dossiers }
       }
       case 'insight.setStatus': {
         const id = String(payload.id || '')
@@ -232,6 +234,60 @@ export function apply(ctx, config = {}) {
       async execute(args = {}) {
         const r = await engine.confirmEvent(String(args.id || ''))
         return { text: r.ok ? `已确认并执行（${r.event?.delivery || '完成'}）` : `确认失败：${r.error || ''}` }
+      },
+    },
+    {
+      name: 'dazongguan_dossier',
+      description: '任务档案（大总管深入调研后的任务理解）：action=get 读档案；write 写/更新档案（origin 初衷 / requirements 需求 / design 设计 / changes 变动 四节必填，另 criteria 完成标准 [{text, check:"auto"|"boss"}]、sources 出处）；list 列出建档情况。洞察发现任务后，先用工具调研（会话原文/文档/git/现状）再 write。',
+      parameters: { type: 'object', properties: {
+        action: { type: 'string', enum: ['get', 'write', 'list'] },
+        taskId: { type: 'string' },
+        origin: { type: 'string', description: '初衷：老板为什么做这个、要解决什么' },
+        requirements: { type: 'string', description: '需求：做什么、范围、不做什么' },
+        design: { type: 'string', description: '设计：方案、架构、关键决策' },
+        changes: { type: 'string', description: '变动：最近改了什么、现在到哪一步' },
+        criteria: { type: 'array', items: { type: 'object', properties: { text: { type: 'string' }, check: { type: 'string', enum: ['auto', 'boss'] } }, required: ['text'] } },
+        sources: { type: 'array', items: { type: 'string' } },
+      }, required: ['action'] },
+      output: textOut, timeoutMs: 5000, isConcurrencySafe: () => false,
+      async execute(args = {}) {
+        const a = args
+        const tasks = store.loadTasks()
+        const doss = store.loadDossiers()
+        if (a.action === 'list') {
+          return { text: tasks.map((t) => `${t.id} [${t.status}] ${t.title} — ${doss[t.id] ? '已建档' : '未建档'}`).join('\n') || '任务看板是空的。' }
+        }
+        const id = String(a.taskId || '')
+        if (!id) return { text: '需要 taskId（用 dazongguan_task action=list 或 dazongguan_dossier action=list 查）' }
+        const task = tasks.find((t) => t.id === id || t.insightId === id)
+        if (!task) return { text: '没有这个任务：' + id }
+        if (a.action === 'get') {
+          const d = doss[task.id]
+          if (!d) return { text: '《' + task.title + '》还没有档案（未建档），请先调研再 write。' }
+          const when = new Date(d.updatedAt).toLocaleString('zh-CN')
+          return { text: ['《' + task.title + '》任务档案（更新 ' + when + '）', '【初衷】' + d.origin, '【需求】' + d.requirements, '【设计】' + d.design, '【变动】' + d.changes, '【完成标准】' + (d.criteria || []).map((c) => '[' + c.check + '] ' + c.text).join('；'), '【出处】' + (d.sources || []).join('；')].join('\n') }
+        }
+        if (a.action === 'write') {
+          const s = (v) => String(v || '').trim()
+          const origin = s(a.origin), requirements = s(a.requirements), design = s(a.design), changes = s(a.changes)
+          if (!origin || !requirements || !design || !changes) return { text: '四节必填：origin（初衷）、requirements（需求）、design（设计）、changes（变动）。原始 agent 没有文档也要根据你读到的证据自己形成；不确定的写「待核实」。' }
+          const criteria = Array.isArray(a.criteria) ? a.criteria.filter((x) => x && x.text).slice(0, 20).map((x) => ({ text: String(x.text).slice(0, 300), check: x.check === 'boss' ? 'boss' : 'auto' })) : []
+          const sources = Array.isArray(a.sources) ? a.sources.map(String).slice(0, 30) : []
+          const prev = doss[task.id] || {}
+          const rec = { taskId: task.id, title: task.title, origin, requirements, design, changes, criteria, sources, stem: engine.dossierStemOfTask(task.id) || '', createdAt: prev.createdAt || Date.now(), updatedAt: Date.now() }
+          doss[task.id] = rec
+          store.saveDossiers(doss)
+          try {
+            fs.mkdirSync(store.files.dossierDir, { recursive: true })
+            const md = ['# 任务档案 · ' + task.title, '', '- taskId: ' + task.id, '- 状态: ' + task.status, '- 负责 agent: ' + (task.agent || '(未标注)'), '- 最近更新: ' + new Date(rec.updatedAt).toLocaleString('zh-CN'), '', '## 初衷', origin, '', '## 需求', requirements, '', '## 设计', design, '', '## 变动', changes, '', '## 完成标准', ...(criteria.length ? criteria.map((c) => '- [' + c.check + '] ' + c.text) : ['- （未写）']), '', '## 出处', ...(sources.length ? sources.map((x) => '- ' + x) : ['- （未写）']), ''].join('\n')
+            fs.writeFileSync(path.join(store.files.dossierDir, String(task.id).replace(/[^a-zA-Z0-9_-]/g, '_') + '.md'), md, 'utf8')
+          } catch { /* md 写失败不影响档案保存 */ }
+          const all = store.loadTasks(); const cur = all.find((t) => t.id === task.id)
+          if (cur) { cur.dossierUpdatedAt = Date.now(); store.saveTasks(all) }
+          store.appendAudit({ type: 'dossier_written', taskId: task.id, title: task.title })
+          return { text: '已写入任务档案：' + task.title + '（' + criteria.length + ' 条完成标准）' }
+        }
+        return { text: 'action 只能是 get / write / list' }
       },
     },
     {

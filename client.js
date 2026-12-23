@@ -290,6 +290,13 @@ window.__ModuleLoader__.load({
                 t.source === 'dispatch' ? h('span', { style: S.badge }, T('大总管派活', 'dispatched')) : null,
                 t.agent ? h('span', { style: S.hint }, t.agent) : null,
                 t.meshTaskId ? h('span', { style: S.hint }, t.meshTaskId) : null),
+              (() => {
+                const d = (data.dossiers || {})[t.id]
+                if (!d) return h('div', { style: { ...S.hint, marginTop: 2 } }, T('📄 未建档（等大总管深入调研）', '📄 No dossier yet'))
+                return h('details', { style: { marginTop: 2 } },
+                  h('summary', { style: S.hint }, `📄 任务档案 · 更新 ${fmtTime(d.updatedAt)}`),
+                  h('div', { style: { ...S.meta, marginTop: 2, whiteSpace: 'pre-wrap' } }, `初衷：${d.origin}\n需求：${d.requirements}\n设计：${d.design}\n变动：${d.changes}\n完成标准：${(d.criteria || []).map((c) => `[${c.check}] ${c.text}`).join('；')}\n出处：${(d.sources || []).join('；')}`))
+              })(),
               (t.resultSummary || t.error) ? h('div', { style: { ...S.meta, marginTop: 2 } }, t.error ? `失败：${t.error}` : `结果：${String(t.resultSummary).slice(0, 300)}`) : null)) : h('div', { style: S.hint }, '—'))
         }),
         notice ? h('div', { style: { ...S.ok, marginTop: 4 } }, notice) : null)
