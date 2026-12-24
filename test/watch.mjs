@@ -6,6 +6,7 @@ import path from 'node:path'
 import { createStore } from '../lib/store.js'
 import { createEngine } from '../lib/engine.js'
 import { sanitizeWatch, isWatchDue, watchFrequencyLabel, proposalSim } from '../lib/watch.js'
+import { buildInitialWatchPrompt } from '../lib/proactive.js'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-patrol-'))
 const store = createStore(dir)
@@ -134,6 +135,14 @@ await ok('proposalSim flags near-duplicate suggestion titles', async () => {
   assert.ok(proposalSim('整理内存与 SSD 比价清单', '整理内存和 SSD 比价清单') > 0.6)
   assert.ok(proposalSim('整理内存比价清单', '跟进 get-money 交易异常重启') < 0.2)
   assert.equal(proposalSim('', ''), 1)
+})
+
+await ok('N10 watch-init and suggestion prompts both carry plain-language field/conversation guides', () => {
+  const ip = buildInitialWatchPrompt({ userLines: ['关注 16GB 内存价格'], urlHosts: ['jd.com'], ledgerItems: [{ title: '内存价格', summary: '持续比价' }], habits: [{ statement: '先看结论' }] })
+  assert.ok(ip.includes('【说人话 · 写进界面的字也必须遵守】'))
+  assert.ok(ip.includes('白话写关注什么') && ip.includes('白话一句') && ip.includes('正例') && ip.includes('自检'))
+  const sp = engine.proactive.suggestionPrompt([{ id: 'sg:tone', title: '给电脑补一份内存比价', why: '内存可能有低价', evidence: '关注项：内存价格', nextStep: '对比三家价格', status: 'pending' }], 'ask')
+  assert.ok(sp.includes('【说人话 · 必须遵守】') && sp.includes('【说人话 · 写进界面的字也必须遵守】'))
 })
 
 await ok('watch config: fractional weekday rounds, updating a missing id errors instead of creating', async () => {

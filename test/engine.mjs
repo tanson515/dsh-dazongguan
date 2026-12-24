@@ -275,8 +275,11 @@ await ok('worth-doing: no daily cap; all evidence candidates notified immediatel
   const origDoss = store.loadDossiers()
   store.upsertTask({ id: 'task-disc-1', title: '内存价格调研', status: 'doing', source: 'agent', nextStep: '旧步骤' })
   store.saveDossiers({ ...origDoss, 'task-disc-1': { taskId: 'task-disc-1', title: '内存价格调研', origin: '老板要省钱', requirements: '调研', design: '对比', changes: '初始', criteria: [], sources: ['README.md'], updatedAt: 1 } })
+  let discoveryPromptSeen = ''
   fakeLlm = {
-    async *stream() {
+    async *stream(opts) {
+      const promptText = opts?.messages?.[0]?.content?.[0]?.text || ''
+      if (promptText.includes('机会评审层')) discoveryPromptSeen = promptText
       const one = JSON.stringify({ title: '给内存价格任务补一份多平台比价', why: '老板多次查内存与 SSD 价格', evidence: '关注项：京东/淘宝比价；任务 task-disc-1', nextStep: '整理三家平台当前价格并标注最低价', agent: 'dsh', relatedTaskIds: ['task-disc-1'], type: 'reference', confidence: 'high' })
       const two = JSON.stringify({ title: '给笔记本电池续航做一次真实测试', why: '老板常带笔记本外出', evidence: '习惯：老板重视实测数据', nextStep: '查清电池实际续航', agent: 'dsh', relatedTaskIds: [], type: 'followup', confidence: 'medium' })
       const three = JSON.stringify({ title: '给 SSD 采购补一张保修条款对照表', why: '不同平台保修差别大', evidence: '关注项：SSD 价格；任务 task-disc-1', nextStep: '对照京东/淘宝/官方保修条款', agent: '', relatedTaskIds: ['task-nonexistent'], type: 'reference', confidence: 'medium' })
@@ -290,6 +293,8 @@ await ok('worth-doing: no daily cap; all evidence candidates notified immediatel
     const sst = store.loadSuggestions(); sst.items = []; sst.lastRunAt = 0; sst.lastOfferedDate = ''; sst.pausedUntil = 0; sst.rejectStreak = 0; store.saveSuggestions(sst)
     const run = await engine.proactive.maybeRunDiscovery(Date.now(), { force: true })
     assert.equal(run.ok, true)
+    assert.ok(discoveryPromptSeen.includes('【说人话 · 写进界面的字也必须遵守】'), 'discovery prompt carries plain UI-field guide')
+    assert.ok(discoveryPromptSeen.includes('白话标题') && discoveryPromptSeen.includes('为什么值得做（1-2句大白话'), 'discovery schema asks plain title/why')
     assert.equal(run.candidates, 3, 'no per-day count cap; candidate without evidence dropped')
     let sg = store.loadSuggestions()
     assert.equal(sg.items.length, 3)
@@ -304,6 +309,8 @@ await ok('worth-doing: no daily cap; all evidence candidates notified immediatel
     assert.equal(calls.prompt.length, p0 + 1)
     const txt = calls.prompt[p0].content[0].text
     assert.ok(txt.includes('请先只说给老板听（共 3 条）'))
+    assert.ok(txt.includes('【说人话 · 必须遵守】'), 'suggestion notification carries plain conversation guide')
+    assert.ok(txt.includes('【说人话 · 写进界面的字也必须遵守】'), 'suggestion notification carries plain field guide')
     assert.ok(txt.includes('只提一嘴') && txt.includes('不要先去调研'))
     assert.ok(txt.includes('给内存价格任务补一份多平台比价') && txt.includes('给 SSD 采购补一张保修条款对照表'))
     sg = store.loadSuggestions()
@@ -701,6 +708,21 @@ await ok('E2 stalled reminder skips archived tasks', async () => {
     store.saveWatches(prevWatches)
     store.saveState(prevState)
   }
+})
+
+await ok('owner agent pre-step always injects plain-language rules into direct chats too', async () => {
+  let handler = null
+  const hookCtx = { get: (name) => ctx.get(name), on(name, fn) { if (name === 'agent/pre-step') handler = fn } }
+  createEngine({ ctx: hookCtx, store })
+  assert.ok(handler, 'pre-step handler registered')
+  store.saveSettings({ channels: { sessionId: 'session-tone-owner' } })
+  const out = await handler({ agent: { session: { id: 'session-tone-owner' } } }, async () => ({ kind: 'allow', messages: [] }))
+  const msg = out.messages.find((m) => m.source?.kind === 'dazongguan-habits')
+  assert.ok(msg, 'plain guide injected even when there are no habit rows')
+  const guide = msg.content[0].text
+  assert.ok(guide.includes('【说人话 · 必须遵守】') && guide.includes('写进界面的字也必须遵守') && guide.includes('发送前自检'))
+  const other = await handler({ agent: { session: { id: 'other-session' } } }, async () => ({ kind: 'allow', messages: [] }))
+  assert.ok(!other.messages.some((m) => m.source?.kind === 'dazongguan-habits'), 'other agents sessions not injected')
 })
 
 await ok('audit log has entries', async () => {

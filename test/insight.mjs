@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createStore } from '../lib/store.js'
-import { readDshSessions, groupSessions, groupKeyOf, summarizeSessions, mergeWorkItems, updateHabits, applyHabitUpdates, parseJsonObjects, sessionFingerprint, habitsBrief, rangeDays, syncTasksFromLedger, isTaskLikeHabit, isOwnerSession, rosterStats, buildRoster, buildHabitsInjection, buildAgentDirectory, insightJobRestartNeeded, freshInsightJobFor, insightSummaryLists } from '../lib/insight.js'
+import { readDshSessions, groupSessions, groupKeyOf, summarizeSessions, mergeWorkItems, updateHabits, applyHabitUpdates, parseJsonObjects, sessionFingerprint, habitsBrief, rangeDays, syncTasksFromLedger, isTaskLikeHabit, isOwnerSession, rosterStats, buildRoster, buildHabitsInjection, buildAgentDirectory, insightJobRestartNeeded, freshInsightJobFor, insightSummaryLists, habitPrompt, rosterPrompt } from '../lib/insight.js'
 
 let passed = 0
 async function ok(name, fn) { try { await fn(); passed += 1; console.log('ok -', name) } catch (e) { console.error('FAIL -', name, '\n ', e.message); process.exitCode = 1 } }
@@ -67,6 +67,8 @@ await ok('summarizeSessions parses JSONL, caches by fingerprint and handles agen
   assert.equal(cache['dsh:s2'].state, 'continue')
   assert.equal(cache['opencode:ses_1'].nextStep, '验收')
   assert.ok(prompts[0].includes('子 agent'))
+  assert.ok(prompts[0].includes('【说人话 · 写进界面的字也必须遵守】'), 'summary prompt carries plain UI-field guide')
+  assert.ok(prompts[0].includes('别堆日志/代码名'), 'summary schema asks plain doing/result')
   assert.equal(sessionFingerprint(sessions[0]).length, 12)
   assert.equal(rangeDays('all'), 365)
 })
@@ -84,7 +86,11 @@ await ok('mergeWorkItems merges groups into work items with continue/done and ar
   }
   const groups = groupSessions(sessions)
   const llm = { complete: async () => ({ text: '[{"title":"游戏画面打磨","summary":"在做游戏画面","status":"continue","suggestion":"继续","groups":["opencode::D:/game","hermes::D:/game"]},{"title":"小说转剧集","summary":"把小说转剧集","status":"done","suggestion":"","groups":["dsh::D:/novel"]}]' }) }
+  let mergePromptSeen = ''
+  const origMergeComplete = llm.complete
+  llm.complete = async (prompt) => { mergePromptSeen = prompt; return origMergeComplete(prompt) }
   const items = await mergeWorkItems({ llm, groups, cache, now: 1000 })
+  assert.ok(mergePromptSeen.includes('【说人话 · 写进界面的字也必须遵守】') && mergePromptSeen.includes('大白话'), 'merge prompt carries plain UI-field guide')
   assert.equal(items.length, 2)
   const game = items.find((x) => x.title === '游戏画面打磨')
   assert.equal(game.sessionCount, 2)
@@ -393,6 +399,13 @@ await ok('store.loadState keeps new/unknown state fields (stallRemindedAt, skipp
   assert.equal(back.stallRemindedAt, 1798000000000)
   assert.equal(back.skippedCandidates['cand:x'], 1798000000000)
   assert.equal(back.futureField, 'keep-me')
+})
+
+await ok('habit and roster field-generation prompts require plain boss-facing text', () => {
+  const hp = habitPrompt({ prevHabits: { habits: [] }, sessions: [], cache: {}, identities: {}, now: 1, incremental: false })
+  assert.ok(hp.includes('【说人话 · 写进界面的字也必须遵守】') && hp.includes('一句大白话的老板习惯'))
+  const rp = rosterPrompt({ agents: [], habits: { habits: [] } })
+  assert.ok(rp.includes('【说人话 · 写进界面的字也必须遵守】') && rp.includes('用老板一眼能懂的大白话'))
 })
 
 fs.rmSync(root, { recursive: true, force: true })

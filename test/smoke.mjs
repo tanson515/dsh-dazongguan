@@ -5,6 +5,7 @@ import path from 'node:path'
 import { sanitizeSettings, sanitizeTrigger, defaultSettings, defaultTriggers, localDateString } from '../lib/store.js'
 import { hashId } from '../lib/sources.js'
 import { clientLedgerView } from '../index.js'
+import { PLAIN_GUIDE, PLAIN_FIELD_GUIDE, PLAIN_ALL_GUIDE } from '../lib/plain.js'
 
 let passed = 0
 function ok(name, fn) {
@@ -74,6 +75,16 @@ ok('overview ledger view keeps roster so Agent 一览 renders with real RPC shap
   assert.deepEqual(v.roster.agents.map((a) => a.id), ['dsh'])
   assert.equal(v.days, 14)
   assert.equal(v.job, null)
+})
+
+ok('N10 plain-language guide: conclusion/impact/action, examples, self-check, field rules', () => {
+  for (const k of ['先说结论', '对老板有什么影响', '要不要老板', '不要写成固定「项目管理报表」', '术语', '日志原文', '技术细节', '不要编', '正例', '反例', '发送前自检']) assert.ok(PLAIN_GUIDE.includes(k), 'guide missing: ' + k)
+  for (const k of ['写进界面的字也必须遵守', '任务标题', '下一步', '备注', '档案', '术语', '技术细节', '正例', '反例', '自检', '不编']) assert.ok(PLAIN_FIELD_GUIDE.includes(k), 'field guide missing: ' + k)
+  assert.ok(PLAIN_ALL_GUIDE.includes(PLAIN_GUIDE) && PLAIN_ALL_GUIDE.includes(PLAIN_FIELD_GUIDE), 'combined guide includes both')
+  const idxSrc = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8')
+  assert.ok(idxSrc.includes('title/nextStep/notes 会直接显示给老板，必须说人话'), 'task tool description requires plain fields')
+  assert.ok(idxSrc.includes('四节必须说人话'), 'dossier tool description requires plain fields')
+  assert.ok(idxSrc.includes('topic/sources/condition/summary 会直接显示在老板的关注页'), 'watch tool description requires plain fields')
 })
 
 console.log(`\n${passed} checks passed`)

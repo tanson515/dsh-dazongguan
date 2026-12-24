@@ -191,7 +191,7 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_dossier',
-      description: '任务档案（大总管深入调研后的任务理解）：action=get 读档案；write 写/更新档案（origin 初衷 / requirements 需求 / design 设计 / changes 变动 四节必填，另 criteria 完成标准 [{text, check:"auto"|"boss"}]、sources 出处；时间节点：startedAt 开始、due 截止/计划完成、nextAt 下一节点时间、nextNode 下一节点做什么）；list 列出建档情况。洞察发现任务后，先用工具调研（会话原文/文档/git/现状）再 write。',
+      description: '任务档案（大总管深入调研后的任务理解）：action=get 读档案；write 写/更新档案（origin 初衷 / requirements 需求 / design 设计 / changes 变动 四节必填，另 criteria 完成标准 [{text, check:"auto"|"boss"}]、sources 出处；时间节点：startedAt 开始、due 截止/计划完成、nextAt 下一节点时间、nextNode 下一节点做什么）；list 列出建档情况。洞察发现任务后，先用工具调研（会话原文/文档/git/现状）再 write。档案会直接显示给老板：四节必须说人话，先白话讲清为什么做/做什么/做到哪一步，技术词当场解释，原始日志/路径/代码关键词放出处或明确标出的技术细节。',
       parameters: { type: 'object', properties: {
         action: { type: 'string', enum: ['get', 'write', 'list'] },
         taskId: { type: 'string' },
@@ -250,7 +250,7 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_task',
-      description: '管理大总管的任务看板（任务总账）：add/list/update/archive/remove。状态 todo/doing/waiting/review/paused/done。paused=已暂停（条件未达/等硬件/等外部结果/老板让冻结）：恢复条件写 resumeWhen；暂停期间不进「在跑/等你决定」、不催、不派活，等条件满足或老板说恢复再改回。archive=把已完成/不再展示的任务隐藏归档（保留数据）。状态与下一步由大总管/老板维护，洞察不会自动覆盖。',
+      description: '管理大总管的任务看板（任务总账）：add/list/update/archive/remove。状态 todo/doing/waiting/review/paused/done。paused=已暂停（条件未达/等硬件/等外部结果/老板让冻结）：恢复条件写 resumeWhen；暂停期间不进「在跑/等你决定」、不催、不派活，等条件满足或老板说恢复再改回。archive=把已完成/不再展示的任务隐藏归档（保留数据）。状态与下一步由大总管/老板维护，洞察不会自动覆盖。title/nextStep/notes 会直接显示给老板，必须说人话：标题说清在做什么；nextStep 说清谁等谁、要不要老板做什么；notes 第一句先给结果/影响，别堆代码名、PID、原始日志或内部任务 id。',
       parameters: { type: 'object', properties: { action: { type: 'string', enum: ['add', 'list', 'update', 'archive', 'remove'] }, id: { type: 'string' }, title: { type: 'string' }, status: { type: 'string', enum: ['todo', 'doing', 'waiting', 'review', 'paused', 'done'] }, nextStep: { type: 'string' }, due: { type: 'string', description: '截止/计划完成时间' }, nextAt: { type: 'string', description: '下一节点时间' }, nextNode: { type: 'string', description: '下一节点做什么' }, startedAt: { type: 'string', description: '开始时间' }, resumeWhen: { type: 'string', description: '暂停时的恢复条件（如：等朋友复测结果 / 等摄像头到货 / 等老板指示）' }, agent: { type: 'string' }, notes: { type: 'string' } }, required: ['action'], additionalProperties: false },
       output: textOut, timeoutMs: 5000, isConcurrencySafe: () => false,
       async execute(args = {}) {
@@ -388,8 +388,8 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_watch',
-      description: '管理「关注」清单（看外部世界：看什么话题、去哪里看、什么情况值得说、多久看一次）。action=list 查看；add/update 新增/修改（topic 关注什么必填；sources 去哪里看；condition 什么情况值得说；frequency hourly/daily/weekly；at HH:MM；weekday 1=周一…7=周日；agent 建议谁去看（只提示大总管，不自动派活；可空=大总管自己）；enabled）；remove 删除；record 是大总管到点查看后回写结果（id、taskId、summary 看到了什么、worthTelling 是否值得告诉老板、worthDoing 是否可能值得做、relatedTaskIds）。老板说「帮我盯着/关注 XX」「别盯 XX 了」「把 XX 改成每天看」时用 add/update/remove。',
-      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'add', 'update', 'remove', 'record'] }, id: { type: 'string' }, topic: { type: 'string' }, sources: { type: 'string', description: '去哪里看：网站/站点/搜索词/账号/仓库等' }, condition: { type: 'string', description: '什么情况下值得告诉老板' }, frequency: { type: 'string', enum: ['hourly', 'daily', 'weekly'] }, at: { type: 'string', description: 'HH:MM，daily/weekly 用，默认 09:00' }, weekday: { type: 'number', description: 'weekly 用：1=周一 … 7=周日' }, agent: { type: 'string', description: '指定谁去看，留空=大总管自己' }, enabled: { type: 'boolean' }, taskId: { type: 'string', description: 'record 时：查看任务 id' }, summary: { type: 'string', description: 'record 时：这次看到什么（一两句）或失败原因' }, worthTelling: { type: 'boolean' }, worthDoing: { type: 'boolean' }, failed: { type: 'boolean', description: 'record 时：查不了/被登录挡住/打不开=true（不要编内容）' }, relatedTaskIds: { type: 'array', items: { type: 'string' } } }, required: ['action'], additionalProperties: false },
+      description: '管理「关注」清单（看外部世界：看什么话题、去哪里看、什么情况值得说、多久看一次）。action=list 查看；add/update 新增/修改（topic 关注什么必填；sources 去哪里看；condition 什么情况值得说；frequency hourly/daily/weekly；at HH:MM；weekday 1=周一…7=周日；agent 建议谁去看（只提示大总管，不自动派活；可空=大总管自己）；enabled）；remove 删除；record 是大总管到点查看后回写结果（id、taskId、summary 看到了什么、worthTelling 是否值得告诉老板、worthDoing 是否可能值得做、relatedTaskIds）。老板说「帮我盯着/关注 XX」「别盯 XX 了」「把 XX 改成每天看」时用 add/update/remove。topic/sources/condition/summary 会直接显示在老板的关注页和回复里，必须说人话：用日常话写清看什么、什么情况才值得说、看到了什么/对老板有什么用，别堆内部行话或网页原文。',
+      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'add', 'update', 'remove', 'record'] }, id: { type: 'string' }, topic: { type: 'string', description: '关注什么话题（用老板一眼看懂的大白话写，≤40 字）' }, sources: { type: 'string', description: '去哪里看：网站/站点/搜索词/账号/仓库等' }, condition: { type: 'string', description: '什么情况下值得告诉老板（用大白话写，例如「16GB 内存低于 600 元才说」）' }, frequency: { type: 'string', enum: ['hourly', 'daily', 'weekly'] }, at: { type: 'string', description: 'HH:MM，daily/weekly 用，默认 09:00' }, weekday: { type: 'number', description: 'weekly 用：1=周一 … 7=周日' }, agent: { type: 'string', description: '指定谁去看，留空=大总管自己' }, enabled: { type: 'boolean' }, taskId: { type: 'string', description: 'record 时：查看任务 id' }, summary: { type: 'string', description: 'record 时：用大白话写这次看到了什么、对老板有什么用（一两句）或失败原因' }, worthTelling: { type: 'boolean' }, worthDoing: { type: 'boolean' }, failed: { type: 'boolean', description: 'record 时：查不了/被登录挡住/打不开=true（不要编内容）' }, relatedTaskIds: { type: 'array', items: { type: 'string' } } }, required: ['action'], additionalProperties: false },
       output: textOut, timeoutMs: 8000, isConcurrencySafe: () => false,
       async execute(args = {}) {
         try {

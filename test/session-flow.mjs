@@ -53,6 +53,8 @@ await ok('first use creates one owner session and stores its id', async () => {
   assert.equal(calls.create, 1)
   assert.equal(calls.prompt.length, 1)
   assert.ok(String(calls.prompt[0].content[0].text).includes('大总管上线'))
+  assert.ok(String(calls.prompt[0].content[0].text).includes('【说人话 · 必须遵守】'), 'welcome carries plain-language rules')
+  assert.ok(String(calls.prompt[0].content[0].text).includes('写进界面的字也必须遵守'), 'welcome carries UI-field rules')
   assert.equal(calls.rename[0].title, '大总管')
 })
 
@@ -71,9 +73,11 @@ await ok('patrol batch is delivered as ONE message into that session asking how 
   assert.equal(newPrompts.length, 1, 'one batched message per run')
   assert.equal(newPrompts[0].sessionId, 'session-dzg-1')
   const text = newPrompts[0].content[0].text
-  assert.ok(text.includes('请以「大总管」的口吻向老板汇报'), 'instructs the session agent to report to the boss')
+  assert.ok(text.includes('请用「大总管」的口吻、大白话向老板汇报'), 'instructs the session agent to report plainly')
   assert.ok(text.includes('[大总管 · 巡检]'), 'marked as a scheduler-format patrol message')
-  assert.ok(text.includes('汇报规范'), 'includes unified report format guide')
+  assert.ok(text.includes('【说人话 · 必须遵守】') && text.includes('发送前自检'), 'includes plain-language guide with self-check')
+  assert.ok(text.includes('汇报规范 · 默认用白话简报'), 'includes plain briefing guide')
+  assert.ok(!text.includes('项目管理式报表」输出'), 'no longer mandates the old project-report tables')
   assert.ok(text.includes('⏳ 等待你决策'), 'includes task-board buckets snapshot')
   assert.ok(text.includes('会话在等你'), 'lists the pending-session item')
   const evs = store.loadEvents().filter((e) => e.triggerId === 'E6')
