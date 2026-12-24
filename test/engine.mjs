@@ -44,6 +44,21 @@ globalThis.fetch = async (url, opts) => { calls.fetch.push({ url: String(url), o
 let passed = 0
 async function ok(name, fn) { try { await fn(); passed += 1; console.log('ok -', name) } catch (e) { console.error('FAIL -', name, '\n ', e.message); process.exitCode = 1 } }
 
+await ok('first-run gate: fresh onboarding blocks auto tick, manual run and any model/session activity', async () => {
+  assert.equal(store.loadSettings().onboardingDone, false)
+  const t = await engine.tick()
+  assert.equal(t.skipped, 'onboarding')
+  const m1 = await engine.runManual('E2')
+  assert.equal(m1.skipped, 'onboarding')
+  assert.match(m1.summary, /欢迎引导/)
+  const m2 = await engine.runManual()
+  assert.equal(m2.skipped, 'onboarding')
+  assert.equal(calls.prompt.length, 0)
+  assert.equal(created, 0)
+  assert.equal(store.loadLedger().job?.status || null, null)
+})
+const started = store.loadSettings(); started.onboardingDone = true; store.saveSettings(started)
+
 const trigger = { id: 'T1', name: 'test', kind: 'rss', action: 'A0', level: 'L1', params: {} }
 const cand = (id, title) => ({ id, kind: 'feed', title, summary: 's', url: 'https://x/' + id, source: 'test', createdAt: Date.now(), score: 1 })
 
