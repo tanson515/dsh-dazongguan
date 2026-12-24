@@ -449,15 +449,19 @@ await ok('worth-doing do mode: auto-accepts all, links open task, keeps paused p
 await ok('discovery skips the LLM when the prompt input is unchanged (lossless) and reruns after task input changes', async () => {
   const orig = store.loadSettings()
   const origDoss = store.loadDossiers()
+  const t0 = Date.now()
   store.upsertTask({ id: 'task-skip-1', title: '未变输入测试任务', status: 'doing', source: 'agent', nextStep: '第一步' })
+  const seededTasks = store.loadTasks(); const seededTask = seededTasks.find((t) => t.id === 'task-skip-1')
+  seededTask.updatedAt = t0 - 10 * 86400000; seededTask.createdAt = t0 - 10 * 86400000; store.saveTasks(seededTasks)
   let calls = 0
-  fakeLlm = { async *stream() { calls += 1; yield { type: 'finish', reason: { kind: 'stop' } } } }
+  const captured = []
+  fakeLlm = { async *stream(opts) { calls += 1; captured.push(opts.messages[0].content[0].text); yield { type: 'finish', reason: { kind: 'stop' } } } }
   try {
     const s = store.loadSettings(); s.llm = { ...s.llm, enabled: true, provider: 'fake-p', model: 'fake-m' }; s.discovery = { enabled: true, hours: 24, mode: 'ask' }; store.saveSettings(s)
     const sst = store.loadSuggestions(); Object.assign(sst, { items: [], lastRunAt: 0, lastRunStatus: '', lastPromptHash: '', lastSkippedUnchangedAt: 0, pausedUntil: 0, rejectStreak: 0 }); store.saveSuggestions(sst)
-    const t0 = Date.now()
     const r1 = await engine.proactive.maybeRunDiscovery(t0)
     assert.equal(r1.ok, true); assert.equal(r1.candidates, 0); assert.equal(calls, 1)
+    assert.ok(captured[0].includes('task-skip-1') && captured[0].includes('未更新：7–14天'), 'task age (bucketed) is in discovery input')
     const r2 = await engine.proactive.maybeRunDiscovery(t0 + 24 * 3600000)
     assert.equal(r2.skipped, 'unchanged'); assert.equal(calls, 1, 'no LLM call when exact prompt input unchanged')
     assert.ok(store.loadSuggestions().lastSkippedUnchangedAt > 0)
