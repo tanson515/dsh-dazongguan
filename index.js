@@ -3,7 +3,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { meshFetch } from './lib/mesh.js'
-import { createStore, defaultDataDir, sanitizeTrigger, localDateString } from './lib/store.js'
+import { createStore, defaultDataDir, sanitizeTrigger, localDateString, onboardingStageOf } from './lib/store.js'
 import { createEngine } from './lib/engine.js'
 import { syncTasksFromLedger, buildAgentDirectory } from './lib/insight.js'
 import { hashId } from './lib/sources.js'
@@ -76,11 +76,21 @@ export function apply(ctx, config = {}) {
         return { settings: await settingsForClient() }
       }
       case 'onboarding.complete': {
-        const patch = { onboardingDone: true }
+        const cur = store.loadSettings()
+        if (onboardingStageOf(cur) === 'ready') return { settings: await settingsForClient() }
+        const patch = { onboardingDone: true, onboardingStage: 'learning' }
         if (payload.analysisRange) patch.analysisRange = payload.analysisRange
         if (payload.levels && typeof payload.levels === 'object') patch.levels = payload.levels
-        const next = store.saveSettings(patch)
+        store.saveSettings(patch)
+        const st = store.loadState()
+        st.learningIntroDone = false
+        st.learningIntroAt = 0
+        st.learningRetryAt = 0
+        delete st.learningReportPending
+        store.saveState(st)
+        store.appendAudit({ type: 'onboarding_started', analysisRange: payload.analysisRange || cur.analysisRange })
         try { await engine.ensureOwnerSession() } catch { /* ignore */ }
+        try { await engine.startLearning() } catch { /* ignore */ }
         return { settings: await settingsForClient() }
       }
       case 'tasks.archive': {
@@ -294,14 +304,14 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_insight',
-      description: '查看/修改「行为洞察」工作台账：list 列出工作项（状态/摘要/下一步），setStatus 改工作项状态（continue=需要继续推进 / waiting=等待中 / done=已完成），并同步任务看板。',
+      description: '查看/修改「了解你」工作台账：list 列出工作项（状态/摘要/下一步），setStatus 改工作项状态（continue=需要继续推进 / waiting=等待中 / done=已完成），并同步任务看板。',
       parameters: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'setStatus'] }, id: { type: 'string', description: '工作项 id（list 里可见）' }, status: { type: 'string', enum: ['continue', 'waiting', 'done'] } }, required: ['action'], additionalProperties: false },
       output: textOut, timeoutMs: 5000, isConcurrencySafe: () => false,
       async execute(args = {}) {
         if (args.action === 'list') {
           const lg = store.loadLedger()
           const items = lg.items || []
-          if (!items.length) return { text: '行为洞察台账还是空的（行为洞察还没跑完）。' }
+          if (!items.length) return { text: '了解你台账还是空的（了解你还没跑完）。' }
           return { text: items.map((x) => `${x.id} [${x.status}] ${x.title}${x.nextSteps && x.nextSteps.length ? ` → ${x.nextSteps[0]}` : ''}`).join('\n') }
         }
         if (args.action === 'setStatus') {
@@ -460,13 +470,13 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_habits',
-      description: '读取「行为洞察」提炼的用户习惯（用户习惯用哪个 agent / 子 agent 做什么类型的工作、身份安排、工作流程等）。大总管给建议或安排工作前先看这个。',
+      description: '读取「了解你」提炼的用户习惯（用户习惯用哪个 agent / 子 agent 做什么类型的工作、身份安排、工作流程等）。大总管给建议或安排工作前先看这个。',
       parameters: { type: 'object', properties: { all: { type: 'boolean', description: '包含已失效的习惯（默认只给有效）' } }, additionalProperties: false },
       output: textOut, timeoutMs: 5000, isConcurrencySafe: () => true,
       async execute(args = {}) {
         const h = store.loadHabits()
         const list = (h.habits || []).filter((x) => args.all || x.status !== 'retired')
-        if (!list.length) return { text: '还没有用户习惯（行为洞察还没跑完或没有足够数据）。' }
+        if (!list.length) return { text: '还没有用户习惯（了解你还没跑完或没有足够数据）。' }
         return { text: list.map((x) => `- [${x.kind}] ${x.statement}（${x.confidence}${x.evidence ? `；依据：${x.evidence}` : ''}）`).join('\n') }
       },
     },

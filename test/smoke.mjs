@@ -5,7 +5,7 @@ import path from 'node:path'
 import { sanitizeSettings, sanitizeTrigger, defaultSettings, defaultTriggers, localDateString } from '../lib/store.js'
 import { hashId } from '../lib/sources.js'
 import { clientLedgerView } from '../index.js'
-import { PLAIN_GUIDE, PLAIN_FIELD_GUIDE, PLAIN_ALL_GUIDE, dispatchBoardCopy } from '../lib/plain.js'
+import { PLAIN_GUIDE, PLAIN_FIELD_GUIDE, PLAIN_ALL_GUIDE, dispatchBoardCopy, LEARNING_INTRO_TEXT, learningWaitReply, buildLearningReport } from '../lib/plain.js'
 
 let passed = 0
 function ok(name, fn) {
@@ -26,6 +26,8 @@ ok('defaults match PRD (Q9/Q30)', () => {
   assert.equal(s.channels.sessionId, '')
   assert.equal(s.channels.inbox, undefined)
   assert.equal(s.tasks.stallDays, 3)
+  assert.equal(s.onboardingStage, 'welcome')
+  assert.equal(s.onboardingDone, false)
 })
 
 ok('settings sanitize + defaults (legacy keys dropped)', () => {
@@ -40,6 +42,9 @@ ok('settings sanitize + defaults (legacy keys dropped)', () => {
   assert.equal(s.levels.L4, 'auto')
   assert.equal(s.sources.session, false)
   assert.equal(s.sources.rss, undefined) // 外部抓取来源已下线，旧字段忽略
+  assert.equal(s.onboardingStage, 'welcome')
+  assert.equal(sanitizeSettings({ onboardingDone: true }).onboardingStage, 'ready', 'old installs are treated as ready')
+  assert.equal(sanitizeSettings({ onboardingDone: true, onboardingStage: 'learning' }).onboardingStage, 'learning')
 })
 
 ok('default triggers v3: E2 patrol, E5 insight, E6/E7/E9 task (E1 removed)', () => {
@@ -50,6 +55,7 @@ ok('default triggers v3: E2 patrol, E5 insight, E6/E7/E9 task (E1 removed)', () 
   assert.equal(t.find((x) => x.id === 'E2').schedule.minutes, 60)
   assert.equal(t.find((x) => x.id === 'E2').params.patrol, true)
   assert.equal(t.find((x) => x.id === 'E5').schedule.minutes, 360)
+  assert.equal(t.find((x) => x.id === 'E5').name, '了解你')
   assert.equal(t.find((x) => x.id === 'E9').params.watch, 'board')
 })
 
@@ -78,7 +84,7 @@ ok('overview ledger view keeps roster so Agent 一览 renders with real RPC shap
 })
 
 ok('N10 plain-language guide: conclusion/impact/action, examples, self-check, field rules', () => {
-  for (const k of ['先说结论', '对老板有什么影响', '要不要老板', '不要写成固定「项目管理报表」', '术语', '日志原文', '技术细节', '不要编', '优先于旧模板、旧习惯', '正例', '反例', '发送前自检']) assert.ok(PLAIN_GUIDE.includes(k), 'guide missing: ' + k)
+  for (const k of ['先说结论', '对老板有什么影响', '要不要老板', '固定表格版式', 'Markdown 表格', '表头和单元格也都要说人话', '术语', '日志原文', '技术细节', '不要编', '表格版式与白话不冲突', '正例', '反例', '发送前自检']) assert.ok(PLAIN_GUIDE.includes(k), 'guide missing: ' + k)
   for (const k of ['写进界面的字也必须遵守', '任务标题', '下一步', '备注', '档案', '术语', '技术细节', '正例', '反例', '自检', '不编']) assert.ok(PLAIN_FIELD_GUIDE.includes(k), 'field guide missing: ' + k)
   assert.ok(PLAIN_ALL_GUIDE.includes(PLAIN_GUIDE) && PLAIN_ALL_GUIDE.includes(PLAIN_FIELD_GUIDE), 'combined guide includes both')
   const idxSrc = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8')
@@ -93,6 +99,20 @@ ok('N10 plain-language guide: conclusion/impact/action, examples, self-check, fi
   const given = dispatchBoardCopy({ agent: 'dsh', message: 'raw technical task instruction', taskTitle: ' AI 硬件项目文档收尾 ', taskSummary: '已把文档收尾交给原 DSH 会话，结果还没回来。' })
   assert.equal(given.title, 'AI 硬件项目文档收尾'); assert.equal(given.notes, '已把文档收尾交给原 DSH 会话，结果还没回来。')
   assert.equal(dispatchBoardCopy({ agent: 'opencode', message: '帮我修复报价机器人报错' }).title, '帮我修复报价机器人报错')
+})
+
+ok('N11 learning intro, wait reply and report are plain and contain progress/table/facts', () => {
+  assert.ok(LEARNING_INTRO_TEXT.includes('请稍等，我正在了解你') && LEARNING_INTRO_TEXT.includes('了解报告') && LEARNING_INTRO_TEXT.includes('再让我们一起工作'))
+  const wait = learningWaitReply({ job: { status: 'running', phase: 'summarize', done: 3, total: 10 } })
+  assert.ok(wait.includes('请稍等，我还在了解你') && wait.includes('30%') && wait.includes('已看 3/10 个会话') && wait.includes('了解报告'))
+  assert.ok(learningWaitReply({ job: { status: 'error', done: 64, total: 229 } }).includes('正在重试'))
+  const report = buildLearningReport({
+    ledger: { sessionCount: 12, days: 7, items: [{ title: '报价机器人排查', summary: '已查清原因', status: 'continue', nextSteps: ['继续观察'], recentAt: 2 }], roster: { agents: [{ id: 'dsh', label: 'DSH', usedFor: '查资料与维护插件' }] } },
+    habits: { habits: [{ statement: '汇报先说结论', status: 'active' }, { statement: '旧习惯', status: 'retired' }] },
+    days: 7,
+  })
+  assert.ok(report.includes('我已经完成「了解你」') && report.includes('| 事项 | 现在到哪一步 | 接下来我会做 |') && report.includes('报价机器人排查') && report.includes('汇报先说结论') && report.includes('DSH') && !report.includes('旧习惯'))
+  assert.ok(!report.includes('undefined'))
 })
 
 console.log(`\n${passed} checks passed`)

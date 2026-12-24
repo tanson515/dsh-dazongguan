@@ -2,12 +2,20 @@
 
 ## 未发版（2026-12-23 ～ 2026-12-24）
 
+### N11 首次「了解你」强制流程 + 恢复表格汇报（2026-12-24 晚，老板确认）
+- **改名**：界面、会话提示和工具说明里的「行为洞察」统一改称「了解你」；内部 id（E5、`insight` 等）不改。欢迎页、进度页、tab、按钮、错误提示等均同步更新（「重新了解你」）。
+- **首次三阶段**：新增 `settings.onboardingStage = welcome | learning | ready`（`lib/store.js` + `onboardingStageOf`）。全新安装默认 welcome；旧数据 `onboardingDone:true` 无 stage 归一为 ready（不强迫老用户重做）。点「开始了解我」后 `onboarding.complete` 写 `onboardingDone:true,onboardingStage:'learning'`，先生成/发送大总管自我介绍，再只启动首次 E5 会话了解。`engine.js` tick 在 welcome 全停、在 learning 只续跑首次洞察/重试（60s 冷却）；`runManual`/`runAllNow` 在 learning 也拦截。完成了解前其它触发器、跟踪、发现、同步、初始关注、建档都不启动。
+- **了解期间固定回执**：新增 `ctx.on('llm/stream')` 拦截；只命中大总管 owner session。第一次返回固定自我介绍（含「请稍等，我正在了解你」「完成后先给一份了解报告，再一起工作」），之后老板任何消息返回「请稍等，我还在了解你。当前进度：x%（已看 a/b 个会话）…」；直接短路模型，不调用模型、不开始别的任务，进度取 ledger.job 实时值（screen 页同步显示进度条与已看会话数；错误显示正在重试）。`agent/pre-step` 在 learning 阶段不再注入习惯/规则消息。
+- **完成与解锁**：首次了解结果由 `deliverInsightOutcome` 走 learning 分支：`buildLearningReport` 用台账/习惯/助手名册直接生成含表格的「了解报告」（不调模型），用 `state.learningReportPending{nonce,text}` + `llm/stream` synthetic stream 发进大总管会话；生成器完成时写 `onboardingStage:'ready'` 并异步继续原后续（初始关注、任务调研提示/建档）。tick 下一次恢复所有巡检；不要求老板再点确认。
+- **恢复表格**：N10 误把「说人话」做成「不要表格」。本次按老板要求恢复 N10 前的固定表格 `REPORT_GUIDE`（总览指标 + 按状态分组的 Markdown 表格与操作底线），并在其前加 `PLAIN_GUIDE`；`PLAIN_GUIDE` 第 3/7 条改为「正式汇报用固定表格版式，表头和单元格也必须说人话；闲聊/简单确认不用硬套表；表格与白话并存」。`PLAIN_FIELD_GUIDE` 的界面字段白话要求不变。
+- **测试**：smoke 9（阶段兼容/默认触发改名/固定表格规范/了解你纯函数报告与进度/派活兜底）；engine 31（N10 首跑门禁更新为阶段门禁，新增 learning 阶段固定回执短路/非 owner 不受影响/报告解锁/手动拦截）；session-flow 5（恢复固定表格断言）；render 新增学习进度页渲染与正常 tabs 隐藏；insight/watch/sync/client-smoke/mesh/render 全绿。**文档**：README/DETAIL/CHANGELOG 按 N11 更新；内部《需求确认-N11-首次了解你与表格汇报.md》记录确认依据与边界。原因：老板 4 点反馈 + 四问选择；旧表空白时不能工作，必须了解后才能解锁；表格恢复是对 N10 过度解读的纠正。
+
 ### 架构（v3 大脑 / 手脚 + v4 任务档案）
 - 重定位：插件只做发现、判断、调度、提醒、反馈；收发信/浏览/执行交给 agent 自身能力。
 - 下线：IMAP/SMTP 邮件、RSS/Hacker News/社交抓取、自定义 watch、A4 动作、旧 E1/E3/E4/E8；依赖中的 `imapflow`、`nodemailer` 移除。
-- 保留默认触发：E2 心跳巡检（唤醒大总管）、E5 行为洞察、E6 会话卡等确认、E7 任务会话/DSH 定时任务、E9 任务看板到期/卡住。
+- 保留默认触发：E2 心跳巡检（唤醒大总管）、E5 了解你、E6 会话卡等确认、E7 任务会话/DSH 定时任务、E9 任务看板到期/卡住。
 
-### 行为洞察
+### 了解你
 - 增量扫描：`lastScanAt` 检查点 + `sessionMeta`；只摘要新增/变化会话；无变化轮零 LLM；检查点遇并发更新回退到最早未摘要会话-3s。
 - 归并：已完成且分组无变化的旧项原样携带；标题规范/ID 复用；roster `usedFor` 按稳定 id 复用缓存；merge digest 去重。
 - 容错：LLM 失败/空/漏分组时保留旧工作项，不再重建覆盖；只给真正新分组建 fallback 项。
@@ -34,7 +42,7 @@
 
 ### 界面
 - 任务页改为**项目进度表**：六个分类可展开/收起；折叠显示分类数量 + 摘要（标题与下一步/恢复条件），展开显示详情表（任务/负责/进度说明/时间节点/档案）；支持全部展开/收起。
-- 行为洞察页用户习惯改为**编号列表**：1/2/3… 正文加粗，标注类别（Agent 分工/子 Agent 分工/工作流程/身份安排）、置信度、最近确认、依据。
+- 了解你页用户习惯改为**编号列表**：1/2/3… 正文加粗，标注类别（Agent 分工/子 Agent 分工/工作流程/身份安排）、置信度、最近确认、依据。
 - 习惯提炼收紧：只记长期偏好/分工/流程/身份，禁止任务状态/项目进展/一次性要求；代码 `isTaskLikeHabit` 兜底丢弃，新增不再落 `work-content`；现有数据清理为 18 条长期习惯（退役 4 条任务状态/进展）。
 - 面板根容器最大 72vh + 纵向滚动条，用户习惯/洞察台账/任务列表内容多时可上下滚动。
 - 审计修复（N35）：归并兜底不再产出重复工作项 id；习惯过滤不误伤否定/条件表达并补漏判；损坏 JSON 备份按内容哈希去重；旧会话轮换补投积压事件、失败冷却 10 分钟；新结果每消息最多 5 条、溢出下轮续报；paused+done 不再双份；newSessionCwd 未注册目录自动建工作区；空 resultsSeen 按首轮基线；删除邮件/RSS/社交遗留代码与设置字段（smoke 7 项、engine 10 项、insight 16 项）。
@@ -46,7 +54,7 @@
 - `npm test`：smoke / engine / session-flow / insight / watch / sync / client-smoke / mesh / render 共 9 套；渲染测试覆盖进度表折叠展开、暂停恢复条件、习惯编号与类别、刷新后设置表单同步、关注页与设置主动建议。
 
 ### 外部关注与主动建议（N39）
-- 新增独立「关注」页：配置与查看配置（关注什么话题 / 去哪里看 / 什么情况值得说 / 多久看一次，默认每天可改；启停/编辑/删除；对话也可增删改）。关注项不进任务页；首次行为洞察从会话自动生成最多 3 条初始关注（标依据）。
+- 新增独立「关注」页：配置与查看配置（关注什么话题 / 去哪里看 / 什么情况值得说 / 多久看一次，默认每天可改；启停/编辑/删除；对话也可增删改）。关注项不进任务页；首次了解你从会话自动生成最多 3 条初始关注（标依据）。
 - 关注到点由心跳生成轻量「查看」执行任务（source=watch-check；大总管 record 回写，查完无事自动归档）。只有值得说才在会话里说；值得做交每日评审。
 - 新增「主动建议（值得做）」：默认每天一次（设置/对话可配）；从任务卡住/等太久、结果遗留下一步、反复需求/习惯、外部关注发现评审候选；证据门槛 + 去重 + 每日最多正式提 1 条；只先说“发现了什么、为什么”，**不先调研/动手**，老板同意后才转正式任务或关联原任务（写档案/备注、原 agent 原会话续接）；拒绝同类 14 天不提，不回应 3 天过期。
 - 新增数据 watches.json、suggestions.json；settings.discovery（enabled/hours，默认开、24h）；工具 dazongguan_watch / dazongguan_suggestions；RPC watches.save/remove。测试新增 engine 21 项、watch 8 项（关注配置/到期/建议流程）。
@@ -110,11 +118,11 @@
 - 新增 `lib/plain.js`：统一话术规范 `PLAIN_GUIDE`（先结论、讲清发生了什么/对老板有什么影响/要不要老板做什么、默认白话简报、少术语并当场解释、细节归档、不丢事实来源、正反例、发送前自检）与 `PLAIN_FIELD_GUIDE`（任务标题/下一步/备注/档案及建议/关注等界面字段的白话要求、正反例和自检），`PLAIN_ALL_GUIDE` 合并两者。规范声明优先于旧模板/旧习惯/旧示例里的报表格式要求，避免历史习惯与新口径冲突。
 - 会话不再强制「项目管理式报表」：`engine.js` 的 `REPORT_GUIDE` 改为白话简报规则（保留快照作为核对事实，不直接贴给老板；等拍板列现状/选项/后果/耗时，暂停单列恢复条件不催，派活续接原会话，停滞先核实处置，新结果必须白话报告等操作底线）。巡检/看板/洞察汇总/新结果/调研/派活结果/主动建议提示全部带规范；新大总管欢迎语带规范。
 - 直接对话也覆盖：`agent/pre-step` 每步注入 `PLAIN_ALL_GUIDE`（保留原用户习惯注入；即使没有习惯/Agent 列表也注入），不用等巡检触发。
-- 界面字段生成提示：行为洞察摘要/归并、用户习惯、Agent 一览的 JSON schema 与提示要求大白话字段；首次关注生成（抽为可测试的 `buildInitialWatchPrompt`）与「值得做」发现评审加字段规范/白话 schema；`suggester` 会话提示带完整规范。`dazongguan_task`/`dazongguan_dossier`/`dazongguan_watch` 工具说明与关键参数说明要求写白话。内部 id/枚举/状态机/日志字段不改。
+- 界面字段生成提示：了解你摘要/归并、用户习惯、Agent 一览的 JSON schema 与提示要求大白话字段；首次关注生成（抽为可测试的 `buildInitialWatchPrompt`）与「值得做」发现评审加字段规范/白话 schema；`suggester` 会话提示带完整规范。`dazongguan_task`/`dazongguan_dossier`/`dazongguan_watch` 工具说明与关键参数说明要求写白话。内部 id/枚举/状态机/日志字段不改。
 - **派活自动建任务的界面兜底**：`dazongguan_dispatch send` 此前把 `message` 第一行和全文直接写进任务页 `title/notes`，给执行 agent 的长技术指令会原样出现在看板。现在 `send` 支持 `taskTitle`（≤30字白话标题）与 `taskSummary`（一两句白话备注），工具说明要求必带；没给时用 `dispatchBoardCopy` 输出「交给 X 的任务」/简短进展兜底，绝不把原始指令抄上去（`nextStep` 也改为「已交给 X 开始处理」）。smoke 覆盖中文长指令不泄进界面 + 指定白话标题/备注 + 短指令可作标题。
 - **首次欢迎引导完成前不再后台开跑（真实重装演练发现）**：清空数据后真重装，默认 `onboardingDone=false` 只拦了创建大总管会话，30 秒 tick 仍启动 E2/E5/E6/E7/E9：实测 15 秒内 E5 扫描 229 个旧 DSH 会话并后台调用模型总结（溜进 64 条），E6 也调用模型，20:15:11 的「值得做」发现已调用模型并生成 1 条建议——欢迎页还没点开始就产生数据与费用，空白面板也不空。`engine.js` 的 `tick` 在 `!onboardingDone` 时立即跳过全部自动动作；`runManual`/`runAllNow` 同样拦截并返回白话提示「请先完成首次欢迎引导，之后才会开始巡检」。完成引导（`onboarding.complete` 写 `onboardingDone:true`）后原有调度、手动运行、模型与发现逻辑不变。新增 engine 首跑回归（伪造 host 上断言 tick/手动/全部运行均跳过、无 prompt/新会话/洞察任务），engine 套件 30 项，全量 9 套全绿。
 - 测试：新增/更新 smoke 8（规范规则/例子/自检/字段示例/工具说明）、engine 29（发现提示/主动建议提示含规范 + 无习惯也注入 pre-step + 直聊/非大总管不注入）、insight 21（摘要/归并/习惯/Agent 提示含规范）、watch 12（初始关注/建议提示含规范）、session-flow 5（欢迎语/巡检提示为白话简报且不再强制旧报表），其余 sync/client-smoke/mesh/render 全绿。
-- 历史内容按老板分两步确认整理：① 2026-12-24 19:08 先改短文案并校验——当时 26 条任务的标题/下一步/备注/已完成结果摘要/下一节点/恢复条件、1 条网关超时误报、11 条行为洞察、2 条建议、3 条关注、19 条用户习惯、Agent 一览 3 个助手+12 个角色用途；只改展示文字，id/状态/排序/数值/时间/引用/字段数与备份逐项一致。19:43 外部流程新派活自动建了 1 条任务也带原始长指令，已清成白话；现共 27 条任务通过可见文字扫描。② 老板认可样例后，19:52–19:54 改完 23 份可见任务档案的四节/完成标准文字/下一节点/更新时间（原文 92 节约 3.6 万字；标题对齐新任务标题；事实/时间/状态/条数/auto-boss 类型/来源原样），改前备份 `dossiers.json.bak-n10-20261224-195154`；发现外部流程 19:43 更新过 f0d22 档案，以最新版为底稿再改，未覆盖新事实。17 份历史档案一字未动。内部记录：`现有内容说人话改写清单.md` / `档案改写样例-N10.md` / `历史原文备份-N10-20261224-190132\`。
+- 历史内容按老板分两步确认整理：① 2026-12-24 19:08 先改短文案并校验——当时 26 条任务的标题/下一步/备注/已完成结果摘要/下一节点/恢复条件、1 条网关超时误报、11 条了解你、2 条建议、3 条关注、19 条用户习惯、Agent 一览 3 个助手+12 个角色用途；只改展示文字，id/状态/排序/数值/时间/引用/字段数与备份逐项一致。19:43 外部流程新派活自动建了 1 条任务也带原始长指令，已清成白话；现共 27 条任务通过可见文字扫描。② 老板认可样例后，19:52–19:54 改完 23 份可见任务档案的四节/完成标准文字/下一节点/更新时间（原文 92 节约 3.6 万字；标题对齐新任务标题；事实/时间/状态/条数/auto-boss 类型/来源原样），改前备份 `dossiers.json.bak-n10-20261224-195154`；发现外部流程 19:43 更新过 f0d22 档案，以最新版为底稿再改，未覆盖新事实。17 份历史档案一字未动。内部记录：`现有内容说人话改写清单.md` / `档案改写样例-N10.md` / `历史原文备份-N10-20261224-190132\`。
 
 ### N47 循环审查第 2 轮（独立复核发现 2 个归档/回滚边界）
 - **关注回滚不误删已被人工改过的新查看任务**：`queueDueWatches` 为每轮新建任务记录 `createdTask` 快照；投递失败 `rollbackQueuedWatches` 只删除仍与新建快照完全一致的未改任务，期间老板/大总管改过标题/状态/备注就保留；原来无条件按 taskId 删除会丢掉这期间的编辑。新增 watch 回归覆盖“新建后人工编辑保留 / 新建未改删除”。
@@ -122,16 +130,16 @@
 - 测试：watch 11、insight 20；其余套件同 N46，全量 `npm test` 通过。
 
 ### N46 循环审查第 1 轮（独立审计 + 自审）
-- **行为洞察同步不再覆盖人工备注**（高）：`syncTasksFromLedger` 此前每轮 E5 用 LLM 摘要覆盖已有 tasks 的 `notes`，采纳建议追加的参考/人工备注会丢失；现已有任务永不覆盖 `notes`（仅新建时用摘要初始化）。标题/负责加 `insightTitle/insightAgent` 派生基线：任务值未被人工改过才随洞察更新，手工改过即保留人工值；新增保留备注/人工标题/人工 agent 与旧任务首次同步基线测试。
-- **行为洞察页「Agent 一览」恢复显示**：`overview` 手工构造 ledger 时漏了 `roster`，真实页面拿到 `undefined` 永远不显示 Agent 卡；新增 `clientLedgerView` 保留 roster，真实 RPC 形状 smoke 断言。
+- **了解你同步不再覆盖人工备注**（高）：`syncTasksFromLedger` 此前每轮 E5 用 LLM 摘要覆盖已有 tasks 的 `notes`，采纳建议追加的参考/人工备注会丢失；现已有任务永不覆盖 `notes`（仅新建时用摘要初始化）。标题/负责加 `insightTitle/insightAgent` 派生基线：任务值未被人工改过才随洞察更新，手工改过即保留人工值；新增保留备注/人工标题/人工 agent 与旧任务首次同步基线测试。
+- **了解你页「Agent 一览」恢复显示**：`overview` 手工构造 ledger 时漏了 `roster`，真实页面拿到 `undefined` 永远不显示 Agent 卡；新增 `clientLedgerView` 保留 roster，真实 RPC 形状 smoke 断言。
 - **运行日志加载失败可见**：`loadAudit` 失败写 notice 但日志页不渲染且成功/失败不清旧状态；现失败清空旧审计并显示错误，重试先清 notice，render 失败分支断言（顺带修掉误写的 `+ notice` 导致永远不显示）。
 - **已归档任务不再混进洞察汇总**：E5 `deliverInsightSummary` 之前用含归档任务的看板状态分桶；新增 `insightSummaryLists` 按任务看板状态分四桶并隐藏归档任务及其台账项，`finalizeInsight` 新结果也跳过归档任务；helper 回归。
 - **派活终态失败重试不再每分钟刷新任务**：`trackDispatchTasks` 的 pending 排除 archived；已 `trackedDone=true` 时不重复设置/upsert，通知失败重试不再刷新 `updatedAt`、不反复标 🔄；新增失败重试 + 归档任务不拉取测试。
 - **关注到点复用回滚恢复旧任务**：`queueDueWatches` 复用未收尾旧查看任务时记录 `prevTask/applied`，投递失败 `rollbackQueuedWatches` 只恢复仍等于本轮写入值的字段（不覆盖期间人工编辑）；不再把旧任务留成被改写的 doing。
 - **关注配置校验**：更新不存在的 id 现在报错而不是静默新建；`dazongguan_watch add` 强制不带 id 新建；`weekday` 小数四舍五入为整数。新增 watch 回归。
 - **同步失败节流 + 分片 UTF-8 修复**：`syncNow` 失败/成功都记录 `lastSyncAttemptAt`，tick 按最近尝试间隔重试，坏 token 不会每 30 秒打一次；`scripts/sync-server.mjs` 的 POST 改 Buffer 累积再解码，修掉中文多字节字符跨 HTTP chunk 被拆成乱码，sync 测试新增跨分片中文 round-trip。
-- **行为洞察切换范围并发修复**：旧后台循环最后写回时可能覆盖新范围 job；现在运行中改范围只打 `restartDays/restart 标记`，不另起 job，循环在 `prepare`/`summarize` 返回后重读最新状态、用缓存为当前范围安全重开队列；范围未完成前不改 `ledger.days`，避免旧循环全量扫描被误变成增量漏掉队列里的老会话。新增 `insightJobRestartNeeded/freshInsightJobFor` 单测。
-- 文档：DETAIL 行为洞察台账改为实际四组（在跑/待推进、等待中、已暂停、已完成）并注明归档入口在任务页。测试：smoke 7、engine 28、insight 19、watch 10、session-flow 5、sync/client-smoke/mesh/render 全绿。
+- **了解你切换范围并发修复**：旧后台循环最后写回时可能覆盖新范围 job；现在运行中改范围只打 `restartDays/restart 标记`，不另起 job，循环在 `prepare`/`summarize` 返回后重读最新状态、用缓存为当前范围安全重开队列；范围未完成前不改 `ledger.days`，避免旧循环全量扫描被误变成增量漏掉队列里的老会话。新增 `insightJobRestartNeeded/freshInsightJobFor` 单测。
+- 文档：DETAIL 了解你台账改为实际四组（在跑/待推进、等待中、已暂停、已完成）并注明归档入口在任务页。测试：smoke 7、engine 28、insight 19、watch 10、session-flow 5、sync/client-smoke/mesh/render 全绿。
 
 ## 0.2.0 早期（2026-12-22，大部分已被 v3/v4 取代）
 - 事件引擎 Trigger/Event/Action/审计、A0–A4 动作、权限 L0–L4、Windows toast/Webhook、任务看板、跨设备同步（保留）。

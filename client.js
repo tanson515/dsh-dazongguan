@@ -1,6 +1,6 @@
 // dsh-dazongguan — Client half. Renders 「大总管」 panel in the Plugin Manager
 // bundle page (plugins.bundle.config slot) + main panel / sidebar entry.
-// v4 界面：任务看板 + 任务档案 / 行为洞察 / 触发规则 / 运行日志 / 设置 + 首次使用引导。
+// v4 界面：任务看板 + 任务档案 / 了解你 / 触发规则 / 运行日志 / 设置 + 首次使用引导。
 window.__ModuleLoader__.load({
   id: 'dsh-dazongguan',
   factory(require) {
@@ -35,6 +35,19 @@ window.__ModuleLoader__.load({
     }
 
     const RANGES = [['7d', '最近 1 周', '1 week'], ['14d', '最近 2 周', '2 weeks'], ['30d', '最近 1 个月', '30 days'], ['all', '全部', 'All']]
+    const onboardingStageOfClient = (s) => (s && ['learning', 'ready'].includes(s.onboardingStage) ? s.onboardingStage : (s && s.onboardingDone ? 'ready' : 'welcome'))
+    const learningClientProgress = (job, state) => {
+      const total = Math.max(0, Number(job && job.total) || 0)
+      const done = Math.min(total, Math.max(0, Number(job && job.done) || 0))
+      let pct = total ? Math.min(99, Math.round(done / total * 100)) : 0
+      let label = T('正在逐条看会话', 'Reading your sessions')
+      if (state && state.learningReportPending) { pct = 99; label = T('正在整理了解报告', 'Writing your report') }
+      else if (!job) { pct = 0; label = T('正在准备，马上开始', 'Getting ready') }
+      else if (job.status === 'error') label = T('刚才整理时遇到一点问题，正在重试', 'Retrying after a small issue')
+      else if (job.phase === 'merge' || job.phase === 'habits') { pct = Math.max(pct, job.phase === 'habits' ? 96 : 90); label = job.phase === 'habits' ? T('正在整理工作习惯', 'Organizing work habits') : T('正在整理工作事项和常用助手', 'Organizing work items and assistants') }
+      else if (job.phase === 'summarize' && total === 0) label = T('正在准备要看的会话', 'Preparing your sessions')
+      return { total, done, pct, label }
+    }
     const TASK_SECTIONS = [
       { key: 'doing', zh: '在跑', en: 'Doing', icon: '🏃', color: '#1a9c62' },
       { key: 'waiting', zh: '等你决定', en: 'Needs you', icon: '⏳', color: '#cc8a00' },
@@ -49,7 +62,7 @@ window.__ModuleLoader__.load({
     }
     const TRIGGER_INFO = {
       E2: ['心跳巡检', '唤醒大总管：自己判断这一轮推进什么（派活 / 核实 / 跟进 / 收尾）', 'Heartbeat — wake 大总管 to pick and do the next useful thing'],
-      E5: ['行为洞察', '扫 DSH / opencode / Hermes 会话 → 工作项 / 习惯 / Agent 一览；新任务交大总管深入调研写任务档案', 'Insight — scan sessions; hand new tasks to 大总管 for dossiers'],
+      E5: ['了解你', '看 DSH / opencode / Hermes 的会话 → 工作项 / 习惯 / 助手一览；新任务交大总管深入调研写任务档案', 'Getting to know you — scan sessions and hand new tasks to 大总管 for dossiers'],
       E6: ['会话卡在等确认', '扫 DSH / opencode 会话：卡在等确认 / 失败 / 未收尾', 'Pending sessions check'],
       E7: ['任务完成 / 失败', '跟踪的会话与 DSH 定时任务结果', 'Job results check'],
       E9: ['任务看板巡检', '任务到期 / 卡住提醒（投递会话 + toast）', 'Task board due/stall reminder'],
@@ -131,7 +144,7 @@ window.__ModuleLoader__.load({
       const applyData = (v) => {
         setData(v)
         setForm((prev) => prev || formFromSettings(v.settings))
-        if (!v.settings.onboardingDone && !onboard) setOnboard({ analysisRange: v.settings.analysisRange || '7d' })
+        if (onboardingStageOfClient(v.settings) === 'welcome' && !onboard) setOnboard({ analysisRange: v.settings.analysisRange || '7d' })
       }
 
       const load = useCallback(async () => {
@@ -143,12 +156,13 @@ window.__ModuleLoader__.load({
       }, [])
 
       useEffect(() => { void load() }, [load])
+      const stageNow = data ? onboardingStageOfClient(data.settings) : 'welcome'
       const jobStatus = data && data.ledger && data.ledger.job ? data.ledger.job.status : ''
       useEffect(() => {
-        if (jobStatus !== 'running') return undefined
+        if (jobStatus !== 'running' && stageNow !== 'learning') return undefined
         const t = setInterval(() => { void load() }, 3000)
         return () => clearInterval(t)
-      }, [jobStatus, load])
+      }, [jobStatus, stageNow, load])
       const loadAudit = async () => { setNotice(''); try { const a = await rpc('audit.list', { limit: 80 }); setAudit(a.items) } catch (e) { setAudit(null); setNotice(String(e && e.message ? e.message : e)) } }
       useEffect(() => { if (tab === 'logs' && !audit) { void loadAudit() } }, [tab])
 
@@ -167,7 +181,7 @@ window.__ModuleLoader__.load({
           await rpc('settings.save', { patch: { analysisRange: v } })
           await load()
           const r = await rpc('run', { triggerId: 'E5' })
-          setNotice(`洞察范围已改为「${v}」，${r.summary || ''}`)
+          setNotice(`了解范围已改为「${v}」，${r.summary || ''}`)
           await load()
         } catch (e) { setNotice(String(e && e.message ? e.message : e)) } finally { setBusy(false) }
       }
@@ -246,18 +260,34 @@ window.__ModuleLoader__.load({
       if (err) return h('div', { style: S.wrap }, h('div', { style: S.err }, T('加载失败：', 'Load failed: ') + err), h('button', { style: S.btnGhost, onClick: () => { setLoading(true); void load() } }, T('重试', 'Retry')))
 
       // ── onboarding（v4）──
-      if (onboard && data && !data.settings.onboardingDone) {
+      if (onboard && data && stageNow === 'welcome') {
         return h('div', { style: S.wrap },
           h('div', { style: S.title }, '👋 ' + T('欢迎使用大总管', 'Welcome to Dazongguan')),
-          h('div', { style: S.sub }, T('大总管是你的个人助理：先做「行为洞察」读懂你在用各个 agent 做什么，再对每个任务深入调研、写下任务档案（初衷 / 需求 / 设计 / 变动 / 完成标准 / 出处），之后主动推进——派活给合适的 agent、跟进、核实；只在需要你拍板或验收时找你。', 'Your personal assistant: insight finds tasks, it researches and writes a dossier for each, then proactively pushes work forward — only bothering you for decisions or acceptance.')),
+          h('div', { style: S.sub }, T('大总管是你的个人助理。第一次见面，它必须先「了解你」：读你最近的会话，弄清你在忙什么、常用哪些助手、有什么工作习惯。了解完成前它不会开始其他工作；完成时会先给你一份了解报告，然后一起工作。', 'Your personal assistant must first get to know you: what you are working on, which assistants you use, and how you like to work. No other work starts until that report is ready.')),
           h('div', { style: S.card },
             h('div', { style: S.h2 }, T('1. 先看多久的会话？', 'How far back should it look?')),
             h('div', { style: S.row }, RANGES.map(([v, zh, en]) => h('button', { key: v, style: onboard.analysisRange === v ? { ...S.btn, padding: '0 10px' } : { ...S.btnGhost, padding: '0 10px' }, onClick: () => setOnboard({ ...onboard, analysisRange: v }) }, T(zh, en)))),
-            h('div', { style: { ...S.hint, marginTop: 6 } }, T('选完就开始：大总管会先在后台跑一遍行为洞察，再为发现的每个任务调研建档。之后可在「行为洞察」页随时改范围。', 'Starts insight in the background, then researches every task it finds.'))),
+            h('div', { style: { ...S.hint, marginTop: 6 } }, T('选好就开始「了解你」。期间大总管只会回你「请稍等，我还在了解你」和当前进度；完成后自动给你报告并开始工作。之后可在「了解你」页随时重新了解。', 'When you start, 大总管 will only wait and show progress until the report is ready. You can run it again from the 了解你 tab later.'))),
           h('div', { style: S.row },
-            h('button', { style: S.btn, onClick: () => { void finishOnboarding() } }, T('开始使用', 'Start')),
+            h('button', { style: S.btn, onClick: () => { void finishOnboarding() } }, T('开始了解我', 'Start getting to know me')),
             h('span', { style: S.hint }, T('数据都在本机（~/.dsh/dazongguan）。', 'All data stays local (~/.dsh/dazongguan).'))),
           notice ? h('div', { style: { ...S.err, marginTop: 6 } }, notice) : null)
+      }
+
+      if (data && stageNow === 'learning') {
+        const lp = learningClientProgress(data.ledger && data.ledger.job, data.state)
+        const bar = h('div', { style: { height: 8, borderRadius: 999, background: 'var(--dsw-alias-border-l2)', overflow: 'hidden', marginTop: 8 } }, h('div', { style: { height: '100%', width: `${lp.pct}%`, background: '#339CFF', transition: 'width 300ms' } }))
+        const progressLine = `${lp.total ? T(`已看 ${lp.done}/${lp.total} 个会话 · `, `Reviewed ${lp.done}/${lp.total} sessions · `) : ''}${lp.label}`
+        return h('div', { style: S.wrap },
+          h('div', { style: S.title }, '👋 ' + T('我正在了解你', 'Getting to know you')),
+          h('div', { style: S.sub }, T('请稍等，我还在了解你。等我看完你最近的会话，会先给你一份了解报告，然后我们再一起工作。', 'Please wait while I get to know you. Once your recent sessions are reviewed, I will give you a report and then we can start working together.')),
+          h('div', { style: S.card },
+            h('div', { style: S.row }, h('span', { style: { ...S.h2, margin: 0 } }, `${lp.pct}%`), h('span', { style: S.hint }, progressLine)),
+            bar
+          ),
+          h('div', { style: S.hint }, T('这期间给我发消息，我只会回你当前进度；了解完成后会自动进入工作页面，不用你操作。', 'Messages during this stage only get a progress reply. The workspace opens automatically once the report is ready.')),
+          notice ? h('div', { style: { ...S.err, marginTop: 6 } }, notice) : null
+        )
       }
 
       const s = data.settings; const st = data.state || {}; const tasks = (data.tasks || []).filter((t) => !t.archived); const doss = data.dossiers || {}
@@ -326,7 +356,7 @@ window.__ModuleLoader__.load({
                 h('td', { style: { ...tdStyle, minWidth: 190 } },
                   h('div', { style: S.row },
                     h('span', { style: { fontWeight: 600 } }, tk.title),
-                    tk.source === 'insight' ? h('span', { style: S.badge }, T('洞察', 'insight')) : null,
+        tk.source === 'insight' ? h('span', { style: S.badge }, T('了解你', 'insight')) : null,
                     tk.source === 'dispatch' ? h('span', { style: S.badge }, T('派活', 'dispatch')) : null,
                     tk.source === 'watch-check' ? h('span', { style: S.badge }, T('关注查看', 'watch')) : null,
                     tk.source === 'proactive' ? h('span', { style: S.badge }, T('主动建议', 'proactive')) : null,
@@ -367,7 +397,7 @@ window.__ModuleLoader__.load({
         }),
         notice ? h('div', { style: { ...S.ok, marginTop: 4 } }, notice) : null)
 
-      // ── 行为洞察 ──────────────────────────────────────────────────────────
+      // ── 了解你 ──────────────────────────────────────────────────────────
       const lg = data.ledger || { items: [] }
       const lgItems = lg.items || []
       // 洞察台账也以任务看板状态为准（任务状态权威）；没有关联任务的旧项才退回 item.status
@@ -384,12 +414,12 @@ window.__ModuleLoader__.load({
       const habits = (data.habits && data.habits.habits || []).filter((x) => x.status !== 'retired')
       const insightTab = h('div', null,
         h('div', { style: S.card },
-          h('div', { style: S.row }, h('span', { style: { ...S.h2, margin: 0 } }, T('行为洞察', 'Behavior insight')),
+          h('div', { style: S.row }, h('span', { style: { ...S.h2, margin: 0 } }, T('了解你', 'Getting to know you')),
             h('span', { style: { ...S.hint, marginLeft: 'auto' } }, lg.generatedAt ? `${T('更新', 'Updated')} ${fmtTime(lg.generatedAt)} · ${lg.days || 7} 天 · ${lg.sessionCount || 0} 个会话` : T('还没有分析结果', 'No insight yet')),
-            h('button', { style: S.btn, disabled: busy, onClick: () => { void run('E5') } }, busy ? T('开始中…', 'Starting…') : T('运行行为洞察', 'Run insight'))),
+            h('button', { style: S.btn, disabled: busy, onClick: () => { void run('E5') } }, busy ? T('开始中…', 'Starting…') : T('重新了解你', 'Get to know you again'))),
           h('div', { style: { ...S.hint, marginTop: 4 } }, T('扫 DSH / opencode / Hermes 会话 → 工作项 + 用户习惯 + Agent 一览。发现新任务或有变动时，会交给大总管深入调研并写任务档案（任务页可看）。', 'Scans sessions for work items, user habits and the agent roster; new/changed tasks are handed to 大总管 for dossiers.')),
           h('div', { style: { ...S.row, marginTop: 6 } },
-            h('span', { style: S.hint }, T('洞察范围', 'Range')),
+            h('span', { style: S.hint }, T('看多久的会话', 'Range')),
             h('select', { style: { ...S.input, width: 140 }, value: (data.settings && data.settings.analysisRange) || '7d', onChange: (e) => { void setInsightRange(e.target.value) } },
               RANGES.map(([v, zh, en]) => h('option', { key: v, value: v }, T(zh, en)))),
             h('span', { style: S.hint }, T('改完会自动按新范围重跑（后台逐批摘要，带进度条）', 'Changing it re-runs the insight in the background'))),
@@ -397,7 +427,7 @@ window.__ModuleLoader__.load({
             h('div', { style: S.hint }, `${jobPhase} · ${job.done || 0}/${job.total || 0}（${jobPct}%）`),
             h('div', { style: { height: 8, borderRadius: 4, background: 'var(--dsw-alias-border-l2)', marginTop: 4, overflow: 'hidden' } },
               h('div', { style: { height: 8, width: `${jobPct}%`, background: '#339CFF', transition: 'width .3s' } }))) : null,
-          job && job.status === 'error' ? h('div', { style: { ...S.err, marginTop: 4 } }, `行为洞察出错：${job.error || ''}`) : null),
+          job && job.status === 'error' ? h('div', { style: { ...S.err, marginTop: 4 } }, `了解你时出错：${job.error || ''}`) : null),
         (lg.roster && lg.roster.agents && lg.roster.agents.length) ? h('div', { style: S.card },
           h('div', { style: S.h2 }, T(`Agent 一览（${lg.roster.agents.length} 个）`, `Agents (${lg.roster.agents.length})`)),
           lg.roster.agents.map((a) => h('div', { key: a.id, style: { padding: '5px 0', borderBottom: '1px solid var(--dsw-alias-border-l2)' } },
@@ -413,7 +443,7 @@ window.__ModuleLoader__.load({
         habits.length ? h('div', { style: S.card },
           h('div', { style: S.row },
             h('span', { style: { ...S.h2, margin: 0 } }, T(`用户习惯（${habits.length} 条）`, `User habits (${habits.length})`)),
-            h('span', { style: { ...S.hint, marginLeft: 'auto' } }, T('按编号排列 · 行为洞察从你的会话里提炼，长期有效', 'Numbered list — learned long-term habits'))),
+            h('span', { style: { ...S.hint, marginLeft: 'auto' } }, T('按编号排列 · 了解你从你的会话里提炼，长期有效', 'Numbered list — learned long-term habits'))),
           h('div', { style: { ...S.hint, margin: '2px 0 6px' } }, T('每条写清「是什么习惯」：先看正文，再看类别、依据与置信度。', 'Each row states the habit first, then category, evidence and confidence.')),
           habits.map((x, idx) => {
             const kk = HABIT_KIND[x.kind] || [x.kind || '习惯', x.kind || 'Habit']
@@ -428,7 +458,7 @@ window.__ModuleLoader__.load({
                 x.evidence ? h('div', { style: { ...S.meta, marginTop: 2, whiteSpace: 'pre-wrap' } }, `依据：${x.evidence}`) : null)
             )
           })) : h('div', { style: S.card }, h('div', { style: S.h2 }, T('用户习惯', 'User habits')), h('div', { style: S.hint }, T('还没有用户习惯（首次分析完成前先按没有习惯来）。', 'No habits yet.'))),
-        h('div', { style: { ...S.h2, marginTop: 4 } }, T('洞察台账（工作项）', 'Work items')),
+            h('div', { style: { ...S.h2, marginTop: 4 } }, T('了解结果（工作项）', 'Work items')),
         ['doing', 'waiting', 'paused', 'done'].map((stt) => {
           const list = lgStat[stt]
           return h('div', { key: stt, style: S.card },
@@ -483,7 +513,7 @@ window.__ModuleLoader__.load({
               h('div', { style: { fontSize: 15, fontWeight: 650 } }, T('外部关注', 'External watches')),
               h('div', { style: { ...S.hint, marginTop: 2 } }, T('这里只配置和查看关注项：关注什么话题 / 去哪里看 / 什么情况值得说 / 多久看一次。到点会生成一条「查看」执行任务；发现可能值得做的会先进入「值得做」评审，评审选中且您同意（或主动做模式自动采纳）后才转成正式任务或挂到已有任务。也可以直接在大总管会话里说，增删改都行。', 'Configure watched topics here. Due checks become execution tasks; actionable findings enter the worth-doing review first and only become or update tasks after acceptance.'))),
             h('button', { type: 'button', style: { ...S.btn, marginLeft: 'auto' }, disabled: busy, onClick: startNewWatch }, T('新增关注', 'Add watch'))),
-          h('div', { style: { ...S.hint, marginTop: 4 } }, T('首次行为洞察完成后，会自动从你的会话里配好初始关注（最多 3 条，标明自动生成）；之后随时可改。', 'First insight seeds up to 3 watches automatically.'))),
+          h('div', { style: { ...S.hint, marginTop: 4 } }, T('首次了解你完成后，会自动从你的会话里配好初始关注（最多 3 条，标明自动生成）；之后随时可改。', 'First insight seeds up to 3 watches automatically.'))),
         wf ? h('div', { style: S.card },
           h('div', { style: S.h2 }, wf.id ? T('编辑关注', 'Edit watch') : T('新增关注', 'New watch')),
           h('div', { style: S.grid },
@@ -502,7 +532,7 @@ window.__ModuleLoader__.load({
         watches.length ? watches.map((w) => h('div', { key: w.id, style: S.card },
           h('div', { style: S.row },
             h('span', { style: { fontWeight: 650, fontSize: 13.5 } }, w.topic),
-            h('span', { style: S.badge }, w.origin === 'insight' ? T('首次洞察自动生成', 'auto from insight') : T('关注项', 'watch')),
+        h('span', { style: S.badge }, w.origin === 'insight' ? T('首次了解你自动生成', 'auto from insight') : T('关注项', 'watch')),
             h('span', { style: { ...S.badge, color: w.enabled === false ? 'var(--dsw-alias-label-tertiary)' : '#1a9c62' } }, w.enabled === false ? T('已暂停', 'Paused') : T('启用中', 'On')),
             h('span', { style: { ...S.hint, marginLeft: 'auto' } }, watchWhen(w))),
           h('div', { style: { ...S.meta, whiteSpace: 'pre-wrap', marginTop: 4 } }, `去哪里看：${w.sources || '自行搜索 / 浏览器'}`),
@@ -513,7 +543,7 @@ window.__ModuleLoader__.load({
           h('div', { style: { ...S.row, marginTop: 6 } },
             h('button', { type: 'button', style: { ...S.btnGhost, height: 24, fontSize: 12 }, onClick: () => { void toggleWatch(w) } }, w.enabled === false ? T('启用', 'Enable') : T('暂停', 'Pause')),
             h('button', { type: 'button', style: { ...S.btnGhost, height: 24, fontSize: 12 }, onClick: () => editWatch(w) }, T('编辑', 'Edit')),
-            h('button', { type: 'button', style: { ...S.btnGhost, height: 24, fontSize: 12 }, onClick: () => deleteWatch(w) }, T('删除', 'Delete'))))) : h('div', { style: S.card }, h('div', { style: S.hint }, T('还没有关注项。可以直接在大总管会话里说「帮我盯着 XX」，或点上面的「新增关注」；首次行为洞察完成后也会自动从你的会话里配好最多 3 条。', 'No watches yet.'))),
+            h('button', { type: 'button', style: { ...S.btnGhost, height: 24, fontSize: 12 }, onClick: () => deleteWatch(w) }, T('删除', 'Delete'))))) : h('div', { style: S.card }, h('div', { style: S.hint }, T('还没有关注项。可以直接在大总管会话里说「帮我盯着 XX」，或点上面的「新增关注」；首次了解你完成后也会自动从你的会话里配好最多 3 条。', 'No watches yet.'))),
         notice ? h('div', { style: { ...S.ok, marginTop: 4 } }, notice) : null)
 
       const triggerWhenNode = (t) => {
@@ -542,8 +572,8 @@ window.__ModuleLoader__.load({
         h('div', { style: S.card }, h('div', { style: S.h2 }, T('运行状态', 'Status')),
           h('div', { style: S.hint }, `上次运行：${st.lastRunAt ? fmtTime(st.lastRunAt) : '还没跑过'}${st.lastRunSummary ? ` · ${st.lastRunSummary}` : ''}`),
           h('div', { style: { ...S.hint, marginTop: 4 } }, `LLM 今日 ${st.llmTokensToday || 0} tokens · 累计 ${st.llmTotalTokens || 0} tokens`),
-          job && job.status === 'running' ? h('div', { style: { ...S.hint, marginTop: 4 } }, `行为洞察：${jobPhase} ${job.done || 0}/${job.total || 0}（${jobPct}%）`) : null,
-          job && job.status === 'error' ? h('div', { style: { ...S.err, marginTop: 4 } }, `行为洞察出错：${job.error || ''}`) : null),
+          job && job.status === 'running' ? h('div', { style: { ...S.hint, marginTop: 4 } }, `正在了解你：${jobPhase} ${job.done || 0}/${job.total || 0}（${jobPct}%）`) : null,
+          job && job.status === 'error' ? h('div', { style: { ...S.err, marginTop: 4 } }, `了解你时出错：${job.error || ''}`) : null),
         h('div', { style: S.card }, h('div', { style: S.row }, h('span', { style: { ...S.h2, margin: 0 } }, T('最近审计', 'Recent audit')),
           h('button', { style: { ...S.btnGhost, height: 24, fontSize: 12, marginLeft: 'auto' }, onClick: () => { void loadAudit() } }, T('刷新', 'Refresh'))),
           (audit && audit.length) ? audit.map((a, i) => h('div', { key: i, style: { ...S.hint, padding: '2px 0' } }, `${fmtTime(a.ts)} · ${a.type}${a.triggerId ? ` · ${a.triggerId}` : ''}${a.title ? ` · ${a.title}` : ''}${a.summary ? ` · ${a.summary}` : ''}${a.error ? ` · ${a.error}` : ''}${a.reason ? ` · ${a.reason}` : ''}`)) : h('div', { style: S.hint }, T('点「刷新」加载最近审计', 'Click refresh to load recent audit'))),
@@ -558,7 +588,7 @@ window.__ModuleLoader__.load({
           h('div', { style: S.h2 }, T('大总管', 'Dazongguan')),
           h('label', { style: { ...S.row, gap: 6, cursor: 'pointer' } },
             h('input', { type: 'checkbox', checked: !!form.enabled, onChange: (e) => set('enabled', e.target.checked) }),
-            h('span', null, T('启用大总管（自动巡检 / 行为洞察 / 提醒 / 派活）', 'Enable Dazongguan'))),
+            h('span', null, T('启用大总管（自动巡检 / 了解你 / 提醒 / 派活）', 'Enable Dazongguan'))),
           h('div', { style: { ...S.hint, marginTop: 4 } }, T('关闭后不再唤醒、不再运算；任务看板与任务档案保留。', 'When off, no triggers run; tasks and dossiers stay.'))),
         h('div', { style: S.card }, h('div', { style: S.h2 }, T('模型 / LLM', 'Model / LLM')),
           h('div', { style: S.grid },
@@ -625,13 +655,13 @@ window.__ModuleLoader__.load({
         h('div', { style: S.hero }, h('span', { style: S.title }, '🏛️ ' + T('大总管', 'Dazongguan')), h('div', { style: S.row },
           h('button', { style: S.btnGhost, onClick: () => { setForm(null); void load() } }, T('刷新', 'Refresh')),
           h('button', { style: S.btn, disabled: busy, onClick: () => { void run() } }, busy ? T('巡检中…', 'Scanning…') : T('立即巡检', 'Scan now')))),
-        h('div', { style: S.sub }, T('个人助理：行为洞察找任务 → 调研建档 → 主动推进（派活 / 跟进 / 核实）→ 只在要你拍板或验收时找你。', 'Personal assistant: insight finds tasks, dossiers are researched, work is pushed forward — only pinging you for decisions or acceptance.')),
+        h('div', { style: S.sub }, T('个人助理：先了解你 → 调研建档 → 主动推进（派活 / 跟进 / 核实）→ 只在要你拍板或验收时找你。', 'Personal assistant: gets to know you, researches tasks, then pushes work forward — only pinging you for decisions or acceptance.')),
         h('div', { style: { ...S.row, marginTop: 4, flexWrap: 'wrap' } },
           h('span', { style: S.badge }, s.enabled ? T('已开启', 'On') : T('已暂停', 'Paused')),
           h('span', { style: S.hint }, st.lastRunAt ? `上次运行 ${fmtTime(st.lastRunAt)}${st.lastRunSummary ? ' · ' + st.lastRunSummary : ''}` : T('还没跑过', 'Not run yet')),
           h('span', { style: S.hint }, `LLM 今日 ${st.llmTokensToday || 0} tokens`),
-          job && job.status === 'running' ? h('span', { style: S.hint }, `行为洞察 ${job.done || 0}/${job.total || 0}`) : null),
-        h('div', { style: S.tabs }, tabBtn('tasks', T('任务', 'Tasks')), tabBtn('insight', T('行为洞察', 'Insight')), tabBtn('watches', T('关注', 'Watches')), tabBtn('triggers', T('触发规则', 'Triggers')), tabBtn('logs', T('运行日志', 'Logs')), tabBtn('config', T('设置', 'Settings'))),
+          job && job.status === 'running' ? h('span', { style: S.hint }, `正在了解你 ${job.done || 0}/${job.total || 0}`) : null),
+        h('div', { style: S.tabs }, tabBtn('tasks', T('任务', 'Tasks')), tabBtn('insight', T('了解你', 'Getting to know you')), tabBtn('watches', T('关注', 'Watches')), tabBtn('triggers', T('触发规则', 'Triggers')), tabBtn('logs', T('运行日志', 'Logs')), tabBtn('config', T('设置', 'Settings'))),
         tab === 'tasks' ? tasksTab : tab === 'insight' ? insightTab : tab === 'watches' ? watchesTab : tab === 'triggers' ? triggersTab : tab === 'logs' ? logsTab : settingsTab)
     }
 

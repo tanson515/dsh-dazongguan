@@ -727,9 +727,11 @@ await ok('E2 stalled reminder skips archived tasks', async () => {
 
 await ok('owner agent pre-step always injects plain-language rules into direct chats too', async () => {
   let handler = null
-  const hookCtx = { get: (name) => ctx.get(name), on(name, fn) { if (name === 'agent/pre-step') handler = fn } }
+  let streamHandler = null
+  const hookCtx = { get: (name) => ctx.get(name), on(name, fn) { if (name === 'agent/pre-step') handler = fn; if (name === 'llm/stream') streamHandler = fn } }
   createEngine({ ctx: hookCtx, store })
   assert.ok(handler, 'pre-step handler registered')
+  assert.ok(streamHandler, 'llm/stream handler registered')
   store.saveSettings({ channels: { sessionId: 'session-tone-owner' } })
   const out = await handler({ agent: { session: { id: 'session-tone-owner' } } }, async () => ({ kind: 'allow', messages: [] }))
   const msg = out.messages.find((m) => m.source?.kind === 'dazongguan-habits')
@@ -738,6 +740,49 @@ await ok('owner agent pre-step always injects plain-language rules into direct c
   assert.ok(guide.includes('【说人话 · 必须遵守】') && guide.includes('写进界面的字也必须遵守') && guide.includes('发送前自检'))
   const other = await handler({ agent: { session: { id: 'other-session' } } }, async () => ({ kind: 'allow', messages: [] }))
   assert.ok(!other.messages.some((m) => m.source?.kind === 'dazongguan-habits'), 'other agents sessions not injected')
+})
+
+await ok('N11 learning stage: intro + fixed progress reply short-circuit model, wrong session passes through, report unlocks', async () => {
+  const prevSettings = store.loadSettings()
+  const prevState = store.loadState()
+  const prevLedger = store.loadLedger()
+  let streamHandler = null
+  const hookCtx = { get: (name) => ctx.get(name), on(name, fn) { if (name === 'llm/stream') streamHandler = fn } }
+  const e2 = createEngine({ ctx: hookCtx, store })
+  assert.ok(streamHandler)
+  const collect = async (it) => { const chunks = []; for await (const c of it) chunks.push(c); return chunks }
+  const textOf = (chunks) => chunks.filter((c) => c.type === 'text-delta').map((c) => c.text).join('')
+  try {
+    store.saveSettings({ onboardingDone: true, onboardingStage: 'learning', channels: { sessionId: 'session-learning' } })
+    const st0 = store.loadState(); st0.learningIntroDone = false; delete st0.learningReportPending; store.saveState(st0)
+    assert.equal((await e2.runManual('E2')).skipped, 'learning', 'manual trigger is blocked while getting to know you')
+    assert.equal((await e2.runManual()).skipped, 'learning')
+    assert.equal((await e2.runAllNow()).skipped, 'learning')
+    let called = false
+    const blockedNext = async () => { called = true; throw new Error('model must not be called during learning') }
+    const intro = textOf(await collect(streamHandler({ sessionId: 'session-learning', messages: [{ role: 'user', content: [{ type: 'text', text: '[大总管上线] 内部说明' }] }] }, blockedNext)))
+    assert.ok(intro.includes('请稍等，我正在了解你') && intro.includes('了解报告') && intro.includes('再让我们一起工作'))
+    assert.equal(called, false)
+    store.saveLedger({ ...store.loadLedger(), job: { status: 'running', phase: 'summarize', done: 2, total: 8 } })
+    const wait = textOf(await collect(streamHandler({ sessionId: 'session-learning', messages: [{ role: 'user', content: [{ type: 'text', text: '你在干嘛？' }] }] }, blockedNext)))
+    assert.ok(wait.includes('请稍等，我还在了解你') && wait.includes('25%') && wait.includes('已看 2/8 个会话'))
+    let otherPassed = false
+    await collect(streamHandler({ sessionId: 'not-owner', messages: [] }, async function* () { otherPassed = true; yield { type: 'finish', reason: { kind: 'stop' } } }))
+    assert.equal(otherPassed, true, 'other sessions still use their own model')
+    const st1 = store.loadState(); st1.learningReportPending = { nonce: 'LG-TEST', text: '老板，我已经完成「了解你」这一步了。\n\n| 事项 | 说明 |\n| --- | --- |\n| 测试 | 完成 |', sentAt: Date.now() }; store.saveState(st1)
+    const tickRes = await e2.tick()
+    assert.equal(tickRes.skipped, 'learning-report', 'tick does not start any other work while the report is pending')
+    assert.equal(store.loadSettings().onboardingStage, 'learning')
+    const report = textOf(await collect(streamHandler({ sessionId: 'session-learning', messages: [{ role: 'user', content: [{ type: 'text', text: '[大总管 · 了解报告] LG-TEST' }] }] }, blockedNext)))
+    assert.ok(report.includes('我已经完成「了解你」') && report.includes('| 事项 | 说明 |'))
+    assert.equal(store.loadSettings().onboardingStage, 'ready', 'report stream unlocks normal work')
+    assert.equal(store.loadState().learningReportPending, undefined)
+    await new Promise((r) => setTimeout(r, 20))
+  } finally {
+    store.saveSettings(prevSettings)
+    store.saveState(prevState)
+    store.saveLedger(prevLedger)
+  }
 })
 
 await ok('audit log has entries', async () => {

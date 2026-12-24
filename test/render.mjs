@@ -27,13 +27,14 @@ function makeCtx(dataFn, failEndpoint = '') {
   }
 }
 
-function overview(onboardingDone = false) {
+function overview(onboardingDone = false, onboardingStage) {
+  const stage = onboardingStage || (onboardingDone ? 'ready' : 'welcome')
   return {
     settings: {
       enabled: true,
       llm: { enabled: true, dailyBudget: 0, provider: '', model: '' },
       channels: { sessionId: 'session-x', newSessionCwd: '' },
-      onboardingDone, analysisRange: '7d', tasks: { stallDays: 5 },
+      onboardingDone, onboardingStage: stage, analysisRange: '7d', tasks: { stallDays: 5 },
       sync: { enabled: false, url: '', token: '', user: '', intervalMinutes: 5 },
       discovery: { enabled: true, hours: 24, mode: 'ask' },
     },
@@ -41,7 +42,7 @@ function overview(onboardingDone = false) {
     events: [],
     triggers: [
       { id: 'E2', name: '心跳巡检', kind: 'schedule', schedule: { type: 'interval', minutes: 60 }, action: 'A1', level: 'L1', enabled: true, builtin: true },
-      { id: 'E5', name: '行为洞察', kind: 'session', schedule: { type: 'interval', minutes: 360 }, action: 'A1', level: 'L1', enabled: true, builtin: true },
+      { id: 'E5', name: '了解你', kind: 'session', schedule: { type: 'interval', minutes: 360 }, action: 'A1', level: 'L1', enabled: true, builtin: true },
     ],
     tasks: onboardingDone ? [
       { id: 'task-1', title: '测试任务', status: 'doing', nextStep: '下一步', notes: '大总管备注：测试备注内容' + '；历史记录'.repeat(60) + '；尾部最新采纳参考', source: 'insight', agent: 'opencode', insightId: 'wi:1' },
@@ -83,9 +84,24 @@ let text = document.getElementById('root').textContent
 assert.ok(text.includes('大总管'), 'title rendered')
 assert.ok(text.includes('欢迎使用大总管'), 'onboarding rendered')
 assert.ok(text.includes('先看多久的会话'), 'onboarding range question rendered')
-assert.ok(text.includes('开始使用'), 'onboarding start button rendered')
+  assert.ok(text.includes('开始了解我'), 'onboarding start button rendered')
+  assert.ok(text.includes('必须先「了解你」'), 'onboarding explains mandatory get-to-know-you stage')
 assert.ok(!text.includes('A4'), 'legacy A4 action not shown in onboarding')
 console.log('render ok (onboarding):', text.slice(0, 70).replace(/\s+/g, ' '))
+
+// 1b) learning view: fixed wait + live progress, normal tabs hidden until ready
+await act(async () => { root.unmount() })
+const learningData = overview(true, 'learning')
+learningData.ledger = { ...learningData.ledger, items: [], job: { status: 'running', phase: 'summarize', done: 3, total: 10 } }
+mod.apply(makeCtx(() => learningData))
+root = createRoot(document.getElementById('root'))
+await act(async () => { root.render(React.createElement(Panel)) })
+await new Promise((r) => setTimeout(r, 80))
+text = document.getElementById('root').textContent
+assert.ok(text.includes('我正在了解你') && text.includes('30%') && text.includes('已看 3/10 个会话'), 'learning progress screen rendered')
+assert.ok(text.includes('请稍等，我还在了解你') && text.includes('了解报告'), 'learning wait message and report promise rendered')
+assert.ok(!text.includes('立即巡检'), 'work tabs hidden while learning')
+console.log('render ok (learning):', text.slice(0, 70).replace(/\s+/g, ' '))
 
 // 2) loaded view: default tab is tasks with dossiers
 await act(async () => { root.unmount() })
@@ -102,7 +118,7 @@ assert.ok(text.includes('进度 / 说明'), 'expanded progress table rendered by
 assert.ok(text.includes('已暂停'), 'paused category rendered')
 assert.ok(text.includes('等摄像头到货'), 'paused resumeWhen rendered')
 assert.ok(text.includes('测试任务'), 'insight task rendered')
-assert.ok(text.includes('洞察'), 'insight badge rendered')
+assert.ok(text.includes('了解你'), 'insight badge rendered')
 assert.ok(text.includes('派活'), 'dispatch badge rendered')
 assert.ok(text.includes('派活结果摘要'), 'dispatch result rendered')
 assert.ok(text.includes('大总管备注：测试备注内容'), 'task notes rendered on the task board')
@@ -135,7 +151,7 @@ assert.ok([...document.querySelectorAll('button')].some((b) => b.textContent.inc
 console.log('render ok (tasks):', text.slice(0, 90).replace(/\s+/g, ' '))
 
 // 3) insight tab
-const insightBtn = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '行为洞察')
+const insightBtn = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '了解你')
 assert.ok(insightBtn, 'insight tab button exists')
 await act(async () => { insightBtn.click() })
 await new Promise((r) => setTimeout(r, 40))
@@ -148,7 +164,7 @@ assert.ok(text.includes('Agent 分工'), 'habit kind label rendered')
 assert.ok(text.includes('置信度 high'), 'habit confidence rendered')
 assert.ok(document.querySelectorAll('div').length > 0, 'dom ok')
 assert.ok(text.includes('可归档'), 'archive-ready label rendered')
-assert.ok(text.includes('洞察范围'), 'insight range selector rendered')
+assert.ok(text.includes('看多久的会话'), 'insight range selector rendered')
 assert.ok(text.includes('等你决定 / 待验收'), 'waiting bucket rendered (by task board status)')
 assert.ok(text.includes('已暂停（等条件/等硬件/等结果）'), 'paused ledger bucket rendered')
 assert.ok(text.includes('⏸ 恢复条件：等摄像头到货'), 'paused ledger resumesWhen rendered')
@@ -168,7 +184,7 @@ assert.ok(text.includes('16GB 内存 / 1TB SSD 价格'), 'watch topic rendered')
 assert.ok(text.includes('去哪里看：京东 / 淘宝 / 闲鱼 搜索'), 'watch sources rendered')
 assert.ok(text.includes('什么情况值得说：低于 600 元或明显变动才说'), 'watch condition rendered')
 assert.ok(text.includes('每天 09:00'), 'watch frequency rendered')
-assert.ok(text.includes('首次洞察自动生成'), 'auto-generated origin badge rendered')
+assert.ok(text.includes('首次了解你自动生成'), 'auto-generated origin badge rendered')
 assert.ok(text.includes('依据：多次查内存和 SSD 价格'), 'watch evidence rendered')
 assert.ok(text.includes('上次查看') && text.includes('今天价格没变'), 'last check result rendered')
 assert.ok(text.includes('新增关注') && text.includes('新增关注'), 'add watch button rendered')
