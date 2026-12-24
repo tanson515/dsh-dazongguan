@@ -117,17 +117,18 @@ window.__ModuleLoader__.load({
         return result.value
       }
 
+      // 设置表单的权威来源：保存/刷新后都要同步，避免外部改过的设置还用旧表单值覆盖回去
+      const formFromSettings = (s) => ({
+        enabled: s.enabled,
+        llmEnabled: s.llm.enabled, llmBudget: s.llm.dailyBudget,
+        sessionId: s.channels.sessionId, newSessionCwd: s.channels.newSessionCwd,
+        notifyWebhook: s.channels.notifyWebhook || '', imWebhook: s.channels.imWebhook || '',
+        syncEnabled: s.sync.enabled, syncUrl: s.sync.url, syncUser: s.sync.user, syncToken: '', syncHasToken: !!s.sync.token, syncInterval: s.sync.intervalMinutes,
+      })
       const applyData = (v) => {
         setData(v)
-        const s = v.settings
-        setForm((prev) => prev || ({
-          enabled: s.enabled,
-          llmEnabled: s.llm.enabled, llmBudget: s.llm.dailyBudget,
-          sessionId: s.channels.sessionId, newSessionCwd: s.channels.newSessionCwd,
-          notifyWebhook: s.channels.notifyWebhook || '', imWebhook: s.channels.imWebhook || '',
-          syncEnabled: s.sync.enabled, syncUrl: s.sync.url, syncUser: s.sync.user, syncToken: '', syncHasToken: !!s.sync.token, syncInterval: s.sync.intervalMinutes,
-        }))
-        if (!s.onboardingDone && !onboard) setOnboard({ analysisRange: s.analysisRange || '7d' })
+        setForm((prev) => prev || formFromSettings(v.settings))
+        if (!v.settings.onboardingDone && !onboard) setOnboard({ analysisRange: v.settings.analysisRange || '7d' })
       }
 
       const load = useCallback(async () => {
@@ -181,6 +182,7 @@ window.__ModuleLoader__.load({
           if (form.syncToken) patch.sync.token = form.syncToken
           const v = await rpc('settings.save', { patch })
           setData((prev) => prev ? { ...prev, settings: v.settings } : prev)
+          setForm(formFromSettings(v.settings))
           setNotice(T('设置已保存', 'Settings saved'))
         } catch (e) { setNotice(String(e && e.message ? e.message : e)) } finally { setBusy(false) }
       }
@@ -193,6 +195,7 @@ window.__ModuleLoader__.load({
         try {
           await rpc('onboarding.complete', { analysisRange: onboard.analysisRange || '7d', defaultAction: 'A1' })
           setNotice('')
+          setForm(null)
           await load()
         } catch (e) { setNotice(String(e && e.message ? e.message : e)) }
       }
@@ -460,7 +463,7 @@ window.__ModuleLoader__.load({
       const scrollWrap = { ...S.wrap, maxHeight: '72vh', overflowY: 'auto', overflowX: 'hidden', paddingRight: 10, scrollbarGutter: 'stable', overscrollBehavior: 'contain' }
       return h('div', { style: scrollWrap },
         h('div', { style: S.hero }, h('span', { style: S.title }, '🏛️ ' + T('大总管', 'Dazongguan')), h('div', { style: S.row },
-          h('button', { style: S.btnGhost, onClick: () => { void load() } }, T('刷新', 'Refresh')),
+          h('button', { style: S.btnGhost, onClick: () => { setForm(null); void load() } }, T('刷新', 'Refresh')),
           h('button', { style: S.btn, disabled: busy, onClick: () => { void run() } }, busy ? T('巡检中…', 'Scanning…') : T('立即巡检', 'Scan now')))),
         h('div', { style: S.sub }, T('个人助理：行为洞察找任务 → 调研建档 → 主动推进（派活 / 跟进 / 核实）→ 只在要你拍板或验收时找你。', 'Personal assistant: insight finds tasks, dossiers are researched, work is pushed forward — only pinging you for decisions or acceptance.')),
         h('div', { style: { ...S.row, marginTop: 4, flexWrap: 'wrap' } },

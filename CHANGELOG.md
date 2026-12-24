@@ -39,9 +39,10 @@
 - 面板根容器最大 72vh + 纵向滚动条，用户习惯/洞察台账/任务列表内容多时可上下滚动。
 - 审计修复（N35）：归并兜底不再产出重复工作项 id；习惯过滤不误伤否定/条件表达并补漏判；损坏 JSON 备份按内容哈希去重；旧会话轮换补投积压事件、失败冷却 10 分钟；新结果每消息最多 5 条、溢出下轮续报；paused+done 不再双份；newSessionCwd 未注册目录自动建工作区；空 resultsSeen 按首轮基线；删除邮件/RSS/社交遗留代码与设置字段（smoke 7 项、engine 10 项、insight 16 项）。
 - 修复 React `marginTop` 误作 DOM prop 的警告。
+- 审计修复（N36）：单次巡检也受每日上限约束；任务巡检事件/看板到期提醒投递失败自动重试（不再失败即丢）；暂停/已完成任务不再催补档案或时间节点；手动巡检与后台巡检互斥；设置表单刷新后同步后端（不再用旧值覆盖）；mesh 404 派活任务停止每分钟重试；工作区服务未就绪不误记归档；空任务扫描不覆盖「上次运行」；清理设置文件中已下线来源的旧字段（smoke 7 / engine 15 / session-flow 5 / insight 16 / watch 3 + client/mesh/render）。
 
 ### 测试
-- `npm test`：smoke / engine / session-flow / insight / watch / sync / client-smoke / mesh / render 共 9 套；渲染测试覆盖进度表折叠展开、暂停恢复条件、习惯编号与类别。
+- `npm test`：smoke / engine / session-flow / insight / watch / sync / client-smoke / mesh / render 共 9 套；渲染测试覆盖进度表折叠展开、暂停恢复条件、习惯编号与类别、刷新后设置表单同步。
 
 ## 0.2.0 早期（2026-12-22，大部分已被 v3/v4 取代）
 - 事件引擎 Trigger/Event/Action/审计、A0–A4 动作、权限 L0–L4、Windows toast/Webhook、任务看板、跨设备同步（保留）。

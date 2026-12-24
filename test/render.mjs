@@ -178,5 +178,26 @@ assert.ok(!text.includes('A4 工具动作'), 'legacy A4 action removed')
 console.log('render ok (settings):', text.slice(0, 90).replace(/\s+/g, ' '))
 
 await act(async () => { root.unmount() })
+
+// 7) 刷新按钮重载设置表单：外部改过的设置不能显示旧值（否则保存会把旧值写回）
+let budget = 0
+mod.apply(makeCtx(() => { const o = overview(true); o.settings.llm.dailyBudget = budget; return o }))
+root = createRoot(document.getElementById('root'))
+await act(async () => { root.render(React.createElement(Panel)) })
+await new Promise((r) => setTimeout(r, 80))
+const cfgBtn2 = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '设置')
+assert.ok(cfgBtn2, 'settings tab exists on reloaded panel')
+await act(async () => { cfgBtn2.click() })
+await new Promise((r) => setTimeout(r, 30))
+const budgetInput = () => [...document.querySelectorAll('input[type="number"]')].find((i) => i.value === String(budget))
+assert.ok(budgetInput(), 'initial budget value rendered from settings')
+budget = 4321
+const refreshBtn = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '刷新')
+assert.ok(refreshBtn, 'refresh button exists')
+await act(async () => { refreshBtn.click() })
+await new Promise((r) => setTimeout(r, 80))
+assert.ok(budgetInput(), 'settings form refreshed from server after clicking refresh')
+console.log('render ok (settings refresh)')
+await act(async () => { root.unmount() })
 console.log('render smoke done')
 process.exit(0)

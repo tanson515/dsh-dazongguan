@@ -95,12 +95,10 @@ export function apply(ctx, config = {}) {
         return r.event || r
       }
       case 'run': {
-        if (payload.triggerId) {
-          const t = store.loadTriggers().find((x) => x.id === payload.triggerId)
-          if (!t) throw new Error('没有这个事件规则')
-          return await engine.runTrigger(t, { manual: true })
-        }
-        return await engine.runAllNow()
+        // 与后台 tick 互斥（并发会重复投递/重复派活/洞察互相覆盖）
+        const r = await engine.runManual(payload.triggerId ? String(payload.triggerId) : '')
+        if (r?.busy) throw new Error(r.summary || '巡检正在进行中，请稍后再试')
+        return r
       }
       case 'triggers.list': {
         return { items: store.loadTriggers() }
@@ -194,13 +192,14 @@ export function apply(ctx, config = {}) {
       parameters: { type: 'object', properties: { triggerId: { type: 'string', description: '只跑这一条事件规则（可选）' } }, additionalProperties: false },
       output: textOut, timeoutMs: 180000, isConcurrencySafe: () => false,
       async execute(args = {}) {
+        let r
+        try { r = await engine.runManual(args.triggerId ? String(args.triggerId) : '') }
+        catch (e) { return { text: '运行失败：' + String(e?.message || e) } }
+        if (r?.busy) return { text: r.summary || '巡检正在进行中，请稍后再试' }
         if (args.triggerId) {
           const t = store.loadTriggers().find((x) => x.id === args.triggerId)
-          if (!t) return { text: '没有这条事件规则' }
-          const r = await engine.runTrigger(t, { manual: true })
-          return { text: `已运行 ${t.name}：${r.summary}` }
+          return { text: `已运行 ${t?.name || args.triggerId}：${r.summary}` }
         }
-        const r = await engine.runAllNow()
         return { text: '巡检完成：\n' + r.results.map((x) => `- ${x.id}: ${x.summary}`).join('\n') }
       },
     },
@@ -310,6 +309,8 @@ export function apply(ctx, config = {}) {
           if (!list.length) return { text: '任务看板是空的。' }
           return { text: list.map((t) => `${t.id} [${t.status}] ${t.title}${t.agent ? ` [${t.agent}]` : ''}${t.nextStep ? ` → ${t.nextStep}` : ''}${t.startedAt ? ` · 起 ${t.startedAt}` : ''}${t.nextAt ? ` · 节点 ${t.nextAt} ${t.nextNode || ''}` : ''}${t.due ? ` · 截止 ${t.due}` : ''}${t.resumeWhen ? ` · 恢复条件 ${t.resumeWhen}` : ''}`).join('\n') }
         }
+        const OK_ST = ['todo', 'doing', 'waiting', 'review', 'paused', 'done']
+        if (args.status !== undefined && !OK_ST.includes(args.status)) return { text: 'status 只能是 ' + OK_ST.join(' / ') }
         if (args.action === 'add') {
           if (!args.title) return { text: 'add 需要 title' }
           const t = store.upsertTask({ id: `task-${Date.now()}-${Math.floor(Math.random() * 1e4)}`, title: args.title, status: args.status || 'todo', source: 'agent', nextStep: args.nextStep || '', due: args.due || '', nextAt: args.nextAt || '', nextNode: args.nextNode || '', startedAt: args.startedAt || '', resumeWhen: args.resumeWhen || '', agent: args.agent || '', notes: args.notes || '' })
