@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createStore, localDateString } from '../lib/store.js'
 import { createEngine, batchNewResults } from '../lib/engine.js'
+import { createLlm } from '../lib/llm.js'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-engine-'))
 const store = createStore(dir)
@@ -191,6 +192,32 @@ await ok('manual run is blocked while another run is in progress (tick/runManual
   const r1 = await p1
   assert.match(r1.summary, /已唤醒大总管/)
   promptGate = null
+})
+
+await ok('LLM call times out via signal and handles aborted finish chunk', async () => {
+  let seenSignal = false
+  const fakeCtx = { get(name) {
+    if (name !== 'llm') return undefined
+    return { stream(opts) {
+      seenSignal = !!opts.signal && typeof opts.signal.aborted === 'boolean'
+      return (async function* () {
+        yield { type: 'text-delta', text: 'partial' }
+        await new Promise((resolve) => { if (opts.signal.aborted) resolve(); else opts.signal.addEventListener('abort', () => resolve(), { once: true }) })
+        yield { type: 'finish', reason: { kind: 'aborted', failure: { message: 'timed out' } } }
+      })()
+    } }
+  } }
+  const prev = store.loadSettings()
+  const cfg = { ...prev, llm: { ...prev.llm, enabled: true, provider: 'test-provider', model: 'test-model', dailyBudget: 0 } }
+  store.saveSettings(cfg)
+  const keepAlive = setTimeout(() => {}, 2000) // AbortSignal.timeout uses an unref'ed timer; test needs one ref'ed handle
+  try {
+    const llm = createLlm(fakeCtx, store)
+    const t0 = Date.now()
+    await assert.rejects(() => llm.complete('hello', { maxTokens: 10, timeoutMs: 30 }), /timed out|aborted/i)
+    assert.equal(seenSignal, true, 'signal passed to llm.stream')
+    assert.ok(Date.now() - t0 < 2000, 'completed quickly on timeout')
+  } finally { clearTimeout(keepAlive); store.saveSettings(prev) }
 })
 
 await ok('audit log has entries', async () => {

@@ -24,6 +24,23 @@ store.saveSettings(settings)
 let passed = 0
 async function ok(name, fn) { try { await fn(); passed += 1; console.log('ok -', name) } catch (e) { console.error('FAIL -', name, '\n ', e.message); process.exitCode = 1 } }
 
+await ok('deliverToSession times out when session command prompt hangs (no permanent lock)', async () => {
+  const savedGet = ctx.get
+  const prevEnv = process.env.DAZONGGUAN_DELIVER_TIMEOUT_MS
+  process.env.DAZONGGUAN_DELIVER_TIMEOUT_MS = '30'
+  ctx.get = (name) => (name === 'sessionController' ? { commands: { prompt: () => new Promise(() => {}) } } : undefined)
+  const keepAlive = setTimeout(() => {}, 2000) // timeout timer is unref'ed; keep loop alive for test
+  try {
+    const t0 = Date.now()
+    await assert.rejects(() => engine.deliverToSession('session-bound', 'hang'), /超时/)
+    assert.ok(Date.now() - t0 < 2000)
+  } finally {
+    clearTimeout(keepAlive)
+    ctx.get = savedGet
+    if (prevEnv === undefined) delete process.env.DAZONGGUAN_DELIVER_TIMEOUT_MS; else process.env.DAZONGGUAN_DELIVER_TIMEOUT_MS = prevEnv
+  }
+})
+
 await ok('schedule patrol trigger wakes the owner session with a patrol prompt', async () => {
   const t = { id: 'T-patrol', name: '心跳巡检', kind: 'schedule', schedule: { type: 'interval', minutes: 60 }, params: { patrol: true }, action: 'A1', level: 'L1', enabled: true }
   const r = await engine.runTrigger(t, { manual: true })
