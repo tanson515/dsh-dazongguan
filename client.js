@@ -456,7 +456,9 @@ window.__ModuleLoader__.load({
           notice ? h('span', { style: S.ok }, notice) : null),
         h('div', { style: { ...S.hint, marginTop: 8 } }, `数据目录：${data.dataDir}`)) : null
 
-      return h('div', { style: S.wrap },
+      // 内容变多（习惯/台账/任务）时面板自身可上下滚动：固定最大高度 + overflowY auto，滚动条常驻预留
+      const scrollWrap = { ...S.wrap, maxHeight: '72vh', overflowY: 'auto', overflowX: 'hidden', paddingRight: 10, scrollbarGutter: 'stable', overscrollBehavior: 'contain' }
+      return h('div', { style: scrollWrap },
         h('div', { style: S.hero }, h('span', { style: S.title }, '🏛️ ' + T('大总管', 'Dazongguan')), h('div', { style: S.row },
           h('button', { style: S.btnGhost, onClick: () => { void load() } }, T('刷新', 'Refresh')),
           h('button', { style: S.btn, disabled: busy, onClick: () => { void run() } }, busy ? T('巡检中…', 'Scanning…') : T('立即巡检', 'Scan now')))),

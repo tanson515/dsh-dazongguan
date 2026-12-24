@@ -87,6 +87,9 @@ await act(async () => { root.render(React.createElement(Panel)) })
 await new Promise((r) => setTimeout(r, 80))
 text = document.getElementById('root').textContent
 assert.ok(text.includes('项目进度表'), 'tasks tab rendered by default')
+const rootEl = document.getElementById('root').firstElementChild
+assert.equal(rootEl.style.overflowY, 'auto', 'panel root scrolls vertically when content overflows')
+assert.ok(rootEl.style.maxHeight.includes('72vh'), 'panel max height keeps long content scrollable')
 assert.ok(text.includes('进度 / 说明'), 'expanded progress table rendered by default')
 assert.ok(text.includes('已暂停'), 'paused category rendered')
 assert.ok(text.includes('等摄像头到货'), 'paused resumeWhen rendered')

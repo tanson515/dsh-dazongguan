@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createStore } from '../lib/store.js'
-import { readDshSessions, groupSessions, groupKeyOf, summarizeSessions, mergeWorkItems, updateHabits, applyHabitUpdates, parseJsonObjects, sessionFingerprint, habitsBrief, rangeDays, syncTasksFromLedger, isOwnerSession, rosterStats, buildRoster, buildHabitsInjection, buildAgentDirectory } from '../lib/insight.js'
+import { readDshSessions, groupSessions, groupKeyOf, summarizeSessions, mergeWorkItems, updateHabits, applyHabitUpdates, parseJsonObjects, sessionFingerprint, habitsBrief, rangeDays, syncTasksFromLedger, isTaskLikeHabit, isOwnerSession, rosterStats, buildRoster, buildHabitsInjection, buildAgentDirectory } from '../lib/insight.js'
 
 let passed = 0
 async function ok(name, fn) { try { await fn(); passed += 1; console.log('ok -', name) } catch (e) { console.error('FAIL -', name, '\n ', e.message); process.exitCode = 1 } }
@@ -202,6 +202,29 @@ await ok('roster: agents/subagents counts + habits injection text', async () => 
   assert.ok(dir.includes('进行中：联机服'))
   assert.ok(!dir.includes('旧任务'))
   assert.ok(dir.includes('【派活规则'))
+})
+
+await ok('habits are long-term preferences, not task status (filter + LLM output drop + kind norm)', async () => {
+  // 任务状态/进展类陈述必须判为非习惯
+  assert.equal(isTaskLikeHabit('《我要成神》仍是老板投入最多的主项目，且投入在扩量，本轮新增第12神系'), true)
+  assert.equal(isTaskLikeHabit('正在把大总管从被动接任务改为主动工作，目前已完成检查点'), true)
+  assert.equal(isTaskLikeHabit('新增会话：刚完成 XX 修复并已上线'), true)
+  // 老板的固定偏好/分工/流程仍是习惯
+  assert.equal(isTaskLikeHabit('偏好先给结论、短报告并尽量少确认'), false)
+  assert.equal(isTaskLikeHabit('AI 硬件项目固定由 dsh 负责，不派给 opencode'), false)
+  // updateHabits 落盘前兜底：work-content 与进展类被丢弃，只保留合法长期习惯；默认 kind 不能再落 work-content
+  const prev = { updatedAt: 1, habits: [], history: [] }
+  const llm = { complete: async () => ({ text: [
+    JSON.stringify({ kind: 'work-content', statement: '《我要成神》仍是老板投入最多的主项目', evidence: '会话数', confidence: 'high' }),
+    JSON.stringify({ kind: 'workflow', statement: '目前正在推进大总管检查点改造，已修复停止更新问题', evidence: '本轮会话', confidence: 'high' }),
+    JSON.stringify({ kind: 'workflow', statement: '向 agent 下指令会限定只读、不回显凭据并尽量少确认', evidence: '多条只读要求', confidence: 'high' }),
+    JSON.stringify({ statement: '习惯结论先行只给短报告', evidence: '老板多次纠正', confidence: 'high' }),
+  ].join('\n') }) }
+  const next = await updateHabits({ llm, prev, sessions: [{ key: 'a', agent: 'dsh', role: 'cordis', cwd: 'D:/x', userTexts: ['x'] }], cache: { a: { doing: 'x' } }, identities: {}, now: 10, incremental: true })
+  const active = next.habits.filter((h) => h.status !== 'retired')
+  assert.equal(active.length, 2)
+  assert.ok(active.every((h) => isTaskLikeHabit(h.statement) === false))
+  assert.ok(active.every((h) => ['agent-role', 'subagent-role', 'workflow', 'identity'].includes(h.kind))) // 不落 work-content
 })
 
 await ok('mergeWorkItems keeps old items when LLM throws or omits groups (no rebuild rename)', async () => {
