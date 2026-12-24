@@ -83,9 +83,9 @@
 ## 设置项（当前有效）
 
 - `enabled` 总开关、`llm.enabled / llm.dailyBudget`（设置页可改；`llm.provider / llm.model` 空=DSH 默认，仍可由配置文件覆盖）、`analysisRange` 洞察范围（设置页/“行为洞察”页可改）、`levels` 事件确认级别（高级，走 prefs 工具）。
-- `channels.sessionId` 大总管会话、`newSessionCwd`（设置页可改）；`channels.windowsToast`、`channels.notifyWebhook/imWebhook` 为旧自定义 A3 触发器保留的底层兼容项，普通内置流程不使用，面板不再展示。
+- `channels.sessionId` 大总管会话、`newSessionCwd`、`channels.windowsToast`（Windows 通知弹窗，设置页可改；E9/E6/E7 提醒使用）；`channels.notifyWebhook/imWebhook` 为旧自定义 A3 触发器保留的底层兼容项，普通内置流程不使用，面板不再展示。
 - `sync.enabled/url/token/user/intervalMinutes`（设置页可改；自建同步端点 `scripts/sync-server.mjs`；只同步用户自建规则、任务、画像）。
-- `tasks.stallDays`（E9 卡住 / E2 停滞阈值，默认 3，设置页可改 1–30）。
+- `tasks.stallDays`（E9 看板巡检卡住天数，默认 3，设置页可改 1–30；E2 心跳对 doing 超 6 小时无新会话的停滞提醒固定 6 小时，不受此项影响）。
 - `discovery.enabled / discovery.hours / discovery.mode`（值得做：默认开、24 小时评审一次，1–720 小时可配；mode 默认 `ask` 先提一嘴，可 `research` 主动调研、`do` 主动做；设置页、`dazongguan_prefs` 与对话可改）。
 - 触发间隔只在 `triggers.json` 的 E2/E5/E6/E7/E9 `schedule.minutes`（触发规则页可改）；`dazongguan_prefs` 不再暴露假的巡检间隔。
 - 数据文件：`watches.json`（关注清单配置/状态）、`suggestions.json`（候选、状态、通知时间/模式/失败原因/自动采纳标记）。
@@ -107,3 +107,5 @@
 - 2026-12-24（N43：全面流程审计）：① `deliverOwnerBacklog` 改为与其它投递点一致，`buildSessionMessage` 带快照暂存，`deliverToSession` 成功后才 `commitTaskBoardReport`（失败保留下次仍标 🆕/🔄）。② `flushSuggestionNotifications` 去掉暂停时提前 return，先经 `pendingForNotify` 的 `expireSuggestions` 让暂停中的旧 pending/offered 也 3 天过期。③ `appendBounded` 替换采纳建议向任务备注/档案的 `(旧文+新文).slice(0,4000)`，旧文超长时保留完整新参考、仅截旧前缀（原写法会截掉新内容）。④ `trackDispatchTasks` 成功通知后直接置 `notified=true`（不再 `upsertTask` 刷新 `updatedAt`），看板快照提交后不变陈旧、下次不误标 🔄，失败仍每分钟重试。⑤ `ingest` 先判权限级别：deny 候选不调 LLM judge、不占 `sentCount`/每日上限；事件仍存 denied；单批配额按非 denied 计数。⑥ `buildAgentDirectory` 任务归口 key 与 `groupKeyOf` 对齐（去尾斜杠、空目录 `(no-cwd)`）。⑦ `maybeRunDiscovery` 成功后重读 suggestions 再合并新的候选，保留 LLM 期间 flush 的 notified/automatic/expiry 状态；失败路径也重读；`ensureInitialWatches` 写回前重读 watches，存在 seeded 或已有项目不覆盖用户编辑。⑧ `applyHabitUpdates` 的 history 记录赋值前原表述；watch record 文案改「默认每天一次，可配」。测试 engine 29（新增 deny 不判/不占配额、LLM 期间并发通知保留、满备注保留新参考、积压回放快照成功才提交、派活通知快照稳定 5 项）、insight 16（加尾斜杠/空目录归口与 history 原文断言）、watch 8 等 9 套全绿。
 
 - 2026-12-24（N44：页面与功能对齐，老板「全部修复」）：任务页补 notes 摘要、来源徽标（含 source=proactive 主动建议）与已完成任务归档（单条 RPC tasks.archive / 工具 archive，表头批量归档全部已完成）；触发规则页每条间隔规则可直接编辑分钟数（回车/失焦保存），不再依赖假设置；设置页新增任务巡检 stallDays、最近 6 条主动建议（状态/理由/时间、offered 采纳/不做、连续拒绝暂停显示与恢复按钮）、移除失效 Webhook 输入；同步/关注页/谁去看等文案与真实行为对齐。清理旧设置 intervalMinutes/dailyLimit/quiet/interests/defaultAction/channels.inbox 及相关引擎逻辑（inQuietHours、sentDate/sentCount 配额），删 digests 存储、overview 旧 events/counts/digests 负载、旧面板 RPC、TASK_COLS；旧 Webhook 仅保留底层 A3 兼容。测试：smoke 6、engine 26、insight 16、watch 8、render 加新页面断言，9 套全绿。
+
+- 2026-12-24（N45：N44 上线后复查）：归档 done 任务进一步从 E2 停滞提醒（engine 过滤 !archived）与 Agent 忙闲/任务归口（insight 过滤 !archived）排除；设置页「任务巡检」明确 stallDays 只控制 E9、E2 停滞提醒固定 6 小时；设置页最近建议对 accepted+auto 且未反悔项显示「不做（已自动采纳）」；任务备注超 320 字显示头尾（title 带全文）；批量归档失败先刷新；saveSettings 合并 tasks 嵌套；设置页补「Windows 通知弹窗」开关（实际生效，DETAIL 已更正）；删除废弃的 stale expire 调用。测试 engine 27、insight 16、smoke 6、watch 8 等 9 套全绿。

@@ -642,6 +642,34 @@ await ok('task-board report changes are consumed only after successful delivery 
   }
 })
 
+await ok('E2 stalled reminder skips archived tasks', async () => {
+  const now = Date.now()
+  const prevState = store.loadState()
+  const prevTasks = store.loadTasks()
+  const prevWatches = store.loadWatches()
+  const beforePrompts = calls.prompt.length
+  try {
+    store.saveWatches({ version: 1, seeded: true, items: [] })
+    const tasks = store.loadTasks()
+    tasks.push(
+      { id: 'task-stall-active-t', title: '活动停滞测试任务', status: 'doing', source: 'agent', agent: 'opencode', createdAt: now - 7 * 3600000, updatedAt: now - 7 * 3600000 },
+      { id: 'task-stall-archived-t', title: '已归档停滞测试任务', status: 'doing', source: 'agent', agent: 'opencode', archived: true, createdAt: now - 7 * 3600000, updatedAt: now - 7 * 3600000 },
+    )
+    store.saveTasks(tasks)
+    store.saveState({ ...store.loadState(), stallRemindedAt: 0 })
+    const r = await engine.runTrigger({ ...trigger, id: 'E2-test', name: '测试心跳', kind: 'schedule', schedule: { type: 'interval', minutes: 60 }, action: 'A1', level: 'L1', params: {} }, { manual: false, now })
+    assert.equal(r.ok, true)
+    assert.ok(calls.prompt.length > beforePrompts)
+    const txt = calls.prompt[calls.prompt.length - 1].content[0].text
+    assert.ok(txt.includes('活动停滞测试任务') && txt.includes('停滞提醒'), 'active stalled task gets a reminder')
+    assert.ok(!txt.includes('已归档停滞测试任务'), 'archived task gets no reminder or snapshot entry')
+  } finally {
+    store.saveTasks(prevTasks)
+    store.saveWatches(prevWatches)
+    store.saveState(prevState)
+  }
+})
+
 await ok('audit log has entries', async () => {
   const audit = store.loadAudit(2000)
   assert.ok(audit.length > 0)

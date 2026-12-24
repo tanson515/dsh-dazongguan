@@ -218,6 +218,13 @@ await ok('roster: agents/subagents counts + habits injection text', async () => 
   ], Date.now())
   assert.ok(dir2.includes('原会话甲'), 'trailing-slash cwd group matches session candidate')
   assert.ok(dir2.includes('原会话乙'), 'empty cwd group matches (no-cwd) session candidate')
+  const dirArchived = buildAgentDirectory({ roster, sessionMeta: {}, items: [] }, [
+    { id: 't-active', title: '活动在跑任务', status: 'doing', agent: 'opencode' },
+    { id: 't-archived-doing', title: '已归档在跑任务', status: 'doing', agent: 'opencode', archived: true },
+    { id: 't-archived-wait', title: '已归档等待任务', status: 'waiting', agent: 'opencode', archived: true },
+  ], Date.now())
+  assert.ok(dirArchived.includes('活动在跑任务'), 'active task still shown as busy/owner task')
+  assert.ok(!dirArchived.includes('已归档在跑任务') && !dirArchived.includes('已归档等待任务'), 'archived tasks excluded from busy and owner lists')
 })
 
 await ok('habits are long-term preferences, not task status (filter + LLM output drop + kind norm)', async () => {

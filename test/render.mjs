@@ -44,7 +44,7 @@ function overview(onboardingDone = false) {
       { id: 'E5', name: '行为洞察', kind: 'session', schedule: { type: 'interval', minutes: 360 }, action: 'A1', level: 'L1', enabled: true, builtin: true },
     ],
     tasks: onboardingDone ? [
-      { id: 'task-1', title: '测试任务', status: 'doing', nextStep: '下一步', notes: '大总管备注：测试备注内容', source: 'insight', agent: 'opencode', insightId: 'wi:1' },
+      { id: 'task-1', title: '测试任务', status: 'doing', nextStep: '下一步', notes: '大总管备注：测试备注内容' + '；历史记录'.repeat(60) + '；尾部最新采纳参考', source: 'insight', agent: 'opencode', insightId: 'wi:1' },
       { id: 'task-mesh-t_x', title: '派活任务', status: 'waiting', nextStep: '正在执行（opencode）', source: 'dispatch', agent: 'opencode', meshTaskId: 't_x', resultSummary: '派活结果摘要' },
       { id: 'task-2', title: '待验收任务', status: 'review', nextStep: '', source: 'insight', agent: 'hermes', insightId: 'wi:2' },
       { id: 'task-3', title: '暂停任务', status: 'paused', resumeWhen: '等摄像头到货', nextStep: '到货前不推进', source: 'insight', agent: 'opencode', insightId: 'wi:3' },
@@ -106,6 +106,7 @@ assert.ok(text.includes('洞察'), 'insight badge rendered')
 assert.ok(text.includes('派活'), 'dispatch badge rendered')
 assert.ok(text.includes('派活结果摘要'), 'dispatch result rendered')
 assert.ok(text.includes('大总管备注：测试备注内容'), 'task notes rendered on the task board')
+assert.ok(text.includes('尾部最新采纳参考'), 'long task notes keep the newest tail visible')
 assert.ok(!text.includes('查看：测试关注'), 'archived routine watch-check task hidden from task page')
 assert.ok(text.includes('任务档案'), 'dossier summary rendered')
 assert.ok(text.includes('【初衷】老板要做测试任务'), 'dossier origin rendered')
@@ -211,13 +212,15 @@ assert.ok(text.includes('多久找一次（小时，24=每天）'), 'discovery f
 assert.ok(text.includes('发现后怎么处理'), 'discovery mode select rendered')
 assert.ok(text.includes('先提一嘴（默认，不调研不动手）') && text.includes('主动调研（先只读查清再汇报）') && text.includes('主动做（直接调研并推进；外部副作用仍先问）'), 'three discovery modes rendered')
 assert.ok(text.includes('发现几条合格的就立即全部提，不限条数，不再等心跳'), 'no daily cap + immediate hint rendered')
-assert.ok(text.includes('任务巡检') && text.includes('多久没进展算卡住（天，1–30）'), 'stalled threshold setting rendered')
+assert.ok(text.includes('任务巡检') && text.includes('多久没进展算卡住（天，1–30，E9 看板巡检）') && text.includes('E2 心跳对 doing 超 6 小时'), 'E9 stalled threshold setting rendered with accurate E2 scope')
 assert.ok(text.includes('最近建议') && text.includes('给联机 devtunnel 做存活复核') && text.includes('等您决定'), 'recent suggestions rendered')
 assert.ok(text.includes('已暂停至') && text.includes('恢复主动建议'), 'suggestion pause state and resume button rendered')
 assert.ok(text.includes('采纳') && text.includes('不做'), 'offered suggestion has accept/reject controls')
+assert.ok(text.includes('不做（已自动采纳）'), 'auto-accepted suggestion can still be rejected from the panel')
 assert.ok(text.includes('同步用户自己创建的规则、任务和画像'), 'sync description matches actual synced scope')
 assert.ok(!text.includes('通知 Webhook') && !text.includes('IM Webhook'), 'legacy webhook fields removed from settings UI')
 assert.ok(text.includes('大总管会话 Session ID'), 'session card rendered')
+assert.ok(text.includes('Windows 通知弹窗'), 'active Windows toast setting surfaced in the panel')
 assert.ok(text.includes('跨设备同步'), 'sync card rendered (advanced)')
 assert.ok(text.includes('保存设置'), 'save button rendered')
 assert.ok(!text.includes('巡检节律'), 'legacy rhythm card removed')

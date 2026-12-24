@@ -122,7 +122,7 @@ window.__ModuleLoader__.load({
       const formFromSettings = (s) => ({
         enabled: s.enabled,
         llmEnabled: s.llm.enabled, llmBudget: s.llm.dailyBudget,
-        sessionId: s.channels.sessionId, newSessionCwd: s.channels.newSessionCwd,
+        sessionId: s.channels.sessionId, newSessionCwd: s.channels.newSessionCwd, windowsToast: s.channels.windowsToast !== false,
         syncEnabled: s.sync.enabled, syncUrl: s.sync.url, syncUser: s.sync.user, syncToken: '', syncHasToken: !!s.sync.token, syncInterval: s.sync.intervalMinutes,
         tasksStallDays: (s.tasks && s.tasks.stallDays) || 3,
         discoveryEnabled: !s.discovery || s.discovery.enabled !== false, discoveryHours: (s.discovery && s.discovery.hours) || 24,
@@ -185,7 +185,7 @@ window.__ModuleLoader__.load({
         try {
           for (const tk of list) await rpc('tasks.archive', { id: tk.id })
           await load(); setNotice(`已归档 ${list.length} 条已完成任务`)
-        } catch (e) { setNotice(String(e && e.message ? e.message : e)) } finally { setBusy(false) }
+        } catch (e) { await load(); setNotice(String(e && e.message ? e.message : e)) } finally { setBusy(false) }
       }
       const saveTriggerMinutes = async (t, raw) => {
         const minutes = Math.round(Number(raw))
@@ -212,7 +212,7 @@ window.__ModuleLoader__.load({
           const patch = {
             enabled: !!form.enabled,
             llm: { enabled: !!form.llmEnabled, dailyBudget: Number(form.llmBudget) || 0 },
-            channels: { sessionId: form.sessionId || '', newSessionCwd: form.newSessionCwd || '' },
+            channels: { sessionId: form.sessionId || '', newSessionCwd: form.newSessionCwd || '', windowsToast: form.windowsToast !== false },
             sync: { enabled: !!form.syncEnabled, url: form.syncUrl || '', user: form.syncUser || '', intervalMinutes: Number(form.syncInterval) || 5 },
             tasks: { stallDays: Math.min(30, Math.max(1, Number(form.tasksStallDays) || 3)) },
             discovery: { enabled: !!form.discoveryEnabled, hours: Number(form.discoveryHours) || 24, mode: form.discoveryMode || 'ask' },
@@ -279,7 +279,8 @@ window.__ModuleLoader__.load({
       const notesView = (t) => {
         const notes = String(t.notes || '').trim()
         if (!notes) return null
-        return h('div', { style: { ...S.meta, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, `📝 备注：${notes.length > 320 ? notes.slice(0, 320) + '…' : notes}`)
+        const shown = notes.length > 320 ? notes.slice(0, 160) + ' … ' + notes.slice(-160) : notes
+        return h('div', { title: notes, style: { ...S.meta, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, `📝 备注：${shown}`)
       }
 
       // ── 项目进度表（任务）───────────────────────────────────────────────
@@ -566,8 +567,8 @@ window.__ModuleLoader__.load({
           h('div', { style: { ...S.hint, marginTop: 4 } }, `当前模型：${data.llm?.provider || '?'} / ${data.llm?.model || '?'}（默认用 DSH 默认模型）`)),
         h('div', { style: S.card }, h('div', { style: S.h2 }, T('任务巡检', 'Task patrol')),
           h('div', { style: S.grid },
-            field(T('多久没进展算卡住（天，1–30）', 'Stalled after N days (1–30)'), input(form.tasksStallDays, (v) => set('tasksStallDays', v), { type: 'number', min: 1, max: 30 }))),
-          h('div', { style: { ...S.hint, marginTop: 4 } }, T('E2 心跳的停滞提醒和 E9 看板巡检都按这个天数判断；提醒后会按节流周期再提醒。', 'E2 stalled checks and E9 due/stalled reminders use this threshold.'))),
+            field(T('多久没进展算卡住（天，1–30，E9 看板巡检）', 'Stalled after N days (1–30, E9 board)'), input(form.tasksStallDays, (v) => set('tasksStallDays', v), { type: 'number', min: 1, max: 30 }))),
+          h('div', { style: { ...S.hint, marginTop: 4 } }, T('E9 看板巡检按这个天数判断卡住并提醒；E2 心跳对 doing 超 6 小时无新会话的停滞提醒固定 6 小时。', 'E9 uses this threshold for stalled reminders; E2 heartbeats always flag doing tasks with 6h without new activity.'))),
         h('div', { style: S.card }, h('div', { style: S.h2 }, T('主动建议 · 值得做的事', 'Proactive suggestions · worth doing')),
           h('div', { style: S.grid },
             field(T('启用「值得做」评审', 'Enable worth-doing review'), h('input', { type: 'checkbox', checked: !!form.discoveryEnabled, onChange: (e) => set('discoveryEnabled', e.target.checked) })),
@@ -592,13 +593,15 @@ window.__ModuleLoader__.load({
                   sg.auto ? h('span', { style: S.badge }, T('自动采纳', 'auto')) : null,
                   when ? h('span', { style: { ...S.hint, marginLeft: 'auto' } }, fmtTime(when)) : null,
                   sg.status === 'offered' ? h('button', { type: 'button', style: { ...S.btn, height: 22, fontSize: 11, padding: '0 8px' }, disabled: busy, onClick: () => { void respondSuggestion(sg.id, 'accept') } }, T('采纳', 'Accept')) : null,
-                  sg.status === 'offered' ? h('button', { type: 'button', style: { ...S.btnGhost, height: 22, fontSize: 11, padding: '0 8px' }, disabled: busy, onClick: () => { void respondSuggestion(sg.id, 'reject') } }, T('不做', 'Reject')) : null),
+                  sg.status === 'offered' ? h('button', { type: 'button', style: { ...S.btnGhost, height: 22, fontSize: 11, padding: '0 8px' }, disabled: busy, onClick: () => { void respondSuggestion(sg.id, 'reject') } }, T('不做', 'Reject')) : null,
+                  (sg.status === 'accepted' && sg.auto === true && !sg.rejectedAt) ? h('button', { type: 'button', style: { ...S.btnGhost, height: 22, fontSize: 11, padding: '0 8px' }, disabled: busy, onClick: () => { void respondSuggestion(sg.id, 'reject') } }, T('不做（已自动采纳）', 'Undo auto-accept')) : null),
                 sg.why ? h('div', { style: S.meta }, String(sg.why).slice(0, 160)) : null)
             }) : h('div', { style: { ...S.hint, marginTop: 3 } }, T('还没有主动建议。', 'No suggestions yet.')))),
         h('div', { style: S.card }, h('div', { style: S.h2 }, T('会话', 'Session')),
           h('div', { style: S.grid },
             field(T('大总管会话 Session ID', 'Owner session'), input(form.sessionId, (v) => set('sessionId', v), { placeholder: 'session-...' })),
-            field(T('新建会话工作目录', 'New session cwd'), input(form.newSessionCwd, (v) => set('newSessionCwd', v), { placeholder: 'D:\\DSH Workspace' }))),
+            field(T('新建会话工作目录', 'New session cwd'), input(form.newSessionCwd, (v) => set('newSessionCwd', v), { placeholder: 'D:\\DSH Workspace' })),
+            field(T('Windows 通知弹窗', 'Windows toast notifications'), h('input', { type: 'checkbox', checked: form.windowsToast !== false, onChange: (e) => set('windowsToast', e.target.checked) }))),
           h('div', { style: { ...S.hint, marginTop: 4 } }, T('大总管的汇报、提醒、任务调研都投递到它的专属会话；会话不存在时会在首次引导完成时自动新建。', 'Reports, reminders and task-research requests go to its owner session.'))),
         h('details', { style: S.card }, h('summary', { style: { ...S.h2, cursor: 'pointer' } }, T('高级（可选）', 'Advanced')),
           h('div', { style: { ...S.h2, marginTop: 8 } }, T('跨设备同步（可选）', 'Cross-device sync')),

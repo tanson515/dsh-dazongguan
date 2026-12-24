@@ -92,10 +92,19 @@
 ### 页面与功能对齐清理（N44，老板「全部修复」）
 - 任务页：显示任务 `notes`（备注/来源依据，最多 320 字）；`source=proactive` 主动建议任务加「主动建议」徽标；已完成任务每条有「归档」按钮，表头有「归档全部已完成（N）」；归档走新 RPC `tasks.archive` / `dazongguan_task action=archive`，只隐藏并保留数据。
 - 触发规则页：每条间隔规则改为可直接编辑的分钟数（回车或失焦保存，1–43200）；E2/E5/E6/E7/E9 的真实节拍在 `triggers.json`，不再需要改失效的 `settings.intervalMinutes`。
-- 设置页：新增「任务巡检」卡配置 `tasks.stallDays`（E9 卡住/E2 停滞阈值，1–30）；「主动建议」卡新增最近 6 条建议列表（状态/原因/时间，offered 可「采纳/不做」，暂停 7 天时可「恢复主动建议」），新增 RPC `suggestions.respond` / `suggestions.resume`；移除已失效的「通知 Webhook / IM Webhook」输入框。
+- 设置页：新增「任务巡检」卡配置 `tasks.stallDays`（E9 看板巡检卡住天数，1–30；E2 固定 6 小时停滞提醒不受影响）；「主动建议」卡新增最近 6 条建议列表（状态/原因/时间，offered 可「采纳/不做」，暂停 7 天时可「恢复主动建议」），新增 RPC `suggestions.respond` / `suggestions.resume`；移除已失效的「通知 Webhook / IM Webhook」输入框。
 - 文案对齐：关注页「谁去看」明确为“只提示大总管，不会自动派活”；关注页“值得做”改为先进入「值得做」评审、选中并同意（或 do 自动采纳）后才转任务；同步说明改为「同步用户自己创建的规则、任务和画像；内置规则、设置/凭据、关注项、档案、建议和事件记录不同步」。
 - 旧功能清理：从默认设置、清洗、prefs 工具、onboarding 与文档移除 `intervalMinutes`、`dailyLimit`、`quiet`、`interests`、`defaultAction`、`channels.inbox`；`ingest` 不再做静默/每日配额/兴趣词打分（`inQuietHours` 与 `sentDate/sentCount` 一并移除）；旧 Webhook 仅在底层保留兼容旧自定义 A3 触发器，面板不再展示。删除 `digests` 存储/加载、overview 的 `events/counts/digests` 旧负载、`events.*`/`digest.latest`/`tasks.list|save|remove`/`triggers.list|remove`/`insight.setStatus`/`sync.status` 等面板不用的旧 RPC，及客户端未用的 `TASK_COLS` 常量。
 - 测试：smoke 6（旧字段确认被丢弃、stallDays 上限）、engine 26（去掉已下线 quiet/dailyLimit 的 3 项，保留 deny 不调 LLM）、insight 16、watch 8、sync/client-smoke/mesh/render 全绿；render 增加备注、主动建议徽标、归档/批量归档、可编辑间隔、最近建议/采纳拒绝/暂停恢复、stallDays、Webhook 已移除与同步文案断言。
+
+### N44 上线后复查（N45，老板「再检查一轮」）
+- 归档任务漏过滤：E2 心跳的 doing 停滞提醒、Agent 一览的忙闲「进行中」与任务归口列表此前仍读取 `archived=true` 的任务；统一加 `!archived`（E9/快照/档案检查原本已过滤），并补 engine（归档在跑任务不提醒）与 insight（归档任务不进忙闲/归口）回归。
+- 设置页新增的「任务巡检」文案曾把 E2 误写成也按 `stallDays`：实际 E2 固定 6 小时，`tasks.stallDays` 只控制 E9 看板巡检；已改明 UI、DETAIL、CHANGELOG，E2 行为不变。
+- 主动建议列表补上「不做（已自动采纳）」按钮：后端 N41 已支持自动采纳后老板反悔（记 rejected/autoRejected、计入连续拒绝、提示大总管停手），上一轮 UI 只对 offered 显示按钮；现在 accepted+auto 且未反悔时也能点。
+- 任务备注很长时（采纳建议追加在尾部）页面原来只显示前 320 字，新参考看不到；改为显示「头 160 … 尾 160」，并把完整备注放 title 悬停，同时 render 测试覆盖尾部新参考。
+- 批量归档途中失败后页面未刷新（已归档部分仍显示）：catch 中先 `load()` 再报错；`store.saveSettings` 补上 tasks 嵌套合并，避免后续扩展 tasks 其他字段被整块替换。
+- 补回实际生效的「Windows 通知弹窗」开关（`channels.windowsToast`，E9/E6/E7 提醒使用）；DETAIL 同时修正该字段并非旧兼容项。
+- 清理 `maybeRunDiscovery` 成功路径里一行对旧快照无用的 expire 调用。测试：engine 27、insight 16、smoke 6、watch 8 等 9 套全绿；render 增加自动采纳反悔按钮、Windows 开关、长备注尾段断言。
 
 ## 0.2.0 早期（2026-12-22，大部分已被 v3/v4 取代）
 - 事件引擎 Trigger/Event/Action/审计、A0–A4 动作、权限 L0–L4、Windows toast/Webhook、任务看板、跨设备同步（保留）。
