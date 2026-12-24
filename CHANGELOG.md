@@ -43,7 +43,13 @@
 - 审计修复（N37）：大模型调用 3 分钟超时并正确识别 aborted/error 结束（不再卡死后台洞察/巡检）；给大总管发消息的“入队确认”默认最多等 60 秒（只等收下消息，不等处理完成；不再被单个挂起调用锁住）；建会话补投积压消息改为每批 30 条最多 5 批、只补未送达的（不再丢超过 30 条的部分）。新增 engine 16、watch 4 项测试；同时留下复盘记录（哪些是 N33 修复引入、哪些是原有遗漏、后续按清单审查）。
 
 ### 测试
-- `npm test`：smoke / engine / session-flow / insight / watch / sync / client-smoke / mesh / render 共 9 套；渲染测试覆盖进度表折叠展开、暂停恢复条件、习惯编号与类别、刷新后设置表单同步。
+- `npm test`：smoke / engine / session-flow / insight / watch / sync / client-smoke / mesh / render 共 9 套；渲染测试覆盖进度表折叠展开、暂停恢复条件、习惯编号与类别、刷新后设置表单同步、关注页与设置主动建议。
+
+### 外部关注与主动建议（N39）
+- 新增独立「关注」页：配置与查看配置（关注什么话题 / 去哪里看 / 什么情况值得说 / 多久看一次，默认每天可改；启停/编辑/删除；对话也可增删改）。关注项不进任务页；首次行为洞察从会话自动生成最多 3 条初始关注（标依据）。
+- 关注到点由心跳生成轻量「查看」执行任务（source=watch-check；大总管 record 回写，查完无事自动归档）。只有值得说才在会话里说；值得做交每日评审。
+- 新增「主动建议（值得做）」：默认每天一次（设置/对话可配）；从任务卡住/等太久、结果遗留下一步、反复需求/习惯、外部关注发现评审候选；证据门槛 + 去重 + 每日最多正式提 1 条；只先说“发现了什么、为什么”，**不先调研/动手**，老板同意后才转正式任务或关联原任务（写档案/备注、原 agent 原会话续接）；拒绝同类 14 天不提，不回应 3 天过期。
+- 新增数据 watches.json、suggestions.json；settings.discovery（enabled/hours，默认开、24h）；工具 dazongguan_watch / dazongguan_suggestions；RPC watches.save/remove。测试新增 engine 21 项、watch 8 项（关注配置/到期/建议流程）。
 
 ## 0.2.0 早期（2026-12-22，大部分已被 v3/v4 取代）
 - 事件引擎 Trigger/Event/Action/审计、A0–A4 动作、权限 L0–L4、Windows toast/Webhook、任务看板、跨设备同步（保留）。

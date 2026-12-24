@@ -35,6 +35,7 @@ function overview(onboardingDone = false) {
       channels: { sessionId: 'session-x', notifyWebhook: '', imWebhook: '', newSessionCwd: '' },
       onboardingDone, analysisRange: '7d', defaultAction: 'A1',
       sync: { enabled: false, url: '', token: '', user: '', intervalMinutes: 5 },
+      discovery: { enabled: true, hours: 24 },
     },
     state: { lastRunAt: Date.now(), lastRunSummary: '已唤醒大总管（心跳巡检）', llmTokensToday: 10, triggerLastRun: { E2: Date.now() } },
     events: [],
@@ -47,6 +48,7 @@ function overview(onboardingDone = false) {
       { id: 'task-mesh-t_x', title: '派活任务', status: 'waiting', nextStep: '正在执行（opencode）', source: 'dispatch', agent: 'opencode', meshTaskId: 't_x', resultSummary: '派活结果摘要' },
       { id: 'task-2', title: '待验收任务', status: 'review', nextStep: '', source: 'insight', agent: 'hermes', insightId: 'wi:2' },
       { id: 'task-3', title: '暂停任务', status: 'paused', resumeWhen: '等摄像头到货', nextStep: '到货前不推进', source: 'insight', agent: 'opencode', insightId: 'wi:3' },
+      { id: 'task-watch-check-1', title: '查看：测试关注', status: 'done', archived: true, source: 'watch-check', agent: '大总管', resultSummary: '无新变化' },
     ] : [],
     dossiers: onboardingDone ? {
       'task-1': {
@@ -63,6 +65,8 @@ function overview(onboardingDone = false) {
       { id: 'wi:3', title: '等待中的工作项', summary: '等用户确认', status: 'waiting', agents: ['dsh'], sessionCount: 1, recentAt: Date.now() },
     ] } : undefined,
     habits: onboardingDone ? { updatedAt: Date.now(), habits: [{ id: 'h:1', kind: 'agent-role', statement: '习惯用 opencode 做编程', evidence: '依据', confidence: 'high', status: 'active' }] } : undefined,
+    watches: onboardingDone ? { version: 1, seeded: true, items: [{ id: 'w:price', topic: '16GB 内存 / 1TB SSD 价格', sources: '京东 / 淘宝 / 闲鱼 搜索', condition: '低于 600 元或明显变动才说', frequency: 'daily', at: '09:00', weekday: 1, agent: '', enabled: true, origin: 'insight', evidence: '多次查内存和 SSD 价格', lastResult: '今天价格没变', lastResultAt: Date.now(), lastWorthTelling: false, lastWorthDoing: false, lastError: '' }] } : { version: 1, seeded: false, items: [] },
+    suggestions: { version: 1, items: [] },
   }
 }
 
@@ -97,6 +101,7 @@ assert.ok(text.includes('测试任务'), 'insight task rendered')
 assert.ok(text.includes('洞察'), 'insight badge rendered')
 assert.ok(text.includes('派活'), 'dispatch badge rendered')
 assert.ok(text.includes('派活结果摘要'), 'dispatch result rendered')
+assert.ok(!text.includes('查看：测试关注'), 'archived routine watch-check task hidden from task page')
 assert.ok(text.includes('任务档案'), 'dossier summary rendered')
 assert.ok(text.includes('【初衷】老板要做测试任务'), 'dossier origin rendered')
 assert.ok(text.includes('老板看画面是否合格'), 'dossier criteria rendered')
@@ -143,6 +148,28 @@ assert.ok(text.includes('game-build'), 'subagent rendered')
 assert.ok(text.includes('按规划执行开发'), 'subagent usedFor rendered')
 console.log('render ok (insight):', text.slice(0, 90).replace(/\s+/g, ' '))
 
+// 3b) watches tab: configuration/view page only (topic / where / condition / frequency / result)
+const watchesBtn = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '关注')
+assert.ok(watchesBtn, 'watches tab button exists')
+await act(async () => { watchesBtn.click() })
+await new Promise((r) => setTimeout(r, 40))
+text = document.getElementById('root').textContent
+assert.ok(text.includes('外部关注'), 'watches page heading rendered')
+assert.ok(text.includes('16GB 内存 / 1TB SSD 价格'), 'watch topic rendered')
+assert.ok(text.includes('去哪里看：京东 / 淘宝 / 闲鱼 搜索'), 'watch sources rendered')
+assert.ok(text.includes('什么情况值得说：低于 600 元或明显变动才说'), 'watch condition rendered')
+assert.ok(text.includes('每天 09:00'), 'watch frequency rendered')
+assert.ok(text.includes('首次洞察自动生成'), 'auto-generated origin badge rendered')
+assert.ok(text.includes('依据：多次查内存和 SSD 价格'), 'watch evidence rendered')
+assert.ok(text.includes('上次查看') && text.includes('今天价格没变'), 'last check result rendered')
+assert.ok(text.includes('新增关注') && text.includes('新增关注'), 'add watch button rendered')
+const addWatchBtn = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '新增关注')
+await act(async () => { addWatchBtn.click() })
+await new Promise((r) => setTimeout(r, 30))
+text = document.getElementById('root').textContent
+assert.ok(text.includes('保存关注') && text.includes('去哪里看'), 'watch add form rendered')
+console.log('render ok (watches):', text.slice(0, 90).replace(/\s+/g, ' '))
+
 // 4) triggers tab (no custom watch/social form anymore)
 const trigBtn = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '触发规则')
 assert.ok(trigBtn, 'triggers tab button exists')
@@ -170,6 +197,8 @@ await act(async () => { cfgBtn.click() })
 await new Promise((r) => setTimeout(r, 40))
 text = document.getElementById('root').textContent
 assert.ok(text.includes('模型 / LLM'), 'LLM card rendered')
+assert.ok(text.includes('主动建议 · 值得做的事'), 'proactive discovery settings card rendered')
+assert.ok(text.includes('多久找一次（小时，24=每天）'), 'discovery frequency setting rendered')
 assert.ok(text.includes('大总管会话 Session ID'), 'session card rendered')
 assert.ok(text.includes('跨设备同步'), 'sync card rendered (advanced)')
 assert.ok(text.includes('保存设置'), 'save button rendered')

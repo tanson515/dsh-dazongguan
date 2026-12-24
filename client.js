@@ -95,6 +95,11 @@ window.__ModuleLoader__.load({
       if (sc.type === 'daily') return T(`每天 ${sc.time}`, `daily ${sc.time}`)
       return ''
     }
+    function watchWhen(w) {
+      if (w.frequency === 'hourly') return T('约每小时（每次心跳）', '~hourly')
+      if (w.frequency === 'weekly') return T(`每${['', '周一', '周二', '周三', '周四', '周五', '周六', '周日'][w.weekday] || '周一'} ${w.at || '09:00'}`, `weekly ${w.at || '09:00'}`)
+      return T(`每天 ${w.at || '09:00'}`, `daily ${w.at || '09:00'}`)
+    }
 
     function Panel() {
       const [data, setData] = useState(null)
@@ -107,6 +112,7 @@ window.__ModuleLoader__.load({
       const [onboard, setOnboard] = useState(null)
       const [audit, setAudit] = useState(null)
       const [taskFold, setTaskFold] = useState({})
+      const [watchEdit, setWatchEdit] = useState(null)
 
       const getConn = () => { try { return ctxRef.get('connection') } catch { return undefined } }
       const rpc = async (endpoint, payload) => {
@@ -124,6 +130,7 @@ window.__ModuleLoader__.load({
         sessionId: s.channels.sessionId, newSessionCwd: s.channels.newSessionCwd,
         notifyWebhook: s.channels.notifyWebhook || '', imWebhook: s.channels.imWebhook || '',
         syncEnabled: s.sync.enabled, syncUrl: s.sync.url, syncUser: s.sync.user, syncToken: '', syncHasToken: !!s.sync.token, syncInterval: s.sync.intervalMinutes,
+        discoveryEnabled: !s.discovery || s.discovery.enabled !== false, discoveryHours: (s.discovery && s.discovery.hours) || 24,
       })
       const applyData = (v) => {
         setData(v)
@@ -178,6 +185,7 @@ window.__ModuleLoader__.load({
             llm: { enabled: !!form.llmEnabled, dailyBudget: Number(form.llmBudget) || 0 },
             channels: { sessionId: form.sessionId || '', notifyWebhook: form.notifyWebhook || '', imWebhook: form.imWebhook || '', newSessionCwd: form.newSessionCwd || '' },
             sync: { enabled: !!form.syncEnabled, url: form.syncUrl || '', user: form.syncUser || '', intervalMinutes: Number(form.syncInterval) || 5 },
+            discovery: { enabled: !!form.discoveryEnabled, hours: Number(form.discoveryHours) || 24 },
           }
           if (form.syncToken) patch.sync.token = form.syncToken
           const v = await rpc('settings.save', { patch })
@@ -222,7 +230,7 @@ window.__ModuleLoader__.load({
           notice ? h('div', { style: { ...S.err, marginTop: 6 } }, notice) : null)
       }
 
-      const s = data.settings; const st = data.state || {}; const tasks = data.tasks || []; const doss = data.dossiers || {}
+      const s = data.settings; const st = data.state || {}; const tasks = (data.tasks || []).filter((t) => !t.archived); const doss = data.dossiers || {}
       const job = data.ledger && data.ledger.job
       const jobPhase = job ? ({ summarize: T('逐会话摘要', 'Summarizing'), merge: T('归并工作项 + 提炼习惯', 'Merging'), habits: T('提炼习惯', 'Habits') }[job.phase] || job.phase) : ''
       const jobPct = job && job.total ? Math.min(100, Math.round((Number(job.done) || 0) / job.total * 100)) : 0
@@ -282,7 +290,8 @@ window.__ModuleLoader__.load({
                   h('div', { style: S.row },
                     h('span', { style: { fontWeight: 600 } }, tk.title),
                     tk.source === 'insight' ? h('span', { style: S.badge }, T('洞察', 'insight')) : null,
-                    tk.source === 'dispatch' ? h('span', { style: S.badge }, T('派活', 'dispatch')) : null),
+                    tk.source === 'dispatch' ? h('span', { style: S.badge }, T('派活', 'dispatch')) : null,
+                    tk.source === 'watch-check' ? h('span', { style: S.badge }, T('关注查看', 'watch')) : null),
                   tk.meshTaskId ? h('div', { style: S.meta }, tk.meshTaskId + (tk.continued ? ' · 续接原会话' : '')) : null,
                   dossierView(tk)),
                 h('td', { style: { ...tdStyle, whiteSpace: 'nowrap' } }, tk.agent || '—'),
@@ -397,6 +406,75 @@ window.__ModuleLoader__.load({
       // ── 触发规则 ──────────────────────────────────────────────────────────
       const triggers = data.triggers || []
       const lastRun = st.triggerLastRun || {}
+      // ── 外部关注（只配置/查看配置；到点查看会生成执行任务，不在这里混任务状态）────────
+      const watches = (data.watches && data.watches.items) || []
+      const startNewWatch = () => {
+        setNotice('')
+        setWatchEdit({ id: '', topic: '', sources: '', condition: '', frequency: 'daily', at: '09:00', weekday: 1, agent: '', enabled: true, origin: 'panel' })
+      }
+      const editWatch = (w) => setWatchEdit({ ...w })
+      const setW = (k, v) => setWatchEdit((prev) => (prev ? { ...prev, [k]: v } : prev))
+      const saveWatch = async () => {
+        if (!watchEdit) return
+        if (!String(watchEdit.topic || '').trim() || !String(watchEdit.sources || '').trim()) { setNotice(T('请填写「关注什么话题」和「去哪里看」', 'Topic and where-to-look are required')); return }
+        setBusy(true); setNotice('')
+        try { await rpc('watches.save', { watch: watchEdit }); await load(); setWatchEdit(null); setNotice(T('关注项已保存', 'Watch saved')) }
+        catch (e) { setNotice(String(e && e.message ? e.message : e)) } finally { setBusy(false) }
+      }
+      const toggleWatch = async (w) => {
+        try { await rpc('watches.save', { watch: { id: w.id, enabled: !w.enabled } }); await load() }
+        catch (e) { setNotice(String(e && e.message ? e.message : e)) }
+      }
+      const deleteWatch = (w) => {
+        let ok = true
+        try { ok = window.confirm(T(`删除关注「${w.topic}」？`, `Delete watch "${w.topic}"?`)) } catch { ok = true }
+        if (!ok) return
+        void (async () => {
+          try { await rpc('watches.remove', { id: w.id }); await load(); setNotice(T('关注项已删除', 'Watch deleted')) }
+          catch (e) { setNotice(String(e && e.message ? e.message : e)) }
+        })()
+      }
+      const wf = watchEdit
+      const watchesTab = h('div', null,
+        h('div', { style: S.card },
+          h('div', { style: S.row },
+            h('div', null,
+              h('div', { style: { fontSize: 15, fontWeight: 650 } }, T('外部关注', 'External watches')),
+              h('div', { style: { ...S.hint, marginTop: 2 } }, T('这里只配置和查看关注项：关注什么话题 / 去哪里看 / 什么情况值得说 / 多久看一次。到点会生成一条「查看」执行任务；真值得做的会转成正式任务或挂到已有任务。也可以直接在大总管会话里说，增删改都行。', 'Configure watched topics here. Due checks become execution tasks; actionable findings become formal tasks.'))),
+            h('button', { type: 'button', style: { ...S.btn, marginLeft: 'auto' }, disabled: busy, onClick: startNewWatch }, T('新增关注', 'Add watch'))),
+          h('div', { style: { ...S.hint, marginTop: 4 } }, T('首次行为洞察完成后，会自动从你的会话里配好初始关注（最多 3 条，标明自动生成）；之后随时可改。', 'First insight seeds up to 3 watches automatically.'))),
+        wf ? h('div', { style: S.card },
+          h('div', { style: S.h2 }, wf.id ? T('编辑关注', 'Edit watch') : T('新增关注', 'New watch')),
+          h('div', { style: S.grid },
+            h('div', { style: { ...S.field, minWidth: 240 } }, h('label', { style: S.label }, T('关注什么话题', 'Topic')), input(wf.topic, (v) => setW('topic', v), { placeholder: '例：16GB DDR5 内存 / 1TB SSD 价格' })),
+            h('div', { style: { ...S.field, minWidth: 240 } }, h('label', { style: S.label }, T('什么情况值得说', 'When to tell me')), input(wf.condition, (v) => setW('condition', v), { placeholder: '例：有新变化 / 低于 600 元' }))),
+          h('label', { style: S.label }, T('去哪里看（可多条：网址、RSS、站点+搜索词、GitHub 仓库；邮箱以后另配只读读信工具）', 'Where to look')),
+          h('textarea', { style: { ...S.input, width: '100%', height: 56, padding: '6px 9px', resize: 'vertical' }, value: wf.sources || '', onChange: (e) => setW('sources', e.target.value), placeholder: '例：京东 / 淘宝 / 闲鱼 搜索「DDR5 5600 16G」；或某个网址 / RSS' }),
+          h('div', { style: { ...S.grid, marginTop: 6 } },
+            h('div', { style: S.field }, h('label', { style: S.label }, T('多久看一次', 'Frequency')), h('select', { style: S.input, value: wf.frequency || 'daily', onChange: (e) => setW('frequency', e.target.value) }, h('option', { value: 'hourly' }, T('约每小时', 'Hourly')), h('option', { value: 'daily' }, T('每天', 'Daily')), h('option', { value: 'weekly' }, T('每周', 'Weekly')))),
+            (wf.frequency === 'weekly') ? h('div', { style: S.field }, h('label', { style: S.label }, T('星期几', 'Weekday')), h('select', { style: S.input, value: wf.weekday || 1, onChange: (e) => setW('weekday', Number(e.target.value)) }, [1, 2, 3, 4, 5, 6, 7].map((d) => h('option', { key: d, value: d }, T(['', '周一', '周二', '周三', '周四', '周五', '周六', '周日'][d], ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][d]))))) : null,
+            (wf.frequency || 'daily') !== 'hourly' ? h('div', { style: S.field }, h('label', { style: S.label }, T('几点看（约，跟随心跳）', 'Time')), input(wf.at || '09:00', (v) => setW('at', v), { placeholder: '09:00' })) : null,
+            h('div', { style: S.field }, h('label', { style: S.label }, T('谁去看（留空=大总管自己）', 'Who checks')), input(wf.agent || '', (v) => setW('agent', v), { placeholder: '大总管 / 某个 agent' }))),
+          h('div', { style: { ...S.row, marginTop: 8 } },
+            h('button', { type: 'button', style: S.btn, disabled: busy, onClick: () => { void saveWatch() } }, T('保存关注', 'Save watch')),
+            h('button', { type: 'button', style: S.btnGhost, onClick: () => { setWatchEdit(null); setNotice('') } }, T('取消', 'Cancel')))) : null,
+        watches.length ? watches.map((w) => h('div', { key: w.id, style: S.card },
+          h('div', { style: S.row },
+            h('span', { style: { fontWeight: 650, fontSize: 13.5 } }, w.topic),
+            h('span', { style: S.badge }, w.origin === 'insight' ? T('首次洞察自动生成', 'auto from insight') : T('关注项', 'watch')),
+            h('span', { style: { ...S.badge, color: w.enabled === false ? 'var(--dsw-alias-label-tertiary)' : '#1a9c62' } }, w.enabled === false ? T('已暂停', 'Paused') : T('启用中', 'On')),
+            h('span', { style: { ...S.hint, marginLeft: 'auto' } }, watchWhen(w))),
+          h('div', { style: { ...S.meta, whiteSpace: 'pre-wrap', marginTop: 4 } }, `去哪里看：${w.sources || '自行搜索 / 浏览器'}`),
+          h('div', { style: { ...S.meta, whiteSpace: 'pre-wrap' } }, `什么情况值得说：${w.condition || '有新变化才说'}`),
+          w.evidence ? h('div', { style: { ...S.meta, whiteSpace: 'pre-wrap' } }, `依据：${w.evidence}`) : null,
+          w.lastError ? h('div', { style: { ...S.meta, whiteSpace: 'pre-wrap', color: '#d9534f' } }, `上次查看失败：${w.lastError}`) : (w.lastResultAt ? h('div', { style: { ...S.meta, whiteSpace: 'pre-wrap' } }, `上次查看 ${fmtTime(w.lastResultAt)}：${w.lastResult || '—'}`) : h('div', { style: { ...S.meta } }, T('还没查看过', 'Not checked yet'))),
+          (w.lastResultAt && !w.lastError) ? h('div', { style: { ...S.meta, color: '#8a6d00' } }, w.lastWorthTelling ? T('标记：值得说', 'worth telling') : (w.lastWorthDoing ? T('标记：可能值得做', 'worth doing') : T('无值得说的变化', 'no notable change'))) : null,
+          h('div', { style: { ...S.row, marginTop: 6 } },
+            h('button', { type: 'button', style: { ...S.btnGhost, height: 24, fontSize: 12 }, onClick: () => { void toggleWatch(w) } }, w.enabled === false ? T('启用', 'Enable') : T('暂停', 'Pause')),
+            h('button', { type: 'button', style: { ...S.btnGhost, height: 24, fontSize: 12 }, onClick: () => editWatch(w) }, T('编辑', 'Edit')),
+            h('button', { type: 'button', style: { ...S.btnGhost, height: 24, fontSize: 12 }, onClick: () => deleteWatch(w) }, T('删除', 'Delete'))))) : h('div', { style: S.card }, h('div', { style: S.hint }, T('还没有关注项。可以直接在大总管会话里说「帮我盯着 XX」，或点上面的「新增关注」；首次行为洞察完成后也会自动从你的会话里配好最多 3 条。', 'No watches yet.'))),
+        notice ? h('div', { style: { ...S.ok, marginTop: 4 } }, notice) : null)
+
       const triggersTab = h('div', null,
         h('div', { style: S.card },
           h('div', { style: S.h2 }, T('触发规则', 'Triggers')),
@@ -435,6 +513,11 @@ window.__ModuleLoader__.load({
             field(T('每日 token 预算（0=无限）', 'Daily token budget (0=unlimited)'), input(form.llmBudget, (v) => set('llmBudget', v), { type: 'number' })),
             h('button', { style: S.btnGhost, disabled: busy, onClick: () => { void testLlm() } }, T('测试 LLM', 'Test LLM'))),
           h('div', { style: { ...S.hint, marginTop: 4 } }, `当前模型：${data.llm?.provider || '?'} / ${data.llm?.model || '?'}（默认用 DSH 默认模型）`)),
+        h('div', { style: S.card }, h('div', { style: S.h2 }, T('主动建议 · 值得做的事', 'Proactive suggestions · worth doing')),
+          h('div', { style: S.grid },
+            field(T('启用「值得做」评审', 'Enable worth-doing review'), h('input', { type: 'checkbox', checked: !!form.discoveryEnabled, onChange: (e) => set('discoveryEnabled', e.target.checked) })),
+            field(T('多久找一次（小时，24=每天）', 'Look every N hours (24 = daily)'), input(form.discoveryHours, (v) => set('discoveryHours', v), { type: 'number' }))),
+          h('div', { style: { ...S.hint, marginTop: 4 } }, T('默认每天一次。只先向您说「发现了什么值得做、为什么」，调研或动手要您同意后才开始。也可直接在大总管会话里改频率。', 'Default daily. Only tells you what and why first; research or action waits for your approval.'))),
         h('div', { style: S.card }, h('div', { style: S.h2 }, T('会话', 'Session')),
           h('div', { style: S.grid },
             field(T('大总管会话 Session ID', 'Owner session'), input(form.sessionId, (v) => set('sessionId', v), { placeholder: 'session-...' })),
@@ -471,8 +554,8 @@ window.__ModuleLoader__.load({
           h('span', { style: S.hint }, st.lastRunAt ? `上次运行 ${fmtTime(st.lastRunAt)}${st.lastRunSummary ? ' · ' + st.lastRunSummary : ''}` : T('还没跑过', 'Not run yet')),
           h('span', { style: S.hint }, `LLM 今日 ${st.llmTokensToday || 0} tokens`),
           job && job.status === 'running' ? h('span', { style: S.hint }, `行为洞察 ${job.done || 0}/${job.total || 0}`) : null),
-        h('div', { style: S.tabs }, tabBtn('tasks', T('任务', 'Tasks')), tabBtn('insight', T('行为洞察', 'Insight')), tabBtn('triggers', T('触发规则', 'Triggers')), tabBtn('logs', T('运行日志', 'Logs')), tabBtn('config', T('设置', 'Settings'))),
-        tab === 'tasks' ? tasksTab : tab === 'insight' ? insightTab : tab === 'triggers' ? triggersTab : tab === 'logs' ? logsTab : settingsTab)
+        h('div', { style: S.tabs }, tabBtn('tasks', T('任务', 'Tasks')), tabBtn('insight', T('行为洞察', 'Insight')), tabBtn('watches', T('关注', 'Watches')), tabBtn('triggers', T('触发规则', 'Triggers')), tabBtn('logs', T('运行日志', 'Logs')), tabBtn('config', T('设置', 'Settings'))),
+        tab === 'tasks' ? tasksTab : tab === 'insight' ? insightTab : tab === 'watches' ? watchesTab : tab === 'triggers' ? triggersTab : tab === 'logs' ? logsTab : settingsTab)
     }
 
     let ctxRef = null

@@ -7,6 +7,7 @@ import { createStore, defaultDataDir, sanitizeTrigger, localDateString } from '.
 import { createEngine } from './lib/engine.js'
 import { syncTasksFromLedger, buildAgentDirectory } from './lib/insight.js'
 import { hashId } from './lib/sources.js'
+import { watchFrequencyLabel } from './lib/watch.js'
 
 export const name = 'dazongguan'
 
@@ -51,7 +52,7 @@ export function apply(ctx, config = {}) {
         const hb = store.loadHabits()
         const habits = { updatedAt: hb.updatedAt || 0, habits: hb.habits || [] }
         const dossiers = store.loadDossiers()
-        return { settings, state, events: events.slice(0, 200), triggers, tasks, digests: digests.slice(0, 5), counts, llm: { provider: sel.provider, model: sel.model }, dataDir, running: engine.getRunning(), ledger, habits, dossiers }
+        return { settings, state, events: events.slice(0, 200), triggers, tasks, digests: digests.slice(0, 5), counts, llm: { provider: sel.provider, model: sel.model }, dataDir, running: engine.getRunning(), ledger, habits, dossiers, watches: store.loadWatches(), suggestions: store.loadSuggestions() }
       }
       case 'insight.setStatus': {
         const id = String(payload.id || '')
@@ -150,6 +151,14 @@ export function apply(ctx, config = {}) {
         return store.upsertTask(task)
       }
       case 'tasks.remove': { store.removeTask(String(payload.id || '')); return { ok: true } }
+      case 'watches.save': {
+        const w = payload.watch && typeof payload.watch === 'object' ? payload.watch : payload
+        return { watch: engine.proactive.saveWatch(w) }
+      }
+      case 'watches.remove': {
+        if (!payload.id) throw new Error('id 必填')
+        return { ok: engine.proactive.removeWatch(String(payload.id)) }
+      }
       case 'audit.list': return { items: store.loadAudit(Math.min(300, Number(payload.limit) || 100)) }
       case 'llm.test': {
         const r = await engine.llm.complete('用一句中文回复：大总管在线。', { maxTokens: 40 })
@@ -259,7 +268,7 @@ export function apply(ctx, config = {}) {
       output: textOut, timeoutMs: 5000, isConcurrencySafe: () => false,
       async execute(args = {}) {
         const a = args
-        const tasks = store.loadTasks()
+        const tasks = store.loadTasks().filter((t) => !t.archived)
         const doss = store.loadDossiers()
         if (a.action === 'list') {
           return { text: tasks.map((t) => `${t.id} [${t.status}] ${t.title} — ${doss[t.id] ? '已建档' : '未建档'}`).join('\n') || '任务看板是空的。' }
@@ -305,7 +314,7 @@ export function apply(ctx, config = {}) {
       output: textOut, timeoutMs: 5000, isConcurrencySafe: () => false,
       async execute(args = {}) {
         if (args.action === 'list') {
-          const list = store.loadTasks()
+          const list = store.loadTasks().filter((t) => !t.archived)
           if (!list.length) return { text: '任务看板是空的。' }
           return { text: list.map((t) => `${t.id} [${t.status}] ${t.title}${t.agent ? ` [${t.agent}]` : ''}${t.nextStep ? ` → ${t.nextStep}` : ''}${t.startedAt ? ` · 起 ${t.startedAt}` : ''}${t.nextAt ? ` · 节点 ${t.nextAt} ${t.nextNode || ''}` : ''}${t.due ? ` · 截止 ${t.due}` : ''}${t.resumeWhen ? ` · 恢复条件 ${t.resumeWhen}` : ''}`).join('\n') }
         }
@@ -429,6 +438,77 @@ export function apply(ctx, config = {}) {
       },
     },
     {
+      name: 'dazongguan_watch',
+      description: '管理「关注」清单（看外部世界：看什么话题、去哪里看、什么情况值得说、多久看一次）。action=list 查看；add/update 新增/修改（topic 关注什么必填；sources 去哪里看；condition 什么情况值得说；frequency hourly/daily/weekly；at HH:MM；weekday 1=周一…7=周日；agent 指定谁去看可空=大总管自己；enabled）；remove 删除；record 是大总管到点查看后回写结果（id、taskId、summary 看到了什么、worthTelling 是否值得告诉老板、worthDoing 是否可能值得做、relatedTaskIds）。老板说「帮我盯着/关注 XX」「别盯 XX 了」「把 XX 改成每天看」时用 add/update/remove。',
+      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'add', 'update', 'remove', 'record'] }, id: { type: 'string' }, topic: { type: 'string' }, sources: { type: 'string', description: '去哪里看：网站/站点/搜索词/账号/仓库等' }, condition: { type: 'string', description: '什么情况下值得告诉老板' }, frequency: { type: 'string', enum: ['hourly', 'daily', 'weekly'] }, at: { type: 'string', description: 'HH:MM，daily/weekly 用，默认 09:00' }, weekday: { type: 'number', description: 'weekly 用：1=周一 … 7=周日' }, agent: { type: 'string', description: '指定谁去看，留空=大总管自己' }, enabled: { type: 'boolean' }, taskId: { type: 'string', description: 'record 时：查看任务 id' }, summary: { type: 'string', description: 'record 时：这次看到什么（一两句）或失败原因' }, worthTelling: { type: 'boolean' }, worthDoing: { type: 'boolean' }, failed: { type: 'boolean', description: 'record 时：查不了/被登录挡住/打不开=true（不要编内容）' }, relatedTaskIds: { type: 'array', items: { type: 'string' } } }, required: ['action'], additionalProperties: false },
+      output: textOut, timeoutMs: 8000, isConcurrencySafe: () => false,
+      async execute(args = {}) {
+        try {
+          const p = engine.proactive
+          if (args.action === 'list') {
+            const st = p.listWatches()
+            if (!st.items.length) return { text: '关注清单是空的。（老板可在对话里说关注什么，或在插件「关注」页新增）' }
+            return { text: st.items.map((w) => `- ${w.id} [${w.enabled === false ? '暂停' : '启用'}]《${w.topic}》看哪里：${w.sources || '自行搜索'}；什么情况说：${w.condition || '有新变化才说'}；多久：${watchFrequencyLabel(w)}${w.lastResultAt ? `；上次（${new Date(w.lastResultAt).toLocaleString('zh-CN', { hour12: false })}）：${String(w.lastResult || '').slice(0, 160)}` : ''}`).join('\n') }
+          }
+          if (args.action === 'add') {
+            if (!args.topic || !args.sources) return { text: 'add 需要 topic（关注什么话题）和 sources（去哪里看）' }
+            const w = p.saveWatch({ ...args, origin: 'chat' })
+            return { text: `已添加关注 ${w.id}《${w.topic}》，${watchFrequencyLabel(w)}查看；可在「关注」页查看或修改。` }
+          }
+          if (args.action === 'update') {
+            if (!args.id) return { text: 'update 需要 id' }
+            const w = p.saveWatch(args)
+            return { text: `已更新关注 ${w.id}《${w.topic}》，${watchFrequencyLabel(w)}。` }
+          }
+          if (args.action === 'remove') {
+            if (!args.id) return { text: 'remove 需要 id' }
+            return { text: p.removeWatch(args.id) ? `已删除关注 ${args.id}` : '没有找到这个关注项' }
+          }
+          if (args.action === 'record') {
+            if (!args.id) return { text: 'record 需要关注项 id' }
+            const r = p.recordWatch(args)
+            if (r.failed) {
+              if (r.tellBoss) return { text: `该关注项已连续 ${r.failCount} 次查看失败（${r.watch.lastError}）。请在会话里如实告诉老板这个源暂时看不了，不要编内容；可在关注页改来源/条件。` }
+              return { text: `已记录查看失败（第 ${r.failCount} 次）；还没到两次，本轮不用打扰老板。` }
+            }
+            const wt = args.worthTelling === true
+            const wd = args.worthDoing === true
+            if (wt) return { text: '已回写关注项：本次有值得说的内容。请在本轮回复里直接告诉老板看到了什么并附来源链接；只读，不要编。' }
+            if (wd) return { text: '已回写关注项：本次发现可能值得做（已留在关注结果里）。每天一次的「值得做」评审会考虑；不要当场调研或动手。' }
+            return { text: '已回写关注项：本次无值得说/值得做的内容；查看任务已自动归档（不占任务页）。' }
+          }
+          return { text: '未知 action' }
+        } catch (e) { return { text: '关注操作失败：' + String(e?.message || e) } }
+      },
+    },
+    {
+      name: 'dazongguan_suggestions',
+      description: '管理插件主动筛出的「值得做」建议（每天最多正式提 1 条；只先告诉老板发现了什么、为什么）。action=list 看最近建议；respond 传老板的决定：{id, decision:"accept"|"reject", note?}；resume 是老板说「继续找值得做的事」时提前恢复被连续拒绝暂停 7 天的建议。只有老板明确说做/不做时才 accept/reject；accept 会把建议关联到原任务或转成正式任务。不要替老板决定。老板同意前绝不先调研、派活或动手（调研要花 token）。',
+      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'respond', 'resume'] }, id: { type: 'string' }, decision: { type: 'string', enum: ['accept', 'reject'] }, note: { type: 'string' } }, required: ['action'], additionalProperties: false },
+      output: textOut, timeoutMs: 5000, isConcurrencySafe: () => false,
+      async execute(args = {}) {
+        try {
+          const p = engine.proactive
+          if (args.action === 'list') {
+            const st = p.listSuggestions()
+            const items = (st.items || []).slice(-20).reverse()
+            if (!items.length) return { text: '还没有主动建议。' }
+            return { text: items.map((s) => `- ${s.id} [${s.status}]《${s.title}》为什么：${s.why || ''}${(s.relatedTaskIds || []).length ? '；关联：' + s.relatedTaskIds.join(',') : ''}${s.status === 'offered' ? '；等老板回做/不做' : ''}`).join('\n') }
+          }
+          if (args.action === 'respond') {
+            if (!args.id || !args.decision) return { text: 'respond 需要 id 和 decision（accept/reject）' }
+            const r = p.respondSuggestion({ id: args.id, decision: args.decision, note: args.note })
+            return { text: r.text || (r.ok ? '已处理' : '未处理') }
+          }
+          if (args.action === 'resume') {
+            p.resumeSuggestions()
+            return { text: '已恢复主动建议：取消连续拒绝的 7 天暂停；之后按设置的频率继续（默认每天一次）。' }
+          }
+          return { text: '未知 action' }
+        } catch (e) { return { text: '建议操作失败：' + String(e?.message || e) } }
+      },
+    },
+    {
       name: 'dazongguan_habits',
       description: '读取「行为洞察」提炼的用户习惯（用户习惯用哪个 agent / 子 agent 做什么类型的工作、身份安排、工作流程等）。大总管给建议或安排工作前先看这个。',
       parameters: { type: 'object', properties: { all: { type: 'boolean', description: '包含已失效的习惯（默认只给有效）' } }, additionalProperties: false },
@@ -443,7 +523,7 @@ export function apply(ctx, config = {}) {
     {
       name: 'dazongguan_prefs',
       description: '读取或修改大总管设置：兴趣词、每日上限、静默、LLM 预算、动作级别策略、默认动作、投递会话等。',
-      parameters: { type: 'object', properties: { interests: { type: 'array', items: { type: 'string' } }, intervalMinutes: { type: 'number' }, dailyLimit: { type: 'number' }, quietEnabled: { type: 'boolean' }, quietStart: { type: 'string' }, quietEnd: { type: 'string' }, analysisRange: { type: 'string', enum: ['all', '7d', '14d', '30d'] }, defaultAction: { type: 'string', enum: ['A0', 'A1', 'A2', 'A3', 'A4'] }, llmBudget: { type: 'number' }, sessionId: { type: 'string' }, levels: { type: 'object' }, enabled: { type: 'boolean' } }, additionalProperties: false },
+      parameters: { type: 'object', properties: { interests: { type: 'array', items: { type: 'string' } }, intervalMinutes: { type: 'number' }, dailyLimit: { type: 'number' }, quietEnabled: { type: 'boolean' }, quietStart: { type: 'string' }, quietEnd: { type: 'string' }, analysisRange: { type: 'string', enum: ['all', '7d', '14d', '30d'] }, defaultAction: { type: 'string', enum: ['A0', 'A1', 'A2', 'A3', 'A4'] }, llmBudget: { type: 'number' }, sessionId: { type: 'string' }, levels: { type: 'object' }, enabled: { type: 'boolean' }, discoveryEnabled: { type: 'boolean', description: '是否每天主动找「值得做」的事（只提建议，不先调研）' }, discoveryHours: { type: 'number', description: '多久找一次值得做的事（小时，默认 24）' } }, additionalProperties: false },
       output: textOut, timeoutMs: 5000, isConcurrencySafe: () => false,
       async execute(args = {}) {
         const patch = {}
@@ -454,8 +534,9 @@ export function apply(ctx, config = {}) {
         if (args.llmBudget !== undefined) patch.llm = { ...(patch.llm || {}), dailyBudget: Number(args.llmBudget) || 0 }
         if (args.sessionId !== undefined) patch.channels = { ...(patch.channels || {}), sessionId: args.sessionId }
         if (args.levels !== undefined) patch.levels = args.levels
+        if (args.discoveryEnabled !== undefined || args.discoveryHours !== undefined) patch.discovery = { ...(patch.discovery || {}), ...(args.discoveryEnabled !== undefined ? { enabled: !!args.discoveryEnabled } : {}), ...(args.discoveryHours !== undefined ? { hours: Number(args.discoveryHours) || 24 } : {}) }
         const s = Object.keys(patch).length ? store.saveSettings(patch) : store.loadSettings()
-        return { text: `当前设置：开启=${s.enabled}；间隔 ${s.intervalMinutes} 分钟；每日上限 ${s.dailyLimit || '无限'}；静默 ${s.quiet.enabled ? `${s.quiet.start}–${s.quiet.end}` : '关闭'}；分析范围 ${s.analysisRange}；默认动作 ${s.defaultAction}；LLM 预算 ${s.llm.dailyBudget || '无限'}；级别 ${JSON.stringify(s.levels)}；兴趣：${s.interests.join('、') || '无'}。` }
+        return { text: `当前设置：开启=${s.enabled}；间隔 ${s.intervalMinutes} 分钟；每日上限 ${s.dailyLimit || '无限'}；静默 ${s.quiet.enabled ? `${s.quiet.start}–${s.quiet.end}` : '关闭'}；分析范围 ${s.analysisRange}；默认动作 ${s.defaultAction}；LLM 预算 ${s.llm.dailyBudget || '无限'}；级别 ${JSON.stringify(s.levels)}；兴趣：${s.interests.join('、') || '无'}；找「值得做」：${s.discovery.enabled ? `每 ${s.discovery.hours} 小时` : '关闭'}（只提建议，调研/动手要老板同意）。` }
       },
     },
   ]

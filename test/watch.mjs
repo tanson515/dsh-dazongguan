@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createStore } from '../lib/store.js'
 import { createEngine } from '../lib/engine.js'
+import { sanitizeWatch, isWatchDue, watchFrequencyLabel, proposalSim } from '../lib/watch.js'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-patrol-'))
 const store = createStore(dir)
@@ -63,6 +64,76 @@ await ok('pending-session check does not throw without a session service', async
   const t = { id: 'E6', name: '会话卡在等确认', kind: 'task', params: { watch: 'pending' }, action: 'A0', level: 'L1', enabled: true }
   const r = await engine.runTrigger(t, { manual: true })
   assert.match(r.summary, /任务巡检/)
+})
+
+await ok('sanitizeWatch: defaults, validation and update keeps history', async () => {
+  const w = sanitizeWatch({ topic: ' 内存 SSD 价格 ', sources: ' 京东 / 淘宝 / 闲鱼 ', frequency: 'bad', at: '9:5', weekday: 99, origin: 'unknown' }, {})
+  assert.equal(w.topic, '内存 SSD 价格')
+  assert.equal(w.sources, '京东 / 淘宝 / 闲鱼')
+  assert.equal(w.frequency, 'daily')
+  assert.equal(w.at, '09:00')
+  assert.equal(w.weekday, 7)
+  assert.equal(w.origin, 'chat')
+  assert.equal(w.enabled, true)
+  assert.match(w.id, /^w:[a-f0-9]{10}$/)
+  assert.match(w.condition, /实质新变化/)
+
+  const saved = { ...w, createdAt: 1000, lastCheckedAt: 2000, lastQueuedAt: 3000, lastResult: '上次结果', lastResultAt: 2000, lastWorthTelling: true, lastWorthDoing: true, lastTaskId: 'task-x' }
+  const upd = sanitizeWatch({ id: w.id, enabled: false, topic: '内存 / SSD 价格' }, saved)
+  assert.equal(upd.id, w.id)
+  assert.equal(upd.enabled, false)
+  assert.equal(upd.topic, '内存 / SSD 价格')
+  assert.equal(upd.sources, saved.sources)
+  assert.equal(upd.frequency, saved.frequency)
+  assert.equal(upd.createdAt, 1000)
+  assert.equal(upd.lastCheckedAt, 2000)
+  assert.equal(upd.lastQueuedAt, 3000)
+  assert.equal(upd.lastResult, '上次结果')
+  assert.equal(upd.lastWorthTelling, true)
+  assert.equal(upd.lastWorthDoing, true)
+  assert.equal(upd.lastTaskId, 'task-x')
+})
+
+await ok('isWatchDue: daily at 09:00 only after schedule; queue/check prevents same-cycle duplicates', async () => {
+  const t = (h, m, day = 24) => new Date(2026, 11, day, h, m, 0, 0).getTime() // 本地时间；2026-12-24 周四
+  const w = sanitizeWatch({ topic: '内存价格', sources: '京东', frequency: 'daily', at: '09:00' }, {})
+  w.createdAt = t(10, 0)
+  assert.equal(watchFrequencyLabel(w), '每天 09:00')
+  assert.equal(isWatchDue(w, t(23, 0)), false, 'created after today schedule; next due tomorrow')
+  assert.equal(isWatchDue(w, t(8, 59, 25)), false, 'before tomorrow 09:00')
+  assert.equal(isWatchDue(w, t(9, 1, 25)), true, 'tomorrow schedule has passed')
+  w.lastQueuedAt = t(9, 1, 25)
+  assert.equal(isWatchDue(w, t(15, 0, 25)), false, 'already queued this cycle')
+  assert.equal(isWatchDue(w, t(9, 1, 26)), true, 'next day time arrives')
+  w.lastCheckedAt = t(9, 1, 26)
+  assert.equal(isWatchDue(w, t(10, 0, 26)), false, 'checked this cycle')
+  w.enabled = false
+  assert.equal(isWatchDue(w, t(9, 5, 27)), false, 'paused watch is not due')
+})
+
+await ok('isWatchDue: hourly (>=1h) and weekly (weekday) frequencies', async () => {
+  const t = (h, m, day = 24) => new Date(2026, 11, day, h, m, 0, 0).getTime()
+  const hw = sanitizeWatch({ topic: '价格', sources: '京东', frequency: 'hourly' }, {})
+  hw.createdAt = t(10, 0)
+  assert.equal(isWatchDue(hw, t(10, 55)), false)
+  assert.equal(isWatchDue(hw, t(11, 0)), true)
+  hw.lastQueuedAt = t(11, 0)
+  assert.equal(isWatchDue(hw, t(11, 30)), false)
+
+  // 周四(4) 09:00 每周
+  const ww = sanitizeWatch({ topic: 'H3 版本', sources: '官方仓库', frequency: 'weekly', weekday: 4, at: '09:00' }, {})
+  ww.createdAt = t(8, 0, 23) // 周三 08:00
+  assert.equal(watchFrequencyLabel(ww), '每周四 09:00')
+  assert.equal(isWatchDue(ww, t(9, 1, 24)), true, 'Thursday 09:00 is due')
+  ww.lastCheckedAt = t(9, 1, 24)
+  assert.equal(isWatchDue(ww, t(9, 1, 30)), false, 'next Thursday not yet')
+  assert.equal(isWatchDue(ww, t(9, 1, 31)), true, 'next Thursday due')
+})
+
+await ok('proposalSim flags near-duplicate suggestion titles', async () => {
+  assert.ok(proposalSim('整理内存与 SSD 比价清单', '整理内存和 SSD 比价清单') > 0.6)
+  assert.ok(proposalSim('整理内存比价清单', '跟进 get-money 交易异常重启') < 0.2)
+  assert.equal(proposalSim('', ''), 1)
 })
 
 fs.rmSync(dir, { recursive: true, force: true })

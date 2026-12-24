@@ -2,7 +2,7 @@
 
 ## 页面结构
 
-插件管理器 → 大总管，顶部标签：**任务** / **行为洞察** / **触发规则** / **运行日志** / **设置**。
+插件管理器 → 大总管，顶部标签：**任务** / **行为洞察** / **关注** / **触发规则** / **运行日志** / **设置**。
 
 ### 任务 · 项目进度表
 
@@ -20,12 +20,31 @@
 - **Agent 一览**：各 agent 的会话数、用途（usedFor）、角色/子 agent、项目列表、最近活动。
 - **洞察台账（工作项）**：需要推进 / 等待中 / 已完成（可归档）三组；每条有摘要、给老板的建议、下一步、会话数与更新时间。
 
+### 关注（外部世界配置与查看）
+
+- 独立页面，只做配置与查看配置（不显示任务负责人/状态/下一步，也不进任务页）：每条关注项写清 **关注什么话题 / 去哪里看 / 什么情况值得说 / 多久看一次**；支持新增、编辑、启用/暂停、删除（也可在大总管会话里说增删改）。
+- 字段：topic、sources（网址/RSS/站点+搜索词/GitHub 等纯文本）、condition（值得说的条件，默认有实质新变化）、frequency（hourly/daily/weekly，默认 daily，at 默认 09:00，weekday 1–7）、agent（可空=大总管）、enabled、origin（insight/chat/panel/manual）、evidence（依据）、lastCheckedAt/lastResult/lastResultAt/lastError。
+- 首次配置：第一次行为洞察成功后，从老板最近会话（userTexts）、活跃工作项、习惯里找“反复关注且可外部查看”的话题，自动生成最多 3 条初始关注（origin=insight，标「首次洞察自动生成」+ 依据），存入 watches.json；证据不足可 0 条；之后不重复自动生成（seeded）。
+- 到点查看：心跳（E2）时把到期关注项（isWatchDue：daily/weekly 看最近应查时刻是否晚于上次排队/查看；hourly ≥1 小时）生成轻量执行任务「查看：<话题>」（任务页 source=watch-check，给大总管或指定 agent），并在巡检提示里列出话题/来源/条件/上次结果。
+- 回写：大总管看完调用 dazongguan_watch action=record（summary、worthTelling、worthDoing、relatedTaskIds、failed）；写入关注项 last*；查看任务转 done，无事则 archived=true（任务页/提醒/档案检查都不再基于它），有事可留在任务页。查不到/被登录挡住时不编内容：record 传 failed:true，记 lastError 与 failCount；连续失败 2 次才在工具返回提示大总管当轮告诉老板这个源看不了（failedNotified 只提示一次，恢复成功后清零）。
+- 来源边界：关注项只读公开页/已授权页面；不做发帖、回复、下单、登录新账号。邮箱需另配只读读信工具（当前未接，不在插件里重新抓 IMAP）。
+
+### 主动建议（值得做）
+
+- 默认频率 settings.discovery.enabled=true、hours=24（每天一次；可 hourly/按小时改、停用；设置页或 dazongguan_prefs 对话修改）。tick 到点异步评审，不阻塞巡检。
+- 线索：未完成任务（尤其卡住/等太久/反复失败）、任务结果里留下的下一步、老板反复提的需求/习惯、外部关注结果（**若可优化/补充/参考现有未完成任务或正好满足它等的外部条件，优先考虑**，必须写 relatedTaskIds）。每轮最多 2 个候选；每天最多正式向老板提 1 条。
+- 证据 gate：LLM 输出须有 title/why/evidence（非空），按 proposalSim 去重（近 30 天已有建议、已有任务标题），relatedTaskIds 只保留真实存在任务。prompt 强调 5 条门槛：有据、与老板相关、可行动、不重复、有价值/时效；无证据丢弃。
+- 交付：E2 心跳把当天 1 条候选放在汇报末尾「💡 顺带一提」，prompt 明确只告诉老板“发现了什么值得做、为什么”，**不要先调研/调工具/派活/动手（调研花 token，等老板同意）**；候选状态 pending→offered（offeredAt/lastOfferedDate）。
+- 老板回应：通过 dazongguan_suggestions action=respond {id, decision}（accept/reject）。accept：若关联未完成原任务→把参考/建议追加到任务 notes 与任务档案 changes/sources，原 status 不变（paused 不自动解冻），后续按原 agent 原会话续接；无关联或关联任务已完成→创建正式任务 source=proactive status=doing；返回下一步指示。reject：status=rejected，同类 14 天内不再提（prompt 带最近 30 天建议 + 同题相似度去重）。不回应：3 天后自动 expired。连续拒绝 3 次：suggestions.json 的 rejectStreak 归零并设 pausedUntil=7 天后，期间不评审、不再提；老板说「继续找值得做的事」用 dazongguan_suggestions action=resume 可提前恢复。
+- 留痕：audit discovery_run/discovery_error/suggestion_offered/suggestion_responded/watch_checks_queued/watch_checked/watch_removed/watches_bootstrapped/watch_saved；suggestions.json 保留最近 100 条候选与状态。
+- 本轮未做：邮箱读信工具（当前大总管无读信工具，需另配只读工具）；连续多日「值得做」评估效果统计（先积累审计/建议记录）。
+
 ## 触发规则（内置 E2/E5/E6/E7/E9）
 
 | 规则 | 类型 | 默认间隔 | 作用 |
 | --- | --- | --- | --- |
-| E2 心跳巡检 | schedule | 60 分钟 | 唤醒大总管会话，由 agent 自己判断这一轮做点主动的事；对 doing 超 6 小时无新会话的任务附「⏳ 停滞提醒」（节流 6h，由 `state.stallRemindedAt` 记录） |
-| E5 行为洞察 | session | 360 分钟 | 增量扫会话 → 新结果/归档工作项/用户习惯/Agent 分工；有新结果发 `[大总管 · 新结果]`，有建档/时间节点缺口发任务调研请求 |
+| E2 心跳巡检 | schedule | 60 分钟 | 唤醒大总管会话，由 agent 自己判断这一轮做点主动的事；附带到期的「关注」查看项（生成轻量查看任务）与当天最多 1 条主动建议；对 doing 超 6 小时无新会话的任务附「⏳ 停滞提醒」（节流 6h，由 `state.stallRemindedAt` 记录） |
+| E5 行为洞察 | session | 360 分钟 | 增量扫会话 → 新结果/归档工作项/用户习惯/Agent 分工；有新结果发 `[大总管 · 新结果]`，有建档/时间节点缺口发任务调研请求；首次完成时自动生成最多 3 条初始「关注」 |
 | E6 会话卡在等确认 | task | 5 分钟 | 扫 DSH 会话 pendingInput 与 opencode 失败/未收尾会话；LLM 判为不值得的候选记住 24h 不重复问 |
 | E7 任务完成/失败 | task | 5 分钟 | 跟踪会话结束 + DSH 定时任务过期（「即将执行」倒计时预告预筛掉，不问 LLM） |
 | E9 任务看板巡检 | task | 5 分钟 | 到期/卡住（默认 3 天，用实际会话活动 recentAt 而非同步时间）提醒 + toast；跳过 done/paused |
@@ -59,6 +78,8 @@
 - `channels.sessionId` 大总管会话、`newSessionCwd`（优先工作区）、Webhook、`windowsToast`。
 - `sync.enabled/url/token/user/intervalMinutes`（自建同步端点，`scripts/sync-server.mjs`）。
 - `tasks.stallDays`（E9 卡住天数，默认 3）。
+- `discovery.enabled` / `discovery.hours`（主动建议「值得做」：默认开、24 小时一次，1–720 小时可配；设置页与 `dazongguan_prefs` 可改）。
+- 新增数据文件：`watches.json`（关注清单配置/状态）、`suggestions.json`（主动建议候选、状态、上次评审时间/上次正式提的日期）。
 
 已下线：IMAP/SMTP 邮件、RSS/HN 抓取、社交热搜/发帖、自定义 watch、A4 工具动作；相关界面与设置不再展示。
 
@@ -70,3 +91,4 @@
 - 2026-12-24（三轮审计 N36）：`ingest` 配额判断改为 `sentToday + added.length >= dailyLimit`（单批同样受限）；`runTrigger` 任务分支只投 `status=new && action=A1`，并把同 trigger 之前 `delivered!==true` 的事件合并重投（每批 ≤60）；`deliverBatch` 失败时摘要注明「投递失败（下轮重试）」；`runTaskBoardWatch` 先送达成功再重新读取任务写 `dueRemindedDate/stallRemindedAt`（失败下轮重试，无会话可按 toast 兜底）；E2 停滞提醒 `stallRemindedAt` 也改为送达成功后才写；`dossierPending` 跳过 `paused/done`；`runTaskBoardWatch` 等不再提前记状态。`createEngine` 新增 `runManual(triggerId)` 与 `running` 互斥（RPC `run` / `dazongguan_run` 走它；后台 30s tick 期间手动点返回「巡检正在进行中」）；`runTrigger` 的 `lastRunAt/lastRunSummary` 不再被「发现 0 条 / 无到期 / 未送达 / 投递失败」空任务扫描覆盖（`triggerLastRun` 仍逐触发更新）。`trackDispatchTasks` 遇 `mesh 404` 标 `meshMissing` 停止轮询并提示重派；归档旧 owner 会话前确认 `workspaceRegistry.archiveSession` 存在且只在成功后清 `previousOwnerSessions`（重新读最新 state 保存）。`client.js` 抽出 `formFromSettings`：保存用返回的 settings 重置表单、刷新按钮 `setForm(null)` 后重载、onboarding 完成也重置。数据：`settings.json.bak-n36` 后写回 sanitizeSettings 结果（只保留 `sources.session`）；`state.json.bak-n36` 后将 `lastRunAt/lastRunSummary` 校正为最近一次 E2/E5 真实记录（13:40:58 心跳巡检）。测试：engine 15（新增单批限额/投递失败重试/E9 送达才记账/暂停完成不催档案/runManual 互斥），render 新增刷新设置表单回归。重载后 13:51:31 tick 正常、无错误、lastRunAt 保持 13:40:58。
 - 2026-12-24（四轮审计 N37）：`llm.complete` 增加 `timeoutMs=180000`，给 `llm.stream` 传 `AbortSignal.timeout(timeoutMs)`，并对 `finish.reason.kind` 为 `aborted` 或 `error` 时抛错（原来只处理 error，aborted 会返回半截文本/卡死）；`deliverToSession` 的 `sc.commands.prompt` 路径用 `Promise.race` + 默认 60s 超时（原 20s；可用 `DAZONGGUAN_DELIVER_TIMEOUT_MS` 覆盖；只等消息入队/冷会话恢复，不等模型处理完成）后结束等待；`sc.prompt` 回退与 `createSessionAndPrompt` 的入队超时也统一为该值，避免整条巡检被一句入队永久锁住；`deliverOwnerBacklog` 循环每批 ≤30 条、最多 5 批、只投 `delivered!==true` 的 new/awaiting_confirm，并汇总一次审计（原来只投最旧的 30 条、且再次轮换会重发已投的）。测试：engine 16（LLM timeout 用 fake stream 验证 signal 与 aborted finish 抛错）、watch 4（commands.prompt 永不 resolve 时 30ms 测试超时、不锁死）。
 - 复盘（N37）：N33 初次大改自身带出的问题 = 归并保底重复 id、习惯过滤误伤/漏判（与宽松初版）、损坏备份按毫秒刷文件、轮换未补 backlog、结果消息无上限、paused+done 双份；均在 N35 补回。N36 的 9 条（单批限额、事件/提醒重发、手动并发、表单刷新、404、上次运行、暂停任务催档案等）以及 N37 的 3 条（LLM 无超时、投递无超时、积压只投 30 条）绝大多数是原有代码早就存在的遗漏，不是修复时新写的；归档误记自 12-22 4eb85ec 就有。根因：过去按“看到哪里改哪里”，只依赖主流程测试与事后审计，没有按失败/超时/上限/并发/状态来源/缓存/界面同步逐项过。已改为每轮对照清单 + 每修一处必补回归测试。
+- 2026-12-24（N39：外部关注与值得做）：按需求确认 N9 实现「关注」独立页（配置/查看配置；不与任务页面混淆）与主动建议。`lib/watch.js` 纯函数（sanitizeWatch/isWatchDue/watchFrequencyLabel/proposalSim）；`lib/proactive.js` 服务（关注 CRUD、到期排队为 watch-check 轻量执行任务、record 回写自动归档、首次 E5 从会话/工作项/习惯自动生成 ≤3 条关注、每日一次主动建议评审、每日最多 1 条 offer、accept 关联原任务 notes+dossier 或新建 source=proactive 任务、reject 留痕、3 天过期）；`store.js` 加 watches/suggestions 持久化与 discovery 设置；`engine.js` 接入 E2 提示、E5 首次引导、tick 异步评审；`index.js` 加 watches.save/remove RPC、`dazongguan_watch` / `dazongguan_suggestions` 工具、prefs 的 discovery 字段；`client.js` 加「关注」独立页（话题/去哪看/条件/频率/上次结果/增删改启停）与设置页「主动建议」卡；任务页隐藏 archived 查看任务。老板确认：到点查看=轻量执行任务（没事自动归档）；「值得做」先只提“发现什么/为什么”，同意后才调研或动手；频率默认每天可配。实测：重载后首次主动建议评审生成 2 条（devtunnel 复核、插件检查点）；手动跑 E5 自动生成 3 条初始关注（JEPA 进展、OpenAI skydive 同类项目、内存/SSD 价格），大总管会话已归组。测试：engine 21（新增到点查看自动归档/建议只接受有证据候选+offer 每日一次+接受关联任务档案）、watch 8（新增关注配置、daily/hourly/weekly 到期、标题去重）。
