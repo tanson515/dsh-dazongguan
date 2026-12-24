@@ -78,7 +78,7 @@ ok('overview ledger view keeps roster so Agent 一览 renders with real RPC shap
 })
 
 ok('N10 plain-language guide: conclusion/impact/action, examples, self-check, field rules', () => {
-  for (const k of ['先说结论', '对老板有什么影响', '要不要老板', '不要写成固定「项目管理报表」', '术语', '日志原文', '技术细节', '不要编', '正例', '反例', '发送前自检']) assert.ok(PLAIN_GUIDE.includes(k), 'guide missing: ' + k)
+  for (const k of ['先说结论', '对老板有什么影响', '要不要老板', '不要写成固定「项目管理报表」', '术语', '日志原文', '技术细节', '不要编', '优先于旧模板、旧习惯', '正例', '反例', '发送前自检']) assert.ok(PLAIN_GUIDE.includes(k), 'guide missing: ' + k)
   for (const k of ['写进界面的字也必须遵守', '任务标题', '下一步', '备注', '档案', '术语', '技术细节', '正例', '反例', '自检', '不编']) assert.ok(PLAIN_FIELD_GUIDE.includes(k), 'field guide missing: ' + k)
   assert.ok(PLAIN_ALL_GUIDE.includes(PLAIN_GUIDE) && PLAIN_ALL_GUIDE.includes(PLAIN_FIELD_GUIDE), 'combined guide includes both')
   const idxSrc = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8')
