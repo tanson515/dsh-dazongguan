@@ -111,6 +111,7 @@ await ok('applyHabitUpdates can add, update and retire habits (habits can change
   assert.equal(next.habits.find((h) => h.id === 'h:old').statement, '改用 DSH 做编程')
   assert.equal(next.habits.find((h) => h.id === 'h:gone').status, 'retired')
   assert.ok(next.history.some((x) => x.action === 'update') && next.history.some((x) => x.action === 'retire') && next.history.some((x) => x.action === 'add'))
+  assert.equal(next.history.find((x) => x.action === 'update' && x.id === 'h:old').statement, '用 opencode 做编程', 'update history keeps pre-change wording for audit')
 })
 
 await ok('updateHabits feeds previous habits to the LLM and saves the result', async () => {
@@ -203,6 +204,20 @@ await ok('roster: agents/subagents counts + habits injection text', async () => 
   assert.ok(!dir.includes('旧任务'))
   assert.ok(!dir.includes('查看：价格'), 'watch-check lightweight task not counted as busy/dispatch-owner task')
   assert.ok(dir.includes('【派活规则'))
+  // 任务归口的 cwd 规范必须与 groupKeyOf 一致：尾斜杠、空目录都能找回原会话候选
+  const dir2 = buildAgentDirectory({
+    roster,
+    items: [{ id: 'wi:g', groups: ['opencode::D:/x/proj'] }, { id: 'wi:n', groups: ['opencode::(no-cwd)'] }],
+    sessionMeta: {
+      'opencode:a': { agent: 'opencode', cwd: 'D:/x/proj/', title: '原会话甲', updatedAt: Date.now() },
+      'opencode:b': { agent: 'opencode', cwd: '', title: '原会话乙', updatedAt: Date.now() },
+    },
+  }, [
+    { id: 'task-o1', title: '归口测试1', status: 'doing', source: 'insight', agent: 'opencode/general', insightId: 'wi:g' },
+    { id: 'task-o2', title: '归口测试2', status: 'waiting', source: 'insight', agent: 'opencode', insightId: 'wi:n' },
+  ], Date.now())
+  assert.ok(dir2.includes('原会话甲'), 'trailing-slash cwd group matches session candidate')
+  assert.ok(dir2.includes('原会话乙'), 'empty cwd group matches (no-cwd) session candidate')
 })
 
 await ok('habits are long-term preferences, not task status (filter + LLM output drop + kind norm)', async () => {

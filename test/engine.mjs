@@ -124,6 +124,30 @@ await ok('daily limit is enforced within one batch (not only on the next run)', 
   const s2 = store.loadSettings(); s2.dailyLimit = 0; store.saveSettings(s2)
 })
 
+await ok('deny level neither calls LLM judge nor consumes daily quota; allowed next candidate still judges once', async () => {
+  const orig = store.loadSettings()
+  const st0 = store.loadState()
+  let judgeCalls = 0
+  fakeLlm = { async *stream() { judgeCalls += 1; yield { type: 'text-delta', text: '{"worth":true,"score":5,"reason":"ok"}' }; yield { type: 'finish', reason: { kind: 'stop' } } } }
+  try {
+    const s = store.loadSettings(); s.llm = { ...s.llm, enabled: true, provider: 'fake-p', model: 'fake-m' }; s.levels.L1 = 'deny'; s.dailyLimit = 2; store.saveSettings(s)
+    store.saveState({ ...store.loadState(), sentDate: localDateString(new Date()), sentCount: 0 })
+    const tDeny = { ...trigger, id: 'T-deny-judge', action: 'A1', level: 'L1' }
+    const d = await engine.ingest([cand('deny-judge-1', '被拒绝的候选')], tDeny, store.loadSettings(), { manual: true })
+    assert.equal(d[0].status, 'denied'); assert.equal(judgeCalls, 0, 'denied branch must not call LLM judge')
+    assert.equal(store.loadState().sentCount, 0, 'denied event does not use daily quota')
+    const s2 = store.loadSettings(); s2.levels.L1 = 'auto'; store.saveSettings(s2)
+    const a = await engine.ingest([cand('allow-judge-1', '允许的候选')], { ...tDeny, id: 'T-allow-judge' }, store.loadSettings(), { manual: true })
+    assert.equal(a[0].status, 'new'); assert.equal(judgeCalls, 1, 'allowed branch judges exactly once')
+    assert.equal(store.loadState().sentCount, 1)
+  } finally {
+    fakeLlm = null
+    store.saveSettings(orig)
+    store.saveState({ ...store.loadState(), sentDate: st0.sentDate, sentCount: st0.sentCount })
+    for (const e of store.loadEvents()) if (e.dedupeKey === 'deny-judge-1' || e.dedupeKey === 'allow-judge-1') store.removeEvent(e.id)
+  }
+})
+
 await ok('failed task-event delivery is retried next run (events are not lost)', async () => {
   const st0 = store.loadState()
   st0.trackedSessions = { 's-retry-1': { sessionId: 's-retry-1', title: '重试测试会话', startedAt: Date.now(), status: 'running' } }
@@ -477,6 +501,38 @@ await ok('discovery skips the LLM when the prompt input is unchanged (lossless) 
   }
 })
 
+await ok('discovery finishing during a notification does not overwrite concurrently notified suggestions', async () => {
+  const orig = store.loadSettings()
+  const sst = store.loadSuggestions()
+  sst.items = [{ id: 'sg:race-old', title: '并发通知中的旧建议', why: '旧', evidence: '旧证据', status: 'pending', createdAt: Date.now() - 1000, offeredAt: 0, notifiedAt: 0 }]
+  sst.lastRunAt = 0; sst.lastRunStatus = ''; sst.lastPromptHash = ''; sst.pausedUntil = 0; sst.rejectStreak = 0
+  store.saveSuggestions(sst)
+  const notifiedAt = Date.now() - 5000
+  fakeLlm = {
+    async *stream() {
+      // 模拟 LLM 思考期间，另一个 tick 的 flush 已把旧建议标成 offered/notified
+      const mid = store.loadSuggestions(); const old = mid.items.find((x) => x.id === 'sg:race-old')
+      old.status = 'offered'; old.offeredAt = notifiedAt; old.notifiedAt = notifiedAt; store.saveSuggestions(mid)
+      yield { type: 'text-delta', text: JSON.stringify({ title: '并发期间新发现的候选', why: '有新依据', evidence: '任务或关注项的证据', nextStep: '下一步', agent: '', relatedTaskIds: [], type: 'followup', confidence: 'medium' }) }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }
+  try {
+    const s = store.loadSettings(); s.llm = { ...s.llm, enabled: true, provider: 'fake-p', model: 'fake-m' }; s.discovery = { enabled: true, hours: 24, mode: 'ask' }; store.saveSettings(s)
+    const r = await engine.proactive.maybeRunDiscovery(Date.now(), { force: true })
+    assert.equal(r.ok, true); assert.equal(r.candidates, 1)
+    const out = store.loadSuggestions()
+    const old = out.items.find((x) => x.id === 'sg:race-old')
+    assert.equal(old.status, 'offered'); assert.equal(old.notifiedAt, notifiedAt, 'concurrent notification status preserved')
+    assert.ok(out.items.some((x) => x.title === '并发期间新发现的候选' && x.status === 'pending'))
+    assert.equal(out.lastRunStatus, 'ok'); assert.ok(out.lastPromptHash)
+  } finally {
+    fakeLlm = null
+    store.saveSettings(orig)
+    const s2 = store.loadSuggestions(); s2.items = []; s2.lastRunAt = 0; s2.lastRunStatus = ''; s2.lastPromptHash = ''; s2.lastSkippedUnchangedAt = 0; s2.pausedUntil = 0; s2.rejectStreak = 0; store.saveSuggestions(s2)
+  }
+})
+
 await ok('three consecutive rejections pause worth-doing for 7 days; no notifications while paused; resume clears pause', async () => {
   const s = store.loadSuggestions()
   const now = Date.now()
@@ -494,6 +550,12 @@ await ok('three consecutive rejections pause worth-doing for 7 days; no notifica
   assert.ok(s2.pausedUntil > now + 6 * 86400000)
   assert.equal(s2.rejectStreak, 0)
   assert.equal(engine.proactive.pendingForNotify(now).length, 0, 'no pending notification while paused')
+  // 暂停期间，过期清理仍必须执行（此前 flush 在暂停时提前 return，旧建议一直挂着）
+  s2.items.push({ id: 'sg:paused-old-offer', title: '暂停期间的过期建议', why: '测试', evidence: '测试', status: 'offered', createdAt: now - 4 * 86400000, offeredAt: now - 4 * 86400000, notifiedAt: now - 4 * 86400000 })
+  store.saveSuggestions(s2)
+  const flushPaused = await engine.flushSuggestionNotifications(now)
+  assert.equal(flushPaused.skipped, 'none')
+  assert.equal(store.loadSuggestions().items.find((x) => x.id === 'sg:paused-old-offer').status, 'expired')
   engine.proactive.resumeSuggestions()
   s2 = store.loadSuggestions()
   assert.equal(s2.pausedUntil, 0)
@@ -506,6 +568,82 @@ await ok('three consecutive rejections pause worth-doing for 7 days; no notifica
   assert.equal(s3.items.find((x) => x.id === 'sg:old-offer').status, 'expired')
   assert.ok(s3.items.find((x) => x.id === 'sg:old-offer').expiredAt > 0)
   s2.items = []; s2.lastRunAt = 0; s2.lastOfferedDate = ''; s2.pausedUntil = 0; s2.rejectStreak = 0; store.saveSuggestions(s2)
+})
+
+await ok('accepting a suggestion into a nearly full task note/dossier preserves the newly appended reference', async () => {
+  const origDoss = store.loadDossiers()
+  const oldNotes = '旧'.repeat(3990)
+  const oldChanges = '档'.repeat(3990)
+  store.upsertTask({ id: 'task-long-notes', title: '长备注任务', status: 'doing', source: 'agent', notes: oldNotes })
+  store.saveDossiers({ ...origDoss, 'task-long-notes': { taskId: 'task-long-notes', title: '长备注任务', origin: 'o', requirements: 'r', design: 'd', changes: oldChanges, criteria: [], sources: [], updatedAt: 1 } })
+  const s = store.loadSuggestions()
+  s.items = [{ id: 'sg:long-note', title: '给长备注任务补新参考', why: '补充新参考', evidence: '新证据XYZ', nextStep: '按新参考做', status: 'pending', createdAt: Date.now(), offeredAt: 0, relatedTaskIds: ['task-long-notes'] }]
+  store.saveSuggestions(s)
+  try {
+    const r = engine.proactive.respondSuggestion({ id: 'sg:long-note', decision: 'accept' })
+    assert.equal(r.ok, true); assert.equal(r.linked, true); assert.equal(r.taskId, 'task-long-notes')
+    const t = store.loadTasks().find((x) => x.id === 'task-long-notes')
+    assert.ok(t.notes.length <= 4000 && t.notes.endsWith('新证据XYZ') && t.notes.includes('主动建议已采纳'))
+    assert.ok(t.notes.startsWith('旧'))
+    const d = store.loadDossiers()['task-long-notes']
+    assert.ok(d.changes.length <= 4000 && d.changes.endsWith('新证据XYZ') && d.changes.includes('外部参考'))
+  } finally {
+    store.saveDossiers(origDoss)
+    store.removeTask('task-long-notes')
+    const s2 = store.loadSuggestions(); s2.items = []; store.saveSuggestions(s2)
+  }
+})
+
+await ok('owner backlog delivery commits task-report snapshot only after success (failed retry keeps changes)', async () => {
+  const prevReport = store.loadState().lastTaskReport || {}
+  const prevEvents = store.loadEvents()
+  const now = Date.now()
+  store.upsertTask({ id: 'task-backlog-snap', title: '积压回放快照测试', status: 'doing', source: 'agent' })
+  store.addEvent({ id: 'ev-backlog-snap', dedupeKey: 'backlog-snap', triggerId: 'E7', kind: 'task', title: '积压回放事件', summary: '测试', status: 'new', action: 'A1', createdAt: now, foundAt: now })
+  try {
+    failNextPrompt = true
+    const n1 = await engine.deliverOwnerBacklog('session-bound', now)
+    assert.equal(n1, 0)
+    assert.equal(store.loadEvent('ev-backlog-snap').delivered, undefined)
+    assert.ok(!('task-backlog-snap' in (store.loadState().lastTaskReport || {})), 'failed backlog does not consume snapshot')
+    failNextPrompt = false
+    const n2 = await engine.deliverOwnerBacklog('session-bound', now + 1000)
+    assert.ok(n2 >= 1)
+    assert.equal(store.loadEvent('ev-backlog-snap').delivered, true)
+    assert.ok('task-backlog-snap' in (store.loadState().lastTaskReport || {}), 'successful backlog commits snapshot')
+  } finally {
+    failNextPrompt = false
+    store.saveEvents(prevEvents)
+    store.removeTask('task-backlog-snap')
+    store.saveState({ ...store.loadState(), lastTaskReport: prevReport })
+  }
+})
+
+await ok('dispatch result notice keeps snapshot stamp stable: notified=true does not bump updatedAt (no false 🔄 next report)', async () => {
+  const prevReport = store.loadState().lastTaskReport || {}
+  const prevFetch = globalThis.fetch
+  const now = Date.now()
+  store.upsertTask({ id: 'task-dispatch-notify-t', title: '派活通知测试', status: 'doing', source: 'dispatch', agent: 'opencode', meshTaskId: 'mesh-notify-t', trackedDone: false, notified: false })
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('/tasks/mesh-notify-t')) return new Response(JSON.stringify({ taskId: 'mesh-notify-t', status: 'done', result: { text: '结果文本' } }), { status: 200, headers: { 'content-type': 'application/json' } })
+    throw new Error('unexpected fetch ' + url)
+  }
+  const p0 = calls.prompt.length
+  try {
+    const r = await engine.trackDispatchTasks(now)
+    assert.equal(r.checked, 1)
+    const t = store.loadTasks().find((x) => x.id === 'task-dispatch-notify-t')
+    assert.equal(t.status, 'done'); assert.equal(t.notified, true); assert.equal(t.resultSummary, '结果文本')
+    assert.equal(calls.prompt.length, p0 + 1)
+    assert.ok(calls.prompt[p0].content[0].text.includes('任务有结果了'))
+    const report = store.loadState().lastTaskReport || {}
+    const expected = `${t.status}|${t.updatedAt || 0}|${t.nextStep || ''}|${t.resultSummary || ''}|${t.error || ''}|${t.title || ''}`
+    assert.equal(report['task-dispatch-notify-t'], expected, 'committed snapshot matches task after internal notified mark')
+  } finally {
+    globalThis.fetch = prevFetch
+    store.removeTask('task-dispatch-notify-t')
+    store.saveState({ ...store.loadState(), lastTaskReport: prevReport })
+  }
 })
 
 await ok('task-board report changes are consumed only after successful delivery (failed E2 keeps 🆕 markers)', async () => {

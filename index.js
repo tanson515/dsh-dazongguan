@@ -474,7 +474,7 @@ export function apply(ctx, config = {}) {
             const wt = args.worthTelling === true
             const wd = args.worthDoing === true
             if (wt) return { text: '已回写关注项：本次有值得说的内容。请在本轮回复里直接告诉老板看到了什么并附来源链接；只读，不要编。' }
-            if (wd) return { text: '已回写关注项：本次发现可能值得做（已留在关注结果里）。每天一次的「值得做」评审会考虑；不要当场调研或动手。' }
+            if (wd) return { text: '已回写关注项：本次发现可能值得做（已留在关注结果里）。下一次「值得做」评审（默认每天一次，可配）会考虑；不要当场调研或动手。' }
             return { text: '已回写关注项：本次无值得说/值得做的内容；查看任务已自动归档（不占任务页）。' }
           }
           return { text: '未知 action' }
