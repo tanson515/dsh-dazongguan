@@ -150,7 +150,7 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_inbox',
-      description: '列出大总管的收件箱事件（默认未读+待确认）。可按状态、类型过滤。返回 id 供 ack/confirm 使用。',
+      description: '列表大总管的事件记录（未读+待确认；旧收件箱已下线，底层事件仅作去重/投递记录）。可按状态、类型过滤。返回 id 供 ack/confirm 使用。',
       parameters: { type: 'object', properties: { status: { type: 'string', enum: ['open', 'new', 'awaiting_confirm', 'all'], description: 'open=未读+待确认（默认）' }, kind: { type: 'string', description: 'mail/feed/hn/social/insight/task/watch' }, limit: { type: 'number', description: '默认 20，最大 50' } }, additionalProperties: false },
       output: textOut, timeoutMs: 5000, isConcurrencySafe: () => true,
       async execute(args = {}) {
@@ -160,13 +160,13 @@ export function apply(ctx, config = {}) {
         else if (status !== 'all') items = items.filter((x) => x.status === status)
         if (args.kind) items = items.filter((x) => x.kind === args.kind)
         items = items.slice(0, Math.min(50, Number(args.limit) || 20))
-        if (!items.length) return { text: '收件箱里没有符合条件的事件。' }
+        if (!items.length) return { text: '没有符合条件的事件记录。' }
         return { text: items.map((x) => `#${x.id} [${x.kind}/${x.status}] ${x.title} — ${x.source}${x.url ? `\n  ${x.url}` : ''}\n  ${(x.summary || '').slice(0, 160)}`).join('\n') }
       },
     },
     {
       name: 'dazongguan_ack',
-      description: '把一条大总管收件箱事件标记为已读/忽略/完成（read/dismissed/done），或恢复未读（new）。',
+      description: '把一条大总管事件记录标记为已读/忽略/完成（read/dismissed/done），或恢复未读（new）。',
       parameters: { type: 'object', properties: { id: { type: 'string' }, status: { type: 'string', enum: ['new', 'read', 'dismissed', 'done'] } }, required: ['id', 'status'], additionalProperties: false },
       output: textOut, timeoutMs: 5000, isConcurrencySafe: () => false,
       async execute(args = {}) {
@@ -176,7 +176,7 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_confirm',
-      description: '确认执行一条 awaiting_confirm 的事件（会按事件配置的动作投递会话 / 新建会话 / 通知等）。',
+      description: '确认执行一条 awaiting_confirm 的事件记录（会按事件配置的动作投递会话 / 新建会话 / 通知等）。',
       parameters: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'], additionalProperties: false },
       output: textOut, timeoutMs: 60000, isConcurrencySafe: () => false,
       async execute(args = {}) {
@@ -383,7 +383,7 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_watch',
-      description: '管理「关注」清单（看外部世界：看什么话题、去哪里看、什么情况值得说、多久看一次）。action=list 查看；add/update 新增/修改（topic 关注什么必填；sources 去哪里看；condition 什么情况值得说；frequency hourly/daily/weekly；at HH:MM；weekday 1=周一…7=周日；agent 指定谁去看可空=大总管自己；enabled）；remove 删除；record 是大总管到点查看后回写结果（id、taskId、summary 看到了什么、worthTelling 是否值得告诉老板、worthDoing 是否可能值得做、relatedTaskIds）。老板说「帮我盯着/关注 XX」「别盯 XX 了」「把 XX 改成每天看」时用 add/update/remove。',
+      description: '管理「关注」清单（看外部世界：看什么话题、去哪里看、什么情况值得说、多久看一次）。action=list 查看；add/update 新增/修改（topic 关注什么必填；sources 去哪里看；condition 什么情况值得说；frequency hourly/daily/weekly；at HH:MM；weekday 1=周一…7=周日；agent 建议谁去看（只提示大总管，不自动派活；可空=大总管自己）；enabled）；remove 删除；record 是大总管到点查看后回写结果（id、taskId、summary 看到了什么、worthTelling 是否值得告诉老板、worthDoing 是否可能值得做、relatedTaskIds）。老板说「帮我盯着/关注 XX」「别盯 XX 了」「把 XX 改成每天看」时用 add/update/remove。',
       parameters: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'add', 'update', 'remove', 'record'] }, id: { type: 'string' }, topic: { type: 'string' }, sources: { type: 'string', description: '去哪里看：网站/站点/搜索词/账号/仓库等' }, condition: { type: 'string', description: '什么情况下值得告诉老板' }, frequency: { type: 'string', enum: ['hourly', 'daily', 'weekly'] }, at: { type: 'string', description: 'HH:MM，daily/weekly 用，默认 09:00' }, weekday: { type: 'number', description: 'weekly 用：1=周一 … 7=周日' }, agent: { type: 'string', description: '指定谁去看，留空=大总管自己' }, enabled: { type: 'boolean' }, taskId: { type: 'string', description: 'record 时：查看任务 id' }, summary: { type: 'string', description: 'record 时：这次看到什么（一两句）或失败原因' }, worthTelling: { type: 'boolean' }, worthDoing: { type: 'boolean' }, failed: { type: 'boolean', description: 'record 时：查不了/被登录挡住/打不开=true（不要编内容）' }, relatedTaskIds: { type: 'array', items: { type: 'string' } } }, required: ['action'], additionalProperties: false },
       output: textOut, timeoutMs: 8000, isConcurrencySafe: () => false,
       async execute(args = {}) {
