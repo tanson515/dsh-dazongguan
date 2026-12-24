@@ -11,6 +11,12 @@ import { watchFrequencyLabel } from './lib/watch.js'
 
 export const name = 'dazongguan'
 
+// 面板用台账视图：字段少了会导致「Agent 一览」整块不显示；保留 roster 并只带面板需要的字段
+export function clientLedgerView(lg) {
+  const x = lg && typeof lg === 'object' ? lg : {}
+  return { generatedAt: x.generatedAt || 0, days: x.days || 7, items: x.items || [], sessionCount: x.sessionCount || 0, agents: x.agents || {}, roster: x.roster || null, errors: x.errors || {}, job: x.job || null }
+}
+
 export function apply(ctx, config = {}) {
   const dataDir = config?.dataDir || defaultDataDir()
   const store = createStore(dataDir)
@@ -34,8 +40,7 @@ export function apply(ctx, config = {}) {
         const triggers = store.loadTriggers()
         const tasks = store.loadTasks()
         const sel = engine.llm.resolveModel(store.loadSettings())
-        const lg = store.loadLedger()
-        const ledger = { generatedAt: lg.generatedAt || 0, days: lg.days || 7, items: lg.items || [], sessionCount: lg.sessionCount || 0, agents: lg.agents || {}, errors: lg.errors || {}, job: lg.job || null }
+        const ledger = clientLedgerView(store.loadLedger())
         const hb = store.loadHabits()
         const habits = { updatedAt: hb.updatedAt || 0, habits: hb.habits || [] }
         const dossiers = store.loadDossiers()
@@ -396,7 +401,7 @@ export function apply(ctx, config = {}) {
           }
           if (args.action === 'add') {
             if (!args.topic || !args.sources) return { text: 'add 需要 topic（关注什么话题）和 sources（去哪里看）' }
-            const w = p.saveWatch({ ...args, origin: 'chat' })
+            const w = p.saveWatch({ ...args, id: '', origin: 'chat' }) // add 永远新建；不带 id，避免把 id 与已有项冲突或误当更新
             return { text: `已添加关注 ${w.id}《${w.topic}》，${watchFrequencyLabel(w)}查看；可在「关注」页查看或修改。` }
           }
           if (args.action === 'update') {

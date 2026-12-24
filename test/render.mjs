@@ -20,9 +20,9 @@ assert.ok(def, 'client module loaded')
 
 const mod = def.factory((name) => { assert.equal(name, 'react'); return React })
 let Panel = null
-function makeCtx(dataFn) {
+function makeCtx(dataFn, failEndpoint = '') {
   return {
-    get(name) { return name === 'connection' ? { rpc: { call: async () => ({ ok: true, value: dataFn() }) } } : undefined },
+    get(name) { return name === 'connection' ? { rpc: { call: async (_path, _api, payload) => (payload?.endpoint === failEndpoint ? { ok: false, error: { message: 'simulated audit failure' } } : { ok: true, value: dataFn() }) } } : undefined },
     slots: { inject: (_slot, cb) => cb(), register: (opts, comp) => { if (opts.name === 'main' || opts.name === 'plugins.bundle.config') Panel = comp; return () => {} } },
   }
 }
@@ -249,5 +249,19 @@ await new Promise((r) => setTimeout(r, 80))
 assert.ok(budgetInput(), 'settings form refreshed from server after clicking refresh')
 console.log('render ok (settings refresh)')
 await act(async () => { root.unmount() })
+
+// 8) 运行日志加载失败要在日志页显示错误，而不是静默显示空白提示
+mod.apply(makeCtx(() => overview(true), 'audit.list'))
+root = createRoot(document.getElementById('root'))
+await act(async () => { root.render(React.createElement(Panel)) })
+await new Promise((r) => setTimeout(r, 80))
+const logsBtn3 = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '运行日志')
+assert.ok(logsBtn3, 'logs tab exists for failure path')
+await act(async () => { logsBtn3.click() })
+await new Promise((r) => setTimeout(r, 80))
+const logsError = document.getElementById('root').textContent
+assert.ok(logsError.includes('simulated audit failure'), 'audit load error is rendered in the logs tab')
+await act(async () => { root.unmount() })
+console.log('render ok (logs failure)')
 console.log('render smoke done')
 process.exit(0)

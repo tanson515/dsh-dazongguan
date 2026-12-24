@@ -136,5 +136,34 @@ await ok('proposalSim flags near-duplicate suggestion titles', async () => {
   assert.equal(proposalSim('', ''), 1)
 })
 
+await ok('watch config: fractional weekday rounds, updating a missing id errors instead of creating', async () => {
+  const w = sanitizeWatch({ topic: '测试', sources: '官网', weekday: 1.5 }, {})
+  assert.equal(w.weekday, 2)
+  assert.throws(() => engine.proactive.saveWatch({ id: 'w:not-found', topic: '测试', sources: '官网' }), /没有找到这个关注项/)
+})
+
+await ok('rollbackQueuedWatches restores fields of a reused unfinished check task after failed delivery', async () => {
+  const now = new Date(2026, 11, 24, 17, 0).getTime()
+  const prevW = store.loadWatches(); const prevT = store.loadTasks()
+  try {
+    const w = sanitizeWatch({ id: 'w:reuse-rollback', topic: '回滚测试关注', sources: '官网', frequency: 'daily', at: '09:00' }, {})
+    w.createdAt = now - 2 * 86400000; w.lastQueuedAt = 0; w.lastTaskId = ''
+    store.saveWatches({ version: 1, seeded: true, items: [w] })
+    const old = { id: 'task-watch-w:reuse-rollback-old', title: '旧查看任务', status: 'waiting', source: 'watch-check', watchId: w.id, agent: 'opencode', nextStep: '旧下一步', notes: '旧备注', createdAt: now - 86400000, updatedAt: now - 1000 }
+    store.saveTasks([old])
+    const q = engine.proactive.queueDueWatches(now)
+    assert.equal(q.length, 1); assert.equal(q[0].reused, true)
+    let cur = store.loadTasks().find((t) => t.id === old.id)
+    assert.equal(cur.status, 'doing'); assert.ok(cur.notes.includes('去哪看'))
+    engine.proactive.rollbackQueuedWatches(q)
+    cur = store.loadTasks().find((t) => t.id === old.id)
+    assert.equal(cur.status, 'waiting'); assert.equal(cur.title, old.title); assert.equal(cur.agent, 'opencode'); assert.equal(cur.nextStep, '旧下一步'); assert.equal(cur.notes, '旧备注'); assert.equal(cur.updatedAt, old.updatedAt)
+    const afterW = store.loadWatches().items.find((x) => x.id === w.id)
+    assert.equal(afterW.lastQueuedAt, 0); assert.equal(afterW.lastTaskId, '')
+  } finally {
+    store.saveTasks(prevT); store.saveWatches(prevW)
+  }
+})
+
 fs.rmSync(dir, { recursive: true, force: true })
 console.log(`\n${passed} watch checks passed`)

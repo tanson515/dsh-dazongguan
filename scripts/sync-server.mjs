@@ -38,10 +38,19 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(readUser(user))); return
   }
   if (url.pathname === '/push' && req.method === 'POST') {
-    let body = ''
-    req.on('data', (c) => { body += c; if (body.length > 5 * 1024 * 1024) { req.destroy() } })
+    // 必须按 Buffer 累积再解码：如果把每个 chunk 单独转字符串，中文多字节字符跨 chunk 会被替换成乱码
+    const chunks = []
+    let size = 0
+    let tooBig = false
+    req.on('data', (c) => {
+      if (tooBig) return
+      size += c.length
+      if (size > 5 * 1024 * 1024) { tooBig = true; req.destroy(); return }
+      chunks.push(c)
+    })
     req.on('end', () => {
-      try { const data = JSON.parse(body || '{}'); data.user = user; data.at = Date.now(); writeUser(user, data); res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: true })) }
+      if (tooBig) return
+      try { const data = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); data.user = user; data.at = Date.now(); writeUser(user, data); res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: true })) }
       catch (e) { res.writeHead(400, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: String(e?.message || e) })) }
     })
     return

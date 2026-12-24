@@ -18,7 +18,7 @@
 - 顶部：运行行为洞察（手动）、洞察范围（7d / 14d / 30d / 全部；改后后台重跑）、进度条、出错提示。
 - **用户习惯**：按 1、2、3… 编号排列；每条先写清习惯正文，下面标注类别（Agent 分工 / 子 Agent 分工 / 工作流程 / 身份安排 / 工作内容）、置信度、最近确认时间，以及依据。长期有效，停用（retired）不显示。
 - **Agent 一览**：各 agent 的会话数、用途（usedFor）、角色/子 agent、项目列表、最近活动。
-- **洞察台账（工作项）**：需要推进 / 等待中 / 已完成（可归档）三组；每条有摘要、给老板的建议、下一步、会话数与更新时间。
+- **洞察台账（工作项）**：按看板状态分四组——在跑/待办（需要推进）、等待中/待你验收、已暂停（等条件/等硬件/等结果）、已完成（可归档）；每条有摘要、给老板的建议、下一步、会话数与更新时间。归档入口在任务页（任务归档后，该任务关联的台账项不再进入 E5 汇报汇总，洞察页仍可看历史工作项）。
 
 ### 关注（外部世界配置与查看）
 
@@ -109,3 +109,4 @@
 - 2026-12-24（N44：页面与功能对齐，老板「全部修复」）：任务页补 notes 摘要、来源徽标（含 source=proactive 主动建议）与已完成任务归档（单条 RPC tasks.archive / 工具 archive，表头批量归档全部已完成）；触发规则页每条间隔规则可直接编辑分钟数（回车/失焦保存），不再依赖假设置；设置页新增任务巡检 stallDays、最近 6 条主动建议（状态/理由/时间、offered 采纳/不做、连续拒绝暂停显示与恢复按钮）、移除失效 Webhook 输入；同步/关注页/谁去看等文案与真实行为对齐。清理旧设置 intervalMinutes/dailyLimit/quiet/interests/defaultAction/channels.inbox 及相关引擎逻辑（inQuietHours、sentDate/sentCount 配额），删 digests 存储、overview 旧 events/counts/digests 负载、旧面板 RPC、TASK_COLS；旧 Webhook 仅保留底层 A3 兼容。测试：smoke 6、engine 26、insight 16、watch 8、render 加新页面断言，9 套全绿。
 
 - 2026-12-24（N45：N44 上线后复查）：归档 done 任务进一步从 E2 停滞提醒（engine 过滤 !archived）与 Agent 忙闲/任务归口（insight 过滤 !archived）排除；设置页「任务巡检」明确 stallDays 只控制 E9、E2 停滞提醒固定 6 小时；设置页最近建议对 accepted+auto 且未反悔项显示「不做（已自动采纳）」；任务备注超 320 字显示头尾（title 带全文）；批量归档失败先刷新；saveSettings 合并 tasks 嵌套；设置页补「Windows 通知弹窗」开关（实际生效，DETAIL 已更正）；删除废弃的 stale expire 调用。测试 engine 27、insight 16、smoke 6、watch 8 等 9 套全绿。
+- 2026-12-24（N46：循环审查第 1 轮）：修复独立审计与自审确认的问题——行为洞察同步不再覆盖任务 notes（新建时初始化），title/agent 加派生基线保留人工编辑；overview 补回 ledger.roster 恢复 Agent 一览；运行日志加载失败显示错误并清旧审计；洞察汇总排除归档任务及台账项、新结果跳过归档；派活终态通知失败重试不再刷新 updatedAt/不拉归档派活任务；关注复用旧任务失败回滚恢复仍等于本轮写入的字段；关注更新不存在 id 报错且 add 不带 id、weekday 取整；同步失败用 lastSyncAttemptAt 节流，sync-server 按 Buffer 累积避免中文 chunk 乱码；行为洞察运行中改范围用 restart 标记/不提前写 ledger.days，旧循环重读最新状态并重建队列避免覆盖/漏读。测试 smoke 7、engine 28、insight 19、watch 10、session-flow 5，其余 sync/client-smoke/mesh/render 全绿。

@@ -149,7 +149,7 @@ window.__ModuleLoader__.load({
         const t = setInterval(() => { void load() }, 3000)
         return () => clearInterval(t)
       }, [jobStatus, load])
-      const loadAudit = async () => { try { const a = await rpc('audit.list', { limit: 80 }); setAudit(a.items) } catch (e) { setNotice(String(e && e.message ? e.message : e)) } }
+      const loadAudit = async () => { setNotice(''); try { const a = await rpc('audit.list', { limit: 80 }); setAudit(a.items) } catch (e) { setAudit(null); setNotice(String(e && e.message ? e.message : e)) } }
       useEffect(() => { if (tab === 'logs' && !audit) { void loadAudit() } }, [tab])
 
       const run = async (triggerId) => {
@@ -546,9 +546,10 @@ window.__ModuleLoader__.load({
           job && job.status === 'error' ? h('div', { style: { ...S.err, marginTop: 4 } }, `行为洞察出错：${job.error || ''}`) : null),
         h('div', { style: S.card }, h('div', { style: S.row }, h('span', { style: { ...S.h2, margin: 0 } }, T('最近审计', 'Recent audit')),
           h('button', { style: { ...S.btnGhost, height: 24, fontSize: 12, marginLeft: 'auto' }, onClick: () => { void loadAudit() } }, T('刷新', 'Refresh'))),
-          (audit && audit.length) ? audit.map((a, i) => h('div', { key: i, style: { ...S.hint, padding: '2px 0' } }, `${fmtTime(a.ts)} · ${a.type}${a.triggerId ? ` · ${a.triggerId}` : ''}${a.title ? ` · ${a.title}` : ''}${a.summary ? ` · ${a.summary}` : ''}${a.error ? ` · ${a.error}` : ''}${a.reason ? ` · ${a.reason}` : ''}`)) : h('div', { style: S.hint }, T('点「刷新」加载最近审计', 'Click refresh to load recent audit'))))
+          (audit && audit.length) ? audit.map((a, i) => h('div', { key: i, style: { ...S.hint, padding: '2px 0' } }, `${fmtTime(a.ts)} · ${a.type}${a.triggerId ? ` · ${a.triggerId}` : ''}${a.title ? ` · ${a.title}` : ''}${a.summary ? ` · ${a.summary}` : ''}${a.error ? ` · ${a.error}` : ''}${a.reason ? ` · ${a.reason}` : ''}`)) : h('div', { style: S.hint }, T('点「刷新」加载最近审计', 'Click refresh to load recent audit'))),
+        notice ? h('div', { style: { ...S.err, marginTop: 4 } }, notice) : null)
 
-      // ── 设置 ──────────────────────────────────────────────────────────────
+       // ── 设置 ──────────────────────────────────────────────────────────────
       const sgState = data.suggestions || {}
       const sgRecent = [...(sgState.items || [])].reverse().slice(0, 6)
       const sgPaused = Number(sgState.pausedUntil || 0) > Date.now()

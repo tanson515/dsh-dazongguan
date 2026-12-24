@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createStore } from '../lib/store.js'
-import { readDshSessions, groupSessions, groupKeyOf, summarizeSessions, mergeWorkItems, updateHabits, applyHabitUpdates, parseJsonObjects, sessionFingerprint, habitsBrief, rangeDays, syncTasksFromLedger, isTaskLikeHabit, isOwnerSession, rosterStats, buildRoster, buildHabitsInjection, buildAgentDirectory } from '../lib/insight.js'
+import { readDshSessions, groupSessions, groupKeyOf, summarizeSessions, mergeWorkItems, updateHabits, applyHabitUpdates, parseJsonObjects, sessionFingerprint, habitsBrief, rangeDays, syncTasksFromLedger, isTaskLikeHabit, isOwnerSession, rosterStats, buildRoster, buildHabitsInjection, buildAgentDirectory, insightJobRestartNeeded, freshInsightJobFor, insightSummaryLists } from '../lib/insight.js'
 
 let passed = 0
 async function ok(name, fn) { try { await fn(); passed += 1; console.log('ok -', name) } catch (e) { console.error('FAIL -', name, '\n ', e.message); process.exitCode = 1 } }
@@ -166,6 +166,56 @@ await ok('syncTasksFromLedger upserts insight tasks (continue→doing, done→do
   assert.equal(r3.tasks.filter((t) => t.source === 'insight').length, 1)
   assert.equal(r3.tasks.find((t) => t.insightId === 'wi:ccc').status, 'waiting')
   assert.ok(r3.tasks.find((t) => t.id === 'task-user'))
+})
+
+await ok('syncTasksFromLedger preserves manual notes/title/agent and only syncs untouched derived values', async () => {
+  const ledger = { items: [{ id: 'wi:keep', title: '新版工作项标题', status: 'continue', summary: '新版摘要', agents: ['hermes'], roles: [], nextSteps: ['新下一步'] }] }
+  const base = [{ id: 'task-keep', title: '旧派生标题', status: 'doing', source: 'insight', insightId: 'wi:keep', agent: 'opencode · game-build', notes: '人工备注 + 采纳建议新参考XYZ', insightTitle: '旧派生标题', insightAgent: 'opencode · game-build', createdAt: 1, updatedAt: 1 }]
+  const r = syncTasksFromLedger(base, ledger, 5000)
+  const t = r.tasks[0]
+  assert.equal(t.title, '新版工作项标题', 'untouched derived title follows ledger')
+  assert.equal(t.agent, 'hermes', 'untouched derived agent follows ledger')
+  assert.equal(t.notes, '人工备注 + 采纳建议新参考XYZ', 'task notes are never overwritten by insight summary')
+  assert.equal(t.insightTitle, '新版工作项标题'); assert.equal(t.insightAgent, 'hermes')
+
+  const manual = [{ ...base[0], title: '老板手工改的标题', agent: 'dsh', notes: '手工备注', insightTitle: '旧派生标题', insightAgent: 'opencode · game-build' }]
+  const r2 = syncTasksFromLedger(manual, ledger, 6000)
+  assert.equal(r2.tasks[0].title, '老板手工改的标题', 'manually edited title is preserved')
+  assert.equal(r2.tasks[0].agent, 'dsh', 'manually edited agent is preserved')
+  assert.equal(r2.tasks[0].notes, '手工备注')
+
+  // 旧任务没有派生基线：首次同步把已有值视为人工权威，不用 LLM 摘要覆盖 notes
+  const legacy = [{ id: 'task-legacy', title: '旧标题', status: 'doing', source: 'insight', insightId: 'wi:keep', agent: 'opencode', notes: '旧手工备注' }]
+  const r3 = syncTasksFromLedger(legacy, ledger, 7000)
+  assert.equal(r3.tasks[0].title, '旧标题'); assert.equal(r3.tasks[0].agent, 'opencode'); assert.equal(r3.tasks[0].notes, '旧手工备注')
+  assert.equal(r3.tasks[0].insightTitle, '新版工作项标题'); assert.equal(r3.tasks[0].insightAgent, 'hermes')
+})
+
+await ok('insightJobRestartNeeded detects range changes and restart marks; fresh job resets queue', () => {
+  assert.equal(insightJobRestartNeeded({ status: 'running', days: 7 }, 7), false)
+  assert.equal(insightJobRestartNeeded({ status: 'running', days: 7 }, 14), true)
+  assert.equal(insightJobRestartNeeded({ status: 'running', days: 7, restartDays: 7 }, 7), true)
+  const j = freshInsightJobFor([{ key: 'a' }, { key: 'b' }], 14, 123)
+  assert.equal(j.days, 14); assert.equal(j.total, 2); assert.equal(j.done, 0); assert.deepEqual(j.queue, ['a', 'b']); assert.equal(j.startedAt, 123)
+})
+
+await ok('insightSummaryLists excludes archived tasks and their ledger items from summary buckets', () => {
+  const items = [
+    { id: 'wi:arch-done', title: '已归档完成项', status: 'done' },
+    { id: 'wi:arch-active', title: '已归档仍doing项', status: 'continue' },
+    { id: 'wi:linked-wait', title: '看板等待项', status: 'continue' },
+    { id: 'wi:plain-done', title: '纯台账完成项', status: 'done' },
+  ]
+  const tasks = [
+    { insightId: 'wi:arch-done', status: 'done', archived: true },
+    { insightId: 'wi:arch-active', status: 'doing', archived: true },
+    { insightId: 'wi:linked-wait', status: 'waiting' },
+  ]
+  const r = insightSummaryLists(items, tasks)
+  assert.deepEqual(r.cont.map((x) => x.id), [], 'archived doing item excluded')
+  assert.deepEqual(r.wait.map((x) => x.id), ['wi:linked-wait'])
+  assert.deepEqual(r.done.map((x) => x.id), ['wi:plain-done'])
+  assert.deepEqual(r.pausedList, [])
 })
 
 await ok('isOwnerSession excludes 大总管 owner/notification sessions from insight', async () => {

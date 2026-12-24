@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import http from 'node:http'
 import { createStore, sanitizeTrigger } from '../lib/store.js'
 import { createSync } from '../lib/sync.js'
 
@@ -45,7 +46,24 @@ try {
   let failed = false
   try { await createSync({ store: B }).syncNow(B.loadSettings()) } catch { failed = true }
   assert.equal(failed, true, 'bad token rejected')
+  assert.ok(B.loadState().lastSyncAttemptAt > 0, 'failed sync records attempt time so tick backs off')
   console.log('sync ok: task+trigger+profile synced; bad token rejected')
+
+  // 中文多字节字符恰好跨 HTTP chunk 时，服务端不能把 JSON 字符串解成乱码
+  const payload = Buffer.from(JSON.stringify({ version: 1, user: 'alice', triggers: [], tasks: [{ id: 'task-split', title: '中文分片标题测试', status: 'todo' }], profile: {} }), 'utf8')
+  const splitAt = payload.indexOf(Buffer.from('中', 'utf8')) + 1
+  const reqJson = (method, pathname, chunks) => new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, path: pathname, method, headers: { 'content-type': 'application/json', authorization: 'Bearer tok-alice', 'x-dazongguan-user': 'alice' } }, (res) => {
+      const bufs = []; res.on('data', (c) => bufs.push(c)); res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(bufs).toString('utf8') }))
+    })
+    req.on('error', reject)
+    for (const c of chunks) req.write(c)
+    req.end()
+  })
+  const pushed = await reqJson('POST', '/push', [payload.subarray(0, splitAt), payload.subarray(splitAt)])
+  assert.equal(pushed.status, 200)
+  const pulled = await reqJson('GET', '/pull', [])
+  assert.equal(JSON.parse(pulled.body).tasks[0].title, '中文分片标题测试', 'multibyte characters survive chunk boundaries')
 } finally {
   server.kill()
   await new Promise((r) => setTimeout(r, 300))

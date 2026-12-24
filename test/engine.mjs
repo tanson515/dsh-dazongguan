@@ -642,6 +642,39 @@ await ok('task-board report changes are consumed only after successful delivery 
   }
 })
 
+await ok('dispatch notify failure retry keeps updatedAt stable; archived dispatch tasks are not polled', async () => {
+  const prevReport = store.loadState().lastTaskReport || {}
+  const prevFetch = globalThis.fetch
+  const now = Date.now() + 10 * 60000
+  const fetched = []
+  store.upsertTask({ id: 'task-dispatch-fail-t', title: '派活通知失败重试测试', status: 'doing', source: 'dispatch', agent: 'opencode', meshTaskId: 'mesh-fail-t', trackedDone: false, notified: false })
+  store.upsertTask({ id: 'task-dispatch-arch-t', title: '已归档派活任务', status: 'done', source: 'dispatch', agent: 'opencode', meshTaskId: 'mesh-arch-t', archived: true, trackedDone: false, notified: false })
+  globalThis.fetch = async (url) => {
+    fetched.push(String(url))
+    if (String(url).includes('/tasks/mesh-fail-t')) return new Response(JSON.stringify({ taskId: 'mesh-fail-t', status: 'done', result: { text: '失败重试结果' } }), { status: 200, headers: { 'content-type': 'application/json' } })
+    throw new Error('unexpected mesh fetch ' + url)
+  }
+  try {
+    failNextPrompt = true
+    const r1 = await engine.trackDispatchTasks(now)
+    assert.equal(r1.checked, 1, 'archived dispatch task excluded')
+    let t = store.loadTasks().find((x) => x.id === 'task-dispatch-fail-t')
+    assert.equal(t.trackedDone, true); assert.equal(t.notified, false)
+    const u1 = t.updatedAt
+    failNextPrompt = true
+    const r2 = await engine.trackDispatchTasks(now + 61000)
+    t = store.loadTasks().find((x) => x.id === 'task-dispatch-fail-t')
+    assert.equal(r2.changed, 0, 'terminal retry with no new info does not upsert')
+    assert.equal(t.updatedAt, u1, 'retry does not bump task updatedAt')
+    assert.ok(!fetched.some((u) => u.includes('mesh-arch-t')), 'archived task is never fetched')
+  } finally {
+    failNextPrompt = false
+    globalThis.fetch = prevFetch
+    store.removeTask('task-dispatch-fail-t'); store.removeTask('task-dispatch-arch-t')
+    store.saveState({ ...store.loadState(), lastTaskReport: prevReport })
+  }
+})
+
 await ok('E2 stalled reminder skips archived tasks', async () => {
   const now = Date.now()
   const prevState = store.loadState()

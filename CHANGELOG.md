@@ -106,6 +106,18 @@
 - 补回实际生效的「Windows 通知弹窗」开关（`channels.windowsToast`，E9/E6/E7 提醒使用）；DETAIL 同时修正该字段并非旧兼容项。
 - 清理 `maybeRunDiscovery` 成功路径里一行对旧快照无用的 expire 调用。测试：engine 27、insight 16、smoke 6、watch 8 等 9 套全绿；render 增加自动采纳反悔按钮、Windows 开关、长备注尾段断言。
 
+### N46 循环审查第 1 轮（独立审计 + 自审）
+- **行为洞察同步不再覆盖人工备注**（高）：`syncTasksFromLedger` 此前每轮 E5 用 LLM 摘要覆盖已有 tasks 的 `notes`，采纳建议追加的参考/人工备注会丢失；现已有任务永不覆盖 `notes`（仅新建时用摘要初始化）。标题/负责加 `insightTitle/insightAgent` 派生基线：任务值未被人工改过才随洞察更新，手工改过即保留人工值；新增保留备注/人工标题/人工 agent 与旧任务首次同步基线测试。
+- **行为洞察页「Agent 一览」恢复显示**：`overview` 手工构造 ledger 时漏了 `roster`，真实页面拿到 `undefined` 永远不显示 Agent 卡；新增 `clientLedgerView` 保留 roster，真实 RPC 形状 smoke 断言。
+- **运行日志加载失败可见**：`loadAudit` 失败写 notice 但日志页不渲染且成功/失败不清旧状态；现失败清空旧审计并显示错误，重试先清 notice，render 失败分支断言（顺带修掉误写的 `+ notice` 导致永远不显示）。
+- **已归档任务不再混进洞察汇总**：E5 `deliverInsightSummary` 之前用含归档任务的看板状态分桶；新增 `insightSummaryLists` 按任务看板状态分四桶并隐藏归档任务及其台账项，`finalizeInsight` 新结果也跳过归档任务；helper 回归。
+- **派活终态失败重试不再每分钟刷新任务**：`trackDispatchTasks` 的 pending 排除 archived；已 `trackedDone=true` 时不重复设置/upsert，通知失败重试不再刷新 `updatedAt`、不反复标 🔄；新增失败重试 + 归档任务不拉取测试。
+- **关注到点复用回滚恢复旧任务**：`queueDueWatches` 复用未收尾旧查看任务时记录 `prevTask/applied`，投递失败 `rollbackQueuedWatches` 只恢复仍等于本轮写入值的字段（不覆盖期间人工编辑）；不再把旧任务留成被改写的 doing。
+- **关注配置校验**：更新不存在的 id 现在报错而不是静默新建；`dazongguan_watch add` 强制不带 id 新建；`weekday` 小数四舍五入为整数。新增 watch 回归。
+- **同步失败节流 + 分片 UTF-8 修复**：`syncNow` 失败/成功都记录 `lastSyncAttemptAt`，tick 按最近尝试间隔重试，坏 token 不会每 30 秒打一次；`scripts/sync-server.mjs` 的 POST 改 Buffer 累积再解码，修掉中文多字节字符跨 HTTP chunk 被拆成乱码，sync 测试新增跨分片中文 round-trip。
+- **行为洞察切换范围并发修复**：旧后台循环最后写回时可能覆盖新范围 job；现在运行中改范围只打 `restartDays/restart 标记`，不另起 job，循环在 `prepare`/`summarize` 返回后重读最新状态、用缓存为当前范围安全重开队列；范围未完成前不改 `ledger.days`，避免旧循环全量扫描被误变成增量漏掉队列里的老会话。新增 `insightJobRestartNeeded/freshInsightJobFor` 单测。
+- 文档：DETAIL 行为洞察台账改为实际四组（在跑/待推进、等待中、已暂停、已完成）并注明归档入口在任务页。测试：smoke 7、engine 28、insight 19、watch 10、session-flow 5、sync/client-smoke/mesh/render 全绿。
+
 ## 0.2.0 早期（2026-12-22，大部分已被 v3/v4 取代）
 - 事件引擎 Trigger/Event/Action/审计、A0–A4 动作、权限 L0–L4、Windows toast/Webhook、任务看板、跨设备同步（保留）。
 - 早期邮件/社交/自定义 watch/RSS 能力已下线，不再列出。

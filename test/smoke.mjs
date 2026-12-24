@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { sanitizeSettings, sanitizeTrigger, defaultSettings, defaultTriggers, localDateString } from '../lib/store.js'
 import { hashId } from '../lib/sources.js'
+import { clientLedgerView } from '../index.js'
 
 let passed = 0
 function ok(name, fn) {
@@ -66,6 +67,13 @@ ok('hashId deterministic', () => {
 
 ok('localDateString format', () => {
   assert.match(localDateString(new Date(2026, 11, 22)), /^2026-12-22$/)
+})
+
+ok('overview ledger view keeps roster so Agent 一览 renders with real RPC shape', () => {
+  const v = clientLedgerView({ generatedAt: 11, days: 14, items: [{ id: 'wi:1' }], sessionCount: 2, agents: { dsh: 1 }, roster: { generatedAt: 10, agents: [{ id: 'dsh', label: 'DSH' }] }, errors: {}, job: null })
+  assert.deepEqual(v.roster.agents.map((a) => a.id), ['dsh'])
+  assert.equal(v.days, 14)
+  assert.equal(v.job, null)
 })
 
 console.log(`\n${passed} checks passed`)
