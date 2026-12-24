@@ -79,6 +79,8 @@
 - 规则最高优先：同一条任务回原负责 agent 原会话续接（`send` 带 `session`）；禁止因为开发类改派其他 agent；仅原会话过长/不可用才在原 agent 新建会话并附任务总结、目录、已有文档、验收。
 - `action=sessions` 仅 opencode 支持列表；dsh/hermes 用任务归口给的原会话候选 id。
 - 派单记录 `session`/`continued`；`trackDispatchTasks` 用 `upsertTask` 逐条更新（不覆盖并发改动）；完成/失败通知失败会保留 `notified=false` 下轮重试。
+- **前置依赖**：派活依赖独立 DSH 插件 `@tanson515/agent-mesh`（0.2.1 或更新版本）自动启动的网关（默认 `http://127.0.0.1:4317`，health 需 `ipc:true`）。大总管自己的巡检/会话投递走宿主 `sessionController`，不依赖它；只装大总管不会自动带 agent-mesh。
+- **缺网关口径**：`agents` 仍显示大总管内部的静态分工与任务归口，但标明未连上网关；`send`/`tasks`/`sessions`/`status` 的失败统一为「agent-mesh 网关不可用（…）：请先安装并启用 @tanson515/agent-mesh@0.2.1 或更新版本…原始错误：…」，附可照做的安装提示，不建派活任务、不当作成功；巡检里的派活跟踪同样只记 `mesh_track_error` 不拖垮其它规则。
 
 ## 了解你数据与安全边界
 
@@ -124,3 +126,5 @@
 - 2026-12-24（N47：循环审查第 2 轮）：① queueDueWatches 记录 createdTask 快照，rollbackQueuedWatches 只删除仍与新建快照完全一致的未改新建任务；若期间被人工改过标题/状态/备注则保留，避免投递失败回滚丢掉并发编辑（复用旧任务仍按 applied 字段恢复）。② syncTasksFromLedger 遇到 archived=true 的洞察任务跳过标题/负责/基线更新，且台账项消失时保留归档任务，不被清理删除。测试 watch 11、insight 20，其余套件不变；全量通过。
 - 2026-12-24（N10：说人话）：老板反馈会话回复和界面填写经常看不懂，逐项确认范围（会话+界面）、默认格式（白话简报，不强制项目管理式报表）、术语细节（白话为主，日志/命令/路径放档案或技术细节）、历史内容（先列清单确认再改）、保障（规则+例子+自检+测试，不额外调模型）。新增 `lib/plain.js` 统一话术与字段规范、正反例和自检；`engine.js` 重写 REPORT_GUIDE/欢迎语，每次 agent pre-step 固定注入完整规范（直接对话也覆盖），巡检/看板/洞察/新结果/调研/派活/主动建议提示均带上；了解你摘要/归并/习惯/Agent 一览、首次关注生成、发现评审、建议提示及任务/档案/关注工具说明都要求白话字段；旧强制报表文案移除。原因：让老板不看代码也能一眼懂结论、影响和要做什么，同时保留事实、来源、不确定性与操作底线。测试 smoke 8、engine 30、session-flow 5、insight 21、watch 12 等 9 套全绿。后续老板选择「先改短文案，档案分批」：19:08 短文案改写并校验（当时 26 任务/11 洞察/2 建议/3 关注/19 习惯/Agent 一览）；19:43 外部流程自动新派活的任务把原始长指令写进标题/备注，已清为白话并修 `dispatchBoardCopy` 兜底（`send` 支持 taskTitle/taskSummary，不把 execute-agent 指令抄进看板）；19:52–19:54 经老板认可样例后改完 23 份可见档案（四节/完成标准/下一节点；以 19:43 更新的 f0d22 最新版为底稿，17 份不可见旧档不动）并备份校验。随后老板要求「重装插件模拟第一次运行」并明确清空旧数据：完整归档旧数据、真卸载再从本地目录重装；首次试跑发现欢迎引导未完成时后台 tick 仍扫旧会话/调模型/生成建议（E5 扫 229 个旧会话、E6 调模型、发现 1 条建议），即 `onboardingDone=false` 门禁只挡了会话创建。修复为 tick/runManual/runAllNow 全部在首次引导完成前跳过，新增 engine 首跑回归（30 项），再次清空重装并观察 tick 保持空白零模型调用。依据：真实首次运行日志、清空重装数据与修复前后对照；旧数据已存离线备份。
 - 2026-12-24（N11：首次了解你与归档过滤）：老板要求首次必须先做「了解你」、期间只回等待+进度、完成发报告再工作，并指出 N10 不该去掉表格；新增 onboardingStage 三阶段、固定回执 llm/stream、buildLearningReport 表格报告自动解锁、恢复 REPORT_GUIDE 表格版式；随后老板确认了解你无需读取已归档会话，新增 DSH workspace archivedSessionIds 排除、Hermes archived 过滤与旧 ledger 缓存清理（insight 22 项，全量 9 套全绿）。依据：老板 22:05 反馈、四问选择及「了解你不需要读取归档会话，这些都是过时信息」的明确确认。
+
+- 2026-12-25（派活前置与缺网关提示）：派活与任务归口补前置条件与失败口径——@tanson515/agent-mesh（0.2.1+）是 dazongguan_dispatch 的独立依赖，大总管自己的巡检/消息投递不依赖它；缺网关时 agents 降级显示静态分工，send/tasks/sessions/status 返回可照做的安装提示且不建任务。lib/mesh.js 统一 MESH_UNAVAILABLE 错误，test/mesh.mjs 加无网关回归。依据：老板询问未装 agent-mesh 的后果并确认「需要」补说明/提示。

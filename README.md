@@ -27,6 +27,13 @@
 
 同一条任务/项目必须**回原负责 agent 的原会话续接**（先 `dazongguan_dispatch action=agents` 看「任务归口」，带 `session` 发送）；**不得因为“是开发类”就改派 opencode 或其他 agent**。只有原会话确实过长/不可用、或老板明确要求换人时才换方式；原会话过长时也留在原 agent：新建会话并在消息里写清任务总结、项目目录、已有文档/进度与验收。只有全新任务才按「用来干什么」选人。
 
+## 派活前置：agent-mesh
+
+- 大总管本体可以直接安装运行：**巡检、任务看板、任务档案、关注、主动建议、给老板发消息**都由 DSH 宿主提供，不依赖 agent-mesh。
+- 但要使用 `dazongguan_dispatch` 给 opencode / Hermes / DSH 派活、续接原会话、查任务进度，需要另外安装并启用 **`@tanson515/agent-mesh`（0.2.1 或更新版本）**。它作为 DSH 插件加载时会自动在 `127.0.0.1:4317` 启动网关；装完可查 `http://127.0.0.1:4317/health`，确认 `ok: true`、`ipc: true`（以及 `agents` 里有要派活的助手）。
+- 没装或没启用时，大总管仍能安装和正常工作；`dazongguan_dispatch action=agents` 只显示大总管内部记的静态分工/任务归口，并明确提示未连上网关；`send`、`tasks`、`sessions`、`status` 会返回「agent-mesh 网关不可用（…）：请先安装并启用 `@tanson515/agent-mesh@0.2.1` 或更新版本…」，不会假装派活成功。装好 agent-mesh 后重试即可。
+- 不要另起旧的外部 `gateway` 占用 4317；否则 DSH 插件无法通过 IPC 续接桌面会话。可派活的助手本身还需在 agent-mesh 配置里登记（opencode 需启动其 HTTP 服务；Hermes/Codex 走各自 CLI 登录态）。
+
 ## 安装与开发
 
 ```powershell
@@ -75,3 +82,5 @@ npm test            # 9 套：smoke / engine / session-flow / insight / watch / 
 - 2026-12-24（N10：大总管输出说人话）：老板指出会话回复和界面填写内容经常看不懂，要求「必须要说人话」。按需求确认 N10（范围=会话+界面；默认白话简报；白话为主、细节归档；历史内容先列清单再改；规则+正反例+自检+测试）新增 `lib/plain.js` 统一规范；取消强制项目管理式报表和多表，改为先结论再讲发生了什么/对老板有什么影响/要不要老板做什么；每次大总管步骤与巡检/洞察/建议/派活/关注提示都带规范，字段生成提示与工具说明也要求白话；新欢迎语、直接对话均覆盖。为什么：现有强制报表模板和生成字段偏技术行话。测试 smoke 8、engine 30、session-flow 5、insight 21、watch 12，其余 sync/client-smoke/mesh/render 全绿。随后按老板确认先改短文案、档案分批：19:08 改写并校验当时 26 条任务短文案（标题/下一步/备注/结果摘要/下一节点）、11 条洞察、2 条建议、3 条关注、19 条习惯和 Agent 一览；19:43 外部流程自动派活的新任务把原始长指令写进标题/备注，已清成白话并补 `dispatchBoardCopy` 兜底（`send` 支持白话 `taskTitle/taskSummary`，不把给执行 agent 的指令抄上看板）。老板认可样例后，19:52–19:54 改完 23 份可见档案（四节/完成标准/下一节点；以 19:43 更新的 f0d22 最新版为底稿，17 份不可见旧档不动），改前备份、只改允许文字字段。之后按老板要求清空数据真卸载重装模拟首次运行：发现欢迎引导未完成也自动 tick、扫旧会话/调模型/生成建议；已加首次引导门禁（tick/runManual/runAllNow 全拦，engine 首跑回归 30 项），再重装验证空白待机，旧数据另存离线备份。
 - 2026-12-24（N11：首次「了解你」+ 恢复表格）：老板指出首用必须先做了解、期间只回等待和进度、完成给报告再工作，并问为何没按表格回复。四问确认：改名「了解你」；报告发完自动开始工作；等待固定回执+实时进度不调模型；恢复固定表格版式。实现 `onboardingStage` 三阶段（welcome/learning/ready）：欢迎页 →「开始了解我」→ 只跑首次 E5，页面显示进度条与已看会话数；`llm/stream` 对 owner session 直接给固定自我介绍 / 等待回执（不调用模型），其它非 owner/洞察摘要调用不受影响。完成后 `buildLearningReport` 直接生成带表格的「了解报告」并由 synthetic stream 发出，随即切 ready 自动继续原后续（初始关注、任务调研/建档、巡检）。`REPORT_GUIDE` 恢复原固定表格模板并保留白话单元格要求；`PLAIN_GUIDE` 改回「表格版式与白话并存」；界面/提示里「行为洞察」统一改叫「了解你」。旧数据 `onboardingDone:true` 视为 ready 不重锁；当前老板已实际使用的数据保留不动。测试 smoke 9、engine 31、session-flow 5、insight 21、watch 12、render（含学习进度页）等 9 套全绿。
 - 2026-12-24（N11 追加：了解你只读未归档会话）：DSH 读取会排除 `storages/workspace.json.global.archivedSessionIds`（在解压前跳过），Hermes 查询加 `archived/auto_archived` 过滤，opencode 原有 `time_archived is null`；同时把旧 ledger 缓存/索引里的归档会话清掉并强制重算受影响工作项。新增 insight 测试后共 22 项，全量 9 套全绿。
+
+- 2026-12-25：新增「派活前置：agent-mesh」安装说明（0.2.1+、health/ipc 检查、不要另起外部 gateway）及未安装时的行为；依据：老板问只装大总管会怎样，并确认「需要」补前置说明和缺网关提示。

@@ -337,18 +337,22 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_dispatch',
-      description: '把任务派给其他 agent（agent-mesh 任务总线），或让它继续之前的对话：action=send 发给 opencode / hermes / dsh（跨机写 d70/opencode；不带 session=新建会话，带 session=续接之前的对话）；sessions 列出该 agent 最近的会话（仅 opencode 支持；dsh/hermes 用 action=agents 的「任务归口」拿原会话候选 id）；status 查任务进度/结果；agents 看各 agent/子角色分工、当前忙闲与派活规则（派活前先查它）；tasks 看最近任务。续接优先：同一条任务/项目先回原负责 agent 的原会话（action=sessions 拿 session id → send 带 session），不得因开发类改派其他 agent；原会话过长才在原 agent 新建会话并附任务总结/目录/已有文档。老板的活该由别的 agent 做时用它，不要自己硬做。派活会在任务页自动建一条记录：send 时必须带 taskTitle（说人话，≤30字，写清让谁做什么）和 taskSummary（一两句大白话说明要做什么/做到哪一步）；message 是给执行 agent 的技术说明，不要把原始长指令、代码/路径/内部编号直接抄进 taskTitle/taskSummary，否则界面会看不懂。缺省时系统会用简短白话兜底，不把指令原文铺到看板。',
+      description: '把任务派给其他 agent（agent-mesh 任务总线），或让它继续之前的对话：action=send 发给 opencode / hermes / dsh（跨机写 d70/opencode；不带 session=新建会话，带 session=续接之前的对话）；sessions 列出该 agent 最近的会话（仅 opencode 支持；dsh/hermes 用 action=agents 的「任务归口」拿原会话候选 id）；status 查任务进度/结果；agents 看各 agent/子角色分工、当前忙闲与派活规则（派活前先查它）；tasks 看最近任务。需要另装并启用 @tanson515/agent-mesh（0.2.1+）才能派活；缺失时工具会返回安装提示，不要把它当成派活成功。续接优先：同一条任务/项目先回原负责 agent 的原会话（action=sessions 拿 session id → send 带 session），不得因开发类改派其他 agent；原会话过长才在原 agent 新建会话并附任务总结/目录/已有文档。老板的活该由别的 agent 做时用它，不要自己硬做。派活会在任务页自动建一条记录：send 时必须带 taskTitle（说人话，≤30字，写清让谁做什么）和 taskSummary（一两句大白话说明要做什么/做到哪一步）；message 是给执行 agent 的技术说明，不要把原始长指令、代码/路径/内部编号直接抄进 taskTitle/taskSummary，否则界面会看不懂。缺省时系统会用简短白话兜底，不把指令原文铺到看板。',
       parameters: { type: 'object', properties: { action: { type: 'string', enum: ['send', 'status', 'agents', 'tasks', 'sessions'] }, agent: { type: 'string', description: '目标 agent：opencode / hermes / dsh / d70/opencode' }, message: { type: 'string', description: '任务说明（含目录/文件/目标/验收）' }, taskTitle: { type: 'string', description: '要显示在任务页的标题（必须说人话：≤30字，写清做什么，不堆技术指令/代码/编号）' }, taskSummary: { type: 'string', description: '要显示在任务页的备注（一两句大白话：做什么/当前到哪一步/要不要老板做什么）' }, session: { type: 'string' }, cwd: { type: 'string' }, wait: { type: 'boolean', description: 'true = 等这一轮跑完再返回结果（长任务别用）' }, taskId: { type: 'string' } }, required: ['action'], additionalProperties: false },
       output: textOut, timeoutMs: 60000, isConcurrencySafe: () => false,
       async execute(args = {}) {
         try {
           if (args.action === 'agents') {
             let d = null
-            try { d = await meshFetch('/agents') } catch { d = null }
+            let meshError = ''
+            try { d = await meshFetch('/agents') } catch (e) { d = null; meshError = String(e?.message || e) }
             const local = (d?.agents || []).map((a) => `${a.id}（${a.type}${a.cwd ? '，' + a.cwd : ''}）`).join('、')
             const rem = (d?.remotes || []).map((r) => `${r.name || r.id || r.machine || '?'}:${r.online === false ? '离线' : '在线'}`).join('、')
             const dir = buildAgentDirectory(store.loadLedger(), store.loadTasks(), Date.now())
-            return { text: `可派活的 agent（mesh）：${local || '无'}${rem ? `；远端：${rem}` : ''}\n\n${dir}` }
+            const live = d
+              ? `可派活的 agent（mesh）：${local || '无'}${rem ? `；远端：${rem}` : ''}`
+              : `agent-mesh 网关未连接，暂时不能派活：${meshError}\n（下面仍是大总管记下的静态分工和任务归口；装好并启用 agent-mesh 后重试。）`
+            return { text: `${live}\n\n${dir}` }
           }
           if (args.action === 'tasks') {
             const d = await meshFetch('/tasks?limit=10')
