@@ -43,6 +43,15 @@ window.__ModuleLoader__.load({
       ['todo', '待办', 'To do'],
       ['done', '已完成', 'Done'],
     ]
+    const TASK_SECTIONS = [
+      { key: 'doing', zh: '在跑', en: 'Doing', icon: '🏃', color: '#1a9c62' },
+      { key: 'waiting', zh: '等你决定', en: 'Needs you', icon: '⏳', color: '#cc8a00' },
+      { key: 'paused', zh: '已暂停', en: 'Paused', icon: '⏸', color: '#6b778c' },
+      { key: 'review', zh: '待你验收', en: 'Review', icon: '🔍', color: '#8a63d2' },
+      { key: 'todo', zh: '待办', en: 'To do', icon: '📋', color: '#5a8dee' },
+      { key: 'done', zh: '已完成', en: 'Done', icon: '✅', color: '#339CFF' },
+    ]
+    const HABIT_KIND = { 'agent-role': ['Agent 分工', 'Agent role'], 'subagent-role': ['子 Agent 分工', 'Sub-agent role'], workflow: ['工作流程', 'Workflow'], identity: ['身份安排', 'Identity'], 'work-content': ['工作内容', 'Work content'] }
     const TRIGGER_INFO = {
       E2: ['心跳巡检', '唤醒大总管：自己判断这一轮推进什么（派活 / 核实 / 跟进 / 收尾）', 'Heartbeat — wake 大总管 to pick and do the next useful thing'],
       E5: ['行为洞察', '扫 DSH / opencode / Hermes 会话 → 工作项 / 习惯 / Agent 一览；新任务交大总管深入调研写任务档案', 'Insight — scan sessions; hand new tasks to 大总管 for dossiers'],
@@ -97,6 +106,7 @@ window.__ModuleLoader__.load({
       const [form, setForm] = useState(null)
       const [onboard, setOnboard] = useState(null)
       const [audit, setAudit] = useState(null)
+      const [taskFold, setTaskFold] = useState({})
 
       const getConn = () => { try { return ctxRef.get('connection') } catch { return undefined } }
       const rpc = async (endpoint, payload) => {
@@ -225,33 +235,98 @@ window.__ModuleLoader__.load({
             `【初衷】${d.origin}\n【需求】${d.requirements}\n【设计】${d.design}\n【变动】${d.changes}\n【时间节点】起 ${d.startedAt || '—'} · 已用 ${elapsedOf({ startedAt: d.startedAt, status: t.status, updatedAt: t.updatedAt }) || '—'} · 截止 ${d.due || '—'} · 下一节点 ${d.nextAt || '—'} ${d.nextNode || ''}\n【完成标准】${(d.criteria || []).map((c) => `[${c.check}] ${c.text}`).join('；') || '—'}\n【出处】${(d.sources || []).join('；') || '—'}`))
       }
 
+      // ── 项目进度表（任务）───────────────────────────────────────────────
+      const TASK_ORDER = TASK_SECTIONS.map((x) => x.key)
+      const TASK_DEFAULT_OPEN = { doing: true, waiting: true, paused: true, review: true, todo: false, done: false }
+      const tasksBy = {}
+      for (const k of TASK_ORDER) tasksBy[k] = []
+      for (const tk of tasks) { const stt = TASK_ORDER.includes(tk.status) ? tk.status : 'todo'; tasksBy[stt].push(tk) }
+      for (const k of TASK_ORDER) tasksBy[k].sort((x, y) => (Number(y.updatedAt) || 0) - (Number(x.updatedAt) || 0))
+      const taskOpen = (k) => (Object.prototype.hasOwnProperty.call(taskFold, k) ? !!taskFold[k] : !!TASK_DEFAULT_OPEN[k])
+      const setAllTasks = (open) => { const m = {}; for (const k of TASK_ORDER) m[k] = open; setTaskFold(m) }
+      const taskPreview = (stt, list, max = 3) => {
+        if (!list.length) return '无'
+        const part = list.slice(0, max).map((tk) => {
+          const title = String(tk.title || '').slice(0, 20)
+          if (stt === 'paused') return title + (tk.resumeWhen ? '（' + String(tk.resumeWhen).slice(0, 22) + '）' : '')
+          if (stt === 'done') return title
+          return title + (tk.nextStep ? ' — ' + String(tk.nextStep).slice(0, 24) : '')
+        })
+        return part.join(' · ') + (list.length > max ? ` 等 ${list.length} 项` : '')
+      }
+      const tdStyle = { padding: '7px 8px', borderTop: '1px solid var(--dsw-alias-border-l2)', verticalAlign: 'top', fontSize: 12.5 }
+      const thStyle = { padding: '4px 8px', textAlign: 'left', fontWeight: 600, fontSize: 11.5, color: 'var(--dsw-alias-label-tertiary)', whiteSpace: 'nowrap' }
+      const goCell = (tk) => {
+        if (tk.status === 'paused') return h('div', null, h('div', { style: { color: '#8a6d00', fontWeight: 600 } }, `⏸ ${tk.resumeWhen || '恢复条件待大总管补'}`), tk.nextStep ? h('div', { style: S.meta }, `下一步建议：${tk.nextStep}`) : null)
+        if (tk.error) return h('div', { style: { ...S.err, whiteSpace: 'pre-wrap' } }, `失败：${tk.error}`)
+        if (tk.status === 'done') return h('div', null, tk.resultSummary ? h('div', { style: { whiteSpace: 'pre-wrap' } }, String(tk.resultSummary).slice(0, 400)) : h('div', { style: S.hint }, '无结果摘要'), tk.nextStep ? h('div', { style: S.meta }, tk.nextStep) : null)
+        return h('div', null, h('div', { style: { whiteSpace: 'pre-wrap' } }, tk.nextStep || '—'), tk.resultSummary ? h('div', { style: S.meta }, `最近结果：${String(tk.resultSummary).slice(0, 160)}`) : null)
+      }
+      const timeCell = (tk) => h('div', null,
+        h('div', null, elapsedOf(tk) ? `⏱ ${tk.status === 'done' ? '共 ' : '已 '}${elapsedOf(tk)}` : '⏱ —'),
+        tk.startedAt ? h('div', { style: S.meta }, `起 ${String(tk.startedAt).slice(0, 16)}`) : null,
+        tk.nextAt ? h('div', { style: S.meta }, `节点 ${String(tk.nextAt).slice(0, 24)}`) : null,
+        tk.nextNode && tk.status !== 'done' ? h('div', { style: S.meta }, String(tk.nextNode).slice(0, 40)) : null,
+        tk.due ? h('div', { style: S.meta }, `截止 ${String(tk.due).slice(0, 24)}`) : null)
+      const taskTable = (list) => {
+        const cols = [['任务', 'Task'], ['负责', 'Owner'], ['进度 / 说明', 'Progress'], ['时间节点', 'Timeline']]
+        return h('div', { style: { overflowX: 'auto' } },
+          h('table', { style: { width: '100%', borderCollapse: 'collapse', minWidth: 660 } },
+            h('thead', null, h('tr', null, cols.map((c) => h('th', { key: c[0], style: thStyle }, T(c[0], c[1]))))),
+            h('tbody', null, list.map((tk) => {
+              return h('tr', { key: tk.id },
+                h('td', { style: { ...tdStyle, minWidth: 190 } },
+                  h('div', { style: S.row },
+                    h('span', { style: { fontWeight: 600 } }, tk.title),
+                    tk.source === 'insight' ? h('span', { style: S.badge }, T('洞察', 'insight')) : null,
+                    tk.source === 'dispatch' ? h('span', { style: S.badge }, T('派活', 'dispatch')) : null),
+                  tk.meshTaskId ? h('div', { style: S.meta }, tk.meshTaskId + (tk.continued ? ' · 续接原会话' : '')) : null,
+                  dossierView(tk)),
+                h('td', { style: { ...tdStyle, whiteSpace: 'nowrap' } }, tk.agent || '—'),
+                h('td', { style: { ...tdStyle, minWidth: 200 } }, goCell(tk)),
+                h('td', { style: { ...tdStyle, minWidth: 120 } }, timeCell(tk)))
+            }))))
+      }
       const tasksTab = h('div', null,
-        h('div', { style: S.card },
-          h('div', { style: S.h2 }, T('任务看板', 'Task board')),
-          h('div', { style: S.hint }, T('大总管在会话里维护。行为洞察发现任务后会先由它深入调研并写「任务档案」（初衷 / 需求 / 设计 / 变动 / 完成标准 / 出处），没建档不会下结论；点开每条可看档案。', 'Maintained by 大总管; each task gets a researched dossier (origin / requirements / design / changes / criteria / sources).'))),
-        TASK_COLS.map(([status, zh, en]) => {
-          const list = tasks.filter((t) => (t.status || 'todo') === status)
-          return h('div', { key: status, style: S.card },
-            h('div', { style: S.h2 }, `${T(zh, en)}（${list.length}）`),
-            list.length ? list.map((t) => h('div', { key: t.id, style: { padding: '4px 0', borderBottom: '1px solid var(--dsw-alias-border-l2)' } },
-              h('div', { style: S.row },
-                h('span', { style: { flex: 1, fontWeight: 600 } }, t.title, t.nextStep ? h('span', { style: { ...S.hint, fontWeight: 400 } }, ` → ${t.nextStep}`) : null),
-                t.source === 'insight' ? h('span', { style: S.badge }, T('来自行为洞察', 'from insight')) : null,
-                t.source === 'dispatch' ? h('span', { style: S.badge }, T('大总管派活', 'dispatched')) : null,
-                t.agent ? h('span', { style: S.hint }, t.agent) : null,
-                t.meshTaskId ? h('span', { style: S.hint }, t.meshTaskId) : null),
-              h('div', { style: S.meta }, elapsedOf(t) ? `⏱ ${t.status === 'done' ? '耗时共 ' : '已 '}${elapsedOf(t)}${t.startedAt ? ' · 起 ' + String(t.startedAt).slice(0, 16) : ''}` : '⏱ 无时间节点'),
-              t.status === 'paused' ? h('div', { style: S.meta }, `⏸ 恢复条件：${t.resumeWhen || '待大总管补（等条件满足/老板恢复）'}`) : null,
-              dossierView(t),
-              (t.resultSummary || t.error) ? h('div', { style: { ...S.meta, marginTop: 2 } }, t.error ? `失败：${t.error}` : `结果：${String(t.resultSummary).slice(0, 400)}`) : null)) : h('div', { style: S.hint }, '—'))
+        h('div', { style: { ...S.card, padding: '12px 14px' } },
+          h('div', { style: S.row },
+            h('div', null,
+              h('div', { style: { fontSize: 16, fontWeight: 700 } }, T('项目进度表', 'Project progress board')),
+              h('div', { style: { ...S.hint, marginTop: 2 } }, T('按阶段分类，可展开收起；收起看汇总，展开看详情（点任务可看档案）。状态与下一步由大总管维护。', 'Grouped by stage; expand for details; click a task for its dossier.'))),
+            h('div', { style: { ...S.row, marginLeft: 'auto' } },
+              h('button', { type: 'button', style: { ...S.btnGhost, height: 26, fontSize: 12 }, onClick: () => setAllTasks(true) }, T('全部展开', 'Expand all')),
+              h('button', { type: 'button', style: { ...S.btnGhost, height: 26, fontSize: 12 }, onClick: () => setAllTasks(false) }, T('全部收起', 'Collapse all')))),
+          h('div', { style: { ...S.row, marginTop: 10, gap: 6 } },
+            TASK_SECTIONS.map((sec) => h('span', { key: sec.key, style: { ...S.badge, borderColor: sec.color + '55', color: sec.color, fontWeight: 600 } }, `${sec.icon} ${T(sec.zh, sec.en)} ${tasksBy[sec.key].length}`)),
+            h('span', { style: { ...S.hint, marginLeft: 'auto' } }, `${T('共', 'total')} ${tasks.length} ${T('项', 'tasks')}`))),
+        TASK_SECTIONS.map((sec) => {
+          const list = tasksBy[sec.key]
+          const open = taskOpen(sec.key)
+          const sum = taskPreview(sec.key, list)
+          return h('div', { key: sec.key, style: { ...S.card, padding: 0, overflow: 'hidden' } },
+            h('button', { type: 'button', 'aria-expanded': open, title: T(open ? '点击收起' : '点击展开', open ? 'Click to collapse' : 'Click to expand'), style: { width: '100%', display: 'flex', alignItems: 'center', gap: 8, padding: '9px 12px', background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', textAlign: 'left', font: 'inherit' }, onClick: () => setTaskFold((prev) => ({ ...prev, [sec.key]: !open })) },
+              h('span', { style: { fontSize: 11, width: 12, color: 'var(--dsw-alias-label-tertiary)', flex: 'none' } }, open ? '▾' : '▸'),
+              h('span', { style: { fontSize: 13, flex: 'none' } }, sec.icon),
+              h('span', { style: { fontWeight: 650, fontSize: 13.5, whiteSpace: 'nowrap', color: sec.color } }, T(sec.zh, sec.en)),
+              h('span', { style: { ...S.badge, fontWeight: 700, color: sec.color, borderColor: sec.color + '66', flex: 'none' } }, String(list.length)),
+              h('span', { style: { fontSize: 12, color: 'var(--dsw-alias-label-tertiary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0 } }, sum)),
+            open ? (list.length ? h('div', { style: { borderTop: '1px solid var(--dsw-alias-border-l2)', padding: '0 8px 8px' } }, taskTable(list)) : h('div', { style: { ...S.hint, padding: '6px 14px 10px', borderTop: '1px solid var(--dsw-alias-border-l2)' } }, T('暂无任务', 'No tasks'))) : null)
         }),
         notice ? h('div', { style: { ...S.ok, marginTop: 4 } }, notice) : null)
 
       // ── 行为洞察 ──────────────────────────────────────────────────────────
       const lg = data.ledger || { items: [] }
       const lgItems = lg.items || []
-      const lgStat = { continue: lgItems.filter((x) => x.status === 'continue' || !x.status), waiting: lgItems.filter((x) => x.status === 'waiting'), done: lgItems.filter((x) => x.status === 'done') }
-      const LG_LABEL = { continue: T('需要推进', 'Continue'), waiting: T('等待中', 'Waiting'), done: T('已完成（可归档）', 'Done') }
+      // 洞察台账也以任务看板状态为准（任务状态权威）；没有关联任务的旧项才退回 item.status
+      const insightTaskBy = new Map(tasks.filter((x) => x.insightId).map((x) => [x.insightId, x]))
+      const boardState = (x) => { const tk = insightTaskBy.get(x.id); if (tk) return tk.status; return x.status === 'done' ? 'done' : x.status === 'waiting' ? 'waiting' : 'doing' }
+      const lgStat = {
+        doing: lgItems.filter((x) => ['doing', 'todo'].includes(boardState(x))),
+        waiting: lgItems.filter((x) => ['waiting', 'review'].includes(boardState(x))),
+        paused: lgItems.filter((x) => boardState(x) === 'paused'),
+        done: lgItems.filter((x) => boardState(x) === 'done'),
+      }
+      const LG_LABEL = { doing: T('在跑 / 待办', 'Doing / To do'), waiting: T('等你决定 / 待验收', 'Needs you / Review'), paused: T('已暂停（等条件/等硬件/等结果）', 'Paused'), done: T('已完成（可归档）', 'Done') }
       const AGENT_NAME = { dsh: 'DSH', opencode: 'opencode', hermes: 'Hermes' }
       const habits = (data.habits && data.habits.habits || []).filter((x) => x.status !== 'retired')
       const insightTab = h('div', null,
@@ -283,15 +358,25 @@ window.__ModuleLoader__.load({
                 `└ ${r.id}（${r.sessions}${r.isSub ? '，子 agent' : ''}）${r.usedFor ? ' — ' + r.usedFor : ''}${r.note ? '（' + r.note + '）' : ''}`))) : null,
             (a.projects || []).length ? h('div', { style: { ...S.meta, marginLeft: 8 } }, `项目：${a.projects.join('、')}`) : null))) : null,
         habits.length ? h('div', { style: S.card },
-          h('div', { style: S.h2 }, T(`用户习惯（${habits.length} 条）`, `User habits (${habits.length})`)),
-          habits.map((x) => h('div', { key: x.id, style: { padding: '4px 0' } },
-            h('div', { style: S.row },
-              h('span', { style: S.badge }, x.kind || 'habit'),
-              h('span', { style: { flex: 1, marginLeft: 6 } }, x.statement),
-              h('span', { style: S.hint }, `${x.confidence || ''}${x.lastSeen ? ' · ' + fmtTime(x.lastSeen) : ''}`)),
-            x.evidence ? h('div', { style: { ...S.meta, marginLeft: 6 } }, `依据：${x.evidence}`) : null))) : h('div', { style: S.card }, h('div', { style: S.h2 }, T('用户习惯', 'User habits')), h('div', { style: S.hint }, T('还没有用户习惯（首次分析完成前先按没有习惯来）。', 'No habits yet.'))),
-        h('div', { style: S.h2, marginTop: 4 }, T('洞察台账（工作项）', 'Work items')),
-        ['continue', 'waiting', 'done'].map((stt) => {
+          h('div', { style: S.row },
+            h('span', { style: { ...S.h2, margin: 0 } }, T(`用户习惯（${habits.length} 条）`, `User habits (${habits.length})`)),
+            h('span', { style: { ...S.hint, marginLeft: 'auto' } }, T('按编号排列 · 行为洞察从你的会话里提炼，长期有效', 'Numbered list — learned long-term habits'))),
+          h('div', { style: { ...S.hint, margin: '2px 0 6px' } }, T('每条写清「是什么习惯」：先看正文，再看类别、依据与置信度。', 'Each row states the habit first, then category, evidence and confidence.')),
+          habits.map((x, idx) => {
+            const kk = HABIT_KIND[x.kind] || [x.kind || '习惯', x.kind || 'Habit']
+            return h('div', { key: x.id, style: { display: 'flex', gap: 10, padding: '8px 0', borderTop: idx === 0 ? 'none' : '1px solid var(--dsw-alias-border-l2)' } },
+              h('div', { style: { flex: 'none', width: 24, height: 24, borderRadius: 999, background: '#EAF4FF', color: '#1B6FD0', fontWeight: 700, fontSize: 12.5, display: 'flex', alignItems: 'center', justifyContent: 'center', marginTop: 1 } }, String(idx + 1)),
+              h('div', { style: { flex: 1, minWidth: 0 } },
+                h('div', { style: { fontSize: 13.5, fontWeight: 600, lineHeight: 1.55, wordBreak: 'break-word' } }, x.statement),
+                h('div', { style: { ...S.meta, display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 4, alignItems: 'center' } },
+                  h('span', { style: { ...S.badge, padding: '0 6px', fontSize: 10.5 } }, `${kk[0]}`),
+                  h('span', null, `${T('置信度', 'confidence')} ${x.confidence || '—'}`),
+                  x.lastSeen ? h('span', null, `· ${T('最近确认', 'seen')} ${fmtTime(x.lastSeen)}`) : null),
+                x.evidence ? h('div', { style: { ...S.meta, marginTop: 2, whiteSpace: 'pre-wrap' } }, `依据：${x.evidence}`) : null)
+            )
+          })) : h('div', { style: S.card }, h('div', { style: S.h2 }, T('用户习惯', 'User habits')), h('div', { style: S.hint }, T('还没有用户习惯（首次分析完成前先按没有习惯来）。', 'No habits yet.'))),
+        h('div', { style: { ...S.h2, marginTop: 4 } }, T('洞察台账（工作项）', 'Work items')),
+        ['doing', 'waiting', 'paused', 'done'].map((stt) => {
           const list = lgStat[stt]
           return h('div', { key: stt, style: S.card },
             h('div', { style: S.h2 }, `${LG_LABEL[stt]}（${list.length}）`),
@@ -299,6 +384,7 @@ window.__ModuleLoader__.load({
               h('div', { style: S.row },
                 h('span', { style: { fontWeight: 600 } }, it.title),
                 h('span', { style: { ...S.hint, marginLeft: 'auto' } }, `${(it.agents || []).map((a) => AGENT_NAME[a] || a).join('/')}${(it.roles || []).length ? ' · ' + it.roles.slice(0, 3).join('/') : ''} · ${it.sessionCount} ${T('个会话', 'sessions')} · ${fmtTime(it.recentAt)}`)),
+              boardState(it) === 'paused' ? h('div', { style: { ...S.meta, color: '#8a6d00' } }, `⏸ 恢复条件：${insightTaskBy.get(it.id)?.resumeWhen || '待大总管补'}`) : null,
               it.summary ? h('div', { style: S.itemSum }, it.summary) : null,
               it.suggestion ? h('div', { style: { ...S.meta, marginTop: 2 } }, `💡 ${it.suggestion}`) : null,
               (it.nextSteps || []).length ? h('div', { style: { ...S.meta, marginTop: 2 } }, `下一步：${it.nextSteps.join(' ／ ').slice(0, 200)}`) : null)) : h('div', { style: S.hint }, '—'))

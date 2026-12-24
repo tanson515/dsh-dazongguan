@@ -204,5 +204,40 @@ await ok('roster: agents/subagents counts + habits injection text', async () => 
   assert.ok(dir.includes('【派活规则'))
 })
 
+await ok('mergeWorkItems keeps old items when LLM throws or omits groups (no rebuild rename)', async () => {
+  const g1 = { key: 'dsh::D:/hardware project', agent: 'dsh', cwd: 'D:/hardware project', sessions: [{ key: 'dsh:s1', agent: 'dsh', cwd: 'D:/hardware project', updatedAt: 10 }] }
+  const g2 = { key: 'dsh::D:/C:/Users/tanso', agent: 'dsh', cwd: 'D:/C:/Users/tanso', sessions: [{ key: 'dsh:s2', agent: 'dsh', cwd: 'D:/C:/Users/tanso', updatedAt: 11 }] }
+  const cache = { 'dsh:s1': { doing: '改硬件文档', result: '', state: 'continue', nextStep: '继续' }, 'dsh:s2': { doing: '写简报', result: '', state: 'continue', nextStep: '补摘要' } }
+  const prev = [
+    { id: 'wi:oldHW', title: 'AI 硬件项目接手与文档审核', summary: '旧摘要', status: 'continue', groups: [g1.key] },
+    { id: 'wi:oldNews', title: 'AI 行业动态核实与简报', summary: '旧摘要2', status: 'continue', groups: [g2.key] },
+  ]
+  const bad = { complete: async () => { throw new Error('LLM down') } }
+  const r1 = await mergeWorkItems({ llm: bad, groups: [g1, g2], cache, now: 1000, prevItems: prev })
+  assert.equal(r1.length, 2)
+  assert.ok(r1.some((x) => x.id === 'wi:oldHW' && x.title === 'AI 硬件项目接手与文档审核'))
+  assert.ok(r1.some((x) => x.id === 'wi:oldNews' && x.title === 'AI 行业动态核实与简报'))
+  assert.ok(!r1.some((x) => x.title === 'hardware project')) // 不再降级成目录名
+  // 只返回第一个分组：第二个分组保留旧项，不被重建
+  const partial = { complete: async () => ({ text: JSON.stringify({ id: 'wi:oldHW', title: 'AI 硬件项目接手与文档审核', summary: '新摘要', status: 'continue', suggestion: '', groups: [g1.key] }) }) }
+  const r2 = await mergeWorkItems({ llm: partial, groups: [g1, g2], cache, now: 2000, prevItems: prev })
+  assert.ok(r2.some((x) => x.id === 'wi:oldHW' && x.summary === '新摘要'))
+  assert.ok(r2.some((x) => x.id === 'wi:oldNews' && x.title === 'AI 行业动态核实与简报'))
+  assert.ok(!r2.some((x) => x.title === 'tanso'))
+})
+
+await ok('store.loadState keeps new/unknown state fields (stallRemindedAt, skippedCandidates)', async () => {
+  const s2 = createStore(path.join(root, 'state-fields'))
+  const st = s2.loadState()
+  st.stallRemindedAt = 1798000000000
+  st.skippedCandidates = { 'cand:x': 1798000000000 }
+  st.futureField = 'keep-me'
+  s2.saveState(st)
+  const back = s2.loadState()
+  assert.equal(back.stallRemindedAt, 1798000000000)
+  assert.equal(back.skippedCandidates['cand:x'], 1798000000000)
+  assert.equal(back.futureField, 'keep-me')
+})
+
 fs.rmSync(root, { recursive: true, force: true })
 console.log(`\n${passed} insight checks passed`)

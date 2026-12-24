@@ -61,8 +61,12 @@ export function apply(ctx, config = {}) {
         if (!it) throw new Error('没有这个工作项')
         it.status = status
         it.archiveReady = status === 'done'
-        lg.overrides = { ...(lg.overrides || {}), [id]: status }
+        lg.overrides = {}
         store.saveLedger(lg)
+        try {
+          const tasks = store.loadTasks(); const tk = tasks.find((x) => x.insightId === id)
+          if (tk) { const mapSt = status === 'done' ? 'done' : status === 'waiting' ? 'waiting' : 'doing'; if (tk.status !== mapSt) { tk.status = mapSt; tk.updatedAt = Date.now(); store.saveTasks(tasks) } }
+        } catch { /* ignore */ }
         store.appendAudit({ type: 'insight_status_manual', id, status })
         return { ok: true }
       }
@@ -347,7 +351,7 @@ export function apply(ctx, config = {}) {
           if (!it) return { text: '没有找到这个工作项' }
           it.status = args.status
           it.archiveReady = args.status === 'done'
-          lg.overrides = { ...(lg.overrides || {}), [it.id]: args.status }
+          lg.overrides = {} // 不再把洞察状态永久钉死；任务状态由任务看板权威维护
           store.saveLedger(lg)
           try {
             const r = syncTasksFromLedger(store.loadTasks(), lg)
@@ -363,9 +367,9 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_dispatch',
-      description: '把任务派给其他 agent（agent-mesh 任务总线），或让它继续之前的对话：action=send 发给 opencode / hermes / dsh（跨机写 d70/opencode；不带 session=新建会话，带 session=续接之前的对话）；sessions 列出该 agent 最近的会话（拿 session id）；status 查任务进度/结果；agents 看各 agent/子角色分工、当前忙闲与派活规则（派活前先查它）；tasks 看最近任务。续接优先：同一条任务/项目先回原负责 agent 的原会话（action=sessions 拿 session id → send 带 session），不得因开发类改派其他 agent；原会话过长才在原 agent 新建会话并附任务总结/目录/已有文档。老板的活该由别的 agent 做时用它，不要自己硬做。',
+      description: '把任务派给其他 agent（agent-mesh 任务总线），或让它继续之前的对话：action=send 发给 opencode / hermes / dsh（跨机写 d70/opencode；不带 session=新建会话，带 session=续接之前的对话）；sessions 列出该 agent 最近的会话（仅 opencode 支持；dsh/hermes 用 action=agents 的「任务归口」拿原会话候选 id）；status 查任务进度/结果；agents 看各 agent/子角色分工、当前忙闲与派活规则（派活前先查它）；tasks 看最近任务。续接优先：同一条任务/项目先回原负责 agent 的原会话（action=sessions 拿 session id → send 带 session），不得因开发类改派其他 agent；原会话过长才在原 agent 新建会话并附任务总结/目录/已有文档。老板的活该由别的 agent 做时用它，不要自己硬做。',
       parameters: { type: 'object', properties: { action: { type: 'string', enum: ['send', 'status', 'agents', 'tasks', 'sessions'] }, agent: { type: 'string', description: '目标 agent：opencode / hermes / dsh / d70/opencode' }, message: { type: 'string', description: '任务说明（含目录/文件/目标/验收）' }, session: { type: 'string' }, cwd: { type: 'string' }, wait: { type: 'boolean', description: 'true = 等这一轮跑完再返回结果（长任务别用）' }, taskId: { type: 'string' } }, required: ['action'], additionalProperties: false },
-      output: textOut, timeoutMs: 60000, isConcurrencySafe: () => true,
+      output: textOut, timeoutMs: 60000, isConcurrencySafe: () => false,
       async execute(args = {}) {
         try {
           if (args.action === 'agents') {
@@ -411,6 +415,8 @@ export function apply(ctx, config = {}) {
               notes: String(args.message || '').slice(0, 2000),
               source: 'dispatch',
               meshTaskId: d.taskId,
+              session: String(args.session || ''),
+              continued: !!args.session,
               meshStatus: 'queued',
               createdAt: now,
               updatedAt: now,

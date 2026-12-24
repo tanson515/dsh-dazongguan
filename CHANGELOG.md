@@ -1,34 +1,45 @@
 # 变更记录
 
-## 0.2.0（开发中）
+## 未发版（2026-12-23 ～ 2026-12-24）
 
-### 新增
-- 事件引擎：Trigger / Event / Decision / Action + 审计（`lib/engine.js`、`lib/store.js`）。
-- 默认事件 E1–E8（晨间巡检、心跳巡检、重要邮件、订阅源新文章、行为洞察、会话卡在等确认、任务完成/失败、自定义 watch）。
-- 来源：邮件（IMAP，headers/body 可配）、RSS/Atom、Hacker News、本地 DSH 会话、微博热搜、B站热门（知乎热榜需登录态）。
-- LLM 层（`lib/llm.js`）：用 DSH 默认模型做「值不值得说」判断、行为洞察语义总结、邮件回复/草稿；token 预算可配（默认无限）。
-- 动作 A0–A4：收件箱 / 投递会话 / 新建会话执行 / 通知 Webhook / 工具动作（`mail.reply`、`mail.draft`）。
-- 权限 L0–L4：默认 L0–L2 自动、L3 逐次确认、L4 禁止；均可在设置里调整。
-- 任务看板（任务总账）与任务巡检（E6/E7）。
-- 跨设备同步 / 多用户：`lib/sync.js` + `scripts/sync-server.mjs`（每用户 token）。
-- 面板：收件箱 / 事件 / 任务 / 设置 + 首次使用引导。
-- 左侧面板入口：`sidebar.panellist`（id=dazongguan，order=30）+ `main`（key=dazongguan），与插件市场 / 自动化任务 / 代码评审同排。
-- 会话通知：首次使用自动新建长期会话「大总管」；巡检/事件按批合并成一条消息投递到该会话并询问怎么处理（内置事件默认动作 A1）。
-- 会话通知修正：投递消息带 `source.kind = schedule`（调度上下文，不显示成 user 消息），文本为给会话 agent 的巡检指令，由「大总管」回复老板；旧会话自动归档。
-- 知乎热榜：可用 `zhihu-cli auth import` 的登录态（读取 `~/.zhihu-cli/config.json` 的 Cookie）拉取；无登录态时保持原行为。
-- X 时间线来源：通过 `xreach-cli`（`~/.config/xfetch/session.json` 登录态）拉取首页时间线；设置页与社交触发平台选择里加了 X。
-- 行为洞察升级为「工作台账」：读 DSH / opencode / Hermes 三个 agent 的会话，LLM 总结每个会话在做什么工作，把同一件事的多个会话归并成工作项（进行中 / 已完成 / 搁置），存 `ledger.json`，面板新增「台账」页。
-- 工具：`dazongguan_status` / `_run` / `_inbox` / `_ack` / `_confirm` / `_watch` / `_task` / `_prefs`。
-- 邮件授权码存 DSH credentials（`dazongguan.mail.pass`）。
+### 架构（v3 大脑 / 手脚 + v4 任务档案）
+- 重定位：插件只做发现、判断、调度、提醒、反馈；收发信/浏览/执行交给 agent 自身能力。
+- 下线：IMAP/SMTP 邮件、RSS/Hacker News/社交抓取、自定义 watch、A4 动作、旧 E1/E3/E4/E8；依赖中的 `imapflow`、`nodemailer` 移除。
+- 保留默认触发：E2 心跳巡检（唤醒大总管）、E5 行为洞察、E6 会话卡等确认、E7 任务会话/DSH 定时任务、E9 任务看板到期/卡住。
+
+### 行为洞察
+- 增量扫描：`lastScanAt` 检查点 + `sessionMeta`；只摘要新增/变化会话；无变化轮零 LLM；检查点遇并发更新回退到最早未摘要会话-3s。
+- 归并：已完成且分组无变化的旧项原样携带；标题规范/ID 复用；roster `usedFor` 按稳定 id 复用缓存；merge digest 去重。
+- 容错：LLM 失败/空/漏分组时保留旧工作项，不再重建覆盖；只给真正新分组建 fallback 项。
+- 用户习惯：增量提炼 + 相似度去重（归并旧 id / 仅明显更完整且高置信才改写 / 单轮新增 ≤2）。
+- 任务状态权威：`syncTasksFromLedger` 只同步标题/负责/摘要，不覆盖 status/nextStep；档案刷新不再看 status；移除永久 `overrides`。
+- 暂停任务：不参与归并、不催报；恢复后强制归并一次；已完成任务不催报。
+- 新结果报告：只认本轮重摘要的新 result；与旧结果相同或相似度≥0.72 视为换措辞；首次只建基线；投递成功才清 `pendingResults`，失败可重试。
+- 缓存：`sessions`（受 `sessionMeta` 约束）与 `resultsSeen` 清理；普通汇总状态改按任务看板分类。
+
+### 任务与派活
+- 任务新状态 `paused` + `resumeWhen`（恢复条件）：报表/快照/UI 单列「⏸ 已暂停」，不进在跑/等你决定；E9 跳过；任务页可按状态分类、暂停显示恢复条件。
+- 停滞提醒：doing 超 6h 无新会话 → E2 心跳附提醒（6h 节流 `state.stallRemindedAt`）；快照标「⏳ 可能停滞 N 小时」；E9 卡住检测改用实际会话活动 `recentAt`。
+- 派活规则：同任务必须回**原 agent 原会话**续接（`send` 带 `session`）；不得因开发类改派；仅原会话过长才在原 agent 新建会话并附任务总结/目录/文档；`action=agents` 新增「任务归口（原 agent + 同组最近会话候选）」。
+- 派单跟踪：`trackDispatchTasks` 逐条 `upsertTask`（避免覆盖并发更新）；结果通知失败保留 `notified=false` 重试；记录 `session/continued`。
+- 任务看板/洞察/回归证据：见 `D:\DSH Workspace\dsh-dazongguan-internal\实现计划.md`。
+
+### 引擎与稳定性
+- `loadState` 保留未知字段并新增 `stallRemindedAt`、`skippedCandidates`。
+- E7「定时任务即将执行」倒计时预告预筛；LLM 判 `worth=false` 的候选记入 `skippedCandidates`（24h 不重问）。
+- E5 后台 job 逐批保存改读最新 ledger 再合并，避免覆盖并发写入；派活工具改 `isConcurrencySafe=false`。
+- 新结果投递/派单结果通知失败保留待重试；`dazongguan_insight setStatus` 与 RPC 均明确同步任务看板且不再钉死状态。
+- 读坏 JSON 先备份 `.corrupt-<ts>`；toast 脚本转义单引号并使用唯一临时文件；mesh 配置优先读 `DSH_HOME/agent-mesh/agents.json`。
+- 大总管会话创建选择最常用工作区（`workspaceId` + `attachSession` 兜底）；已存在但未归组的会话会被自动挂入，不再落「未分组」。
+
+### 界面
+- 任务页改为**项目进度表**：六个分类可展开/收起；折叠显示分类数量 + 摘要（标题与下一步/恢复条件），展开显示详情表（任务/负责/进度说明/时间节点/档案）；支持全部展开/收起。
+- 行为洞察页用户习惯改为**编号列表**：1/2/3… 正文加粗，标注类别（Agent 分工/子 Agent 分工/工作流程/身份安排/工作内容）、置信度、最近确认、依据。
+- 修复 React `marginTop` 误作 DOM prop 的警告。
 
 ### 测试
-- `node test/smoke.mjs`：10 项。
-- `node test/engine.mjs`：9 项（闸门、权限、确认流、A0–A4、审计）。
-- `node test/sync.mjs`：同步与鉴权。
-- `node test/client-smoke.mjs`：客户端槽位注册。
+- `npm test`：smoke / engine / session-flow / insight / watch / sync / client-smoke / mesh / render 共 9 套；渲染测试覆盖进度表折叠展开、暂停恢复条件、习惯编号与类别。
 
-### 已知限制
-- 自动发帖/点赞的社交平台适配尚未实现（需平台登录态）；邮件回复/草稿需配置 SMTP 与授权码后真实测试。
-- 知乎热榜 401（需登录）；跨设备同步需用户自建同步端点。
-- npm 发布 / GitHub 开源 / dshmarket 上架待账号权限。
-- 行为洞察 v2（全部重做）：读 DSH / opencode / Hermes（含子 agent）会话，LLM 总结每个会话在做什么 + 下一步 + 状态；归并成工作项（需要继续推进 / 已完成·可归档），提炼可变化的用户习惯（habits.json），面板「行为洞察」页（进度条、习惯、手动改状态）；首次全量后台逐批跑带进度。
+## 0.2.0 早期（2026-12-22，大部分已被 v3/v4 取代）
+- 事件引擎 Trigger/Event/Action/审计、A0–A4 动作、权限 L0–L4、Windows toast/Webhook、任务看板、跨设备同步（保留）。
+- 早期邮件/社交/自定义 watch/RSS 能力已下线，不再列出。

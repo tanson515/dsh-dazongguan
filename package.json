@@ -1,7 +1,7 @@
 {
   "name": "dsh-dazongguan",
   "version": "0.2.0",
-  "description": "大总管 — proactive butler for DeepSeek Harness: wakes up on its own, watches mail, feeds, social trends and your sessions, decides what is worth telling or doing.",
+  "description": "大总管 — 给 DeepSeek Harness 的主动管家：行为洞察、任务档案、项目进度表、派活续接与跟进、催报新结果；只在需要拍板或验收时找你。",
   "type": "module",
   "main": "index.js",
   "icon": "./icon.svg",
@@ -28,10 +28,11 @@
   "keywords": [
     "dsh",
     "dsh-plugin",
+    "butler",
     "proactive",
     "assistant",
-    "butler",
-    "digest"
+    "task-board",
+    "insight"
   ],
   "license": "MIT",
   "scripts": {
@@ -41,10 +42,6 @@
   "engines": {
     "node": ">=22.15.0",
     "dsh": ">=0.3.0-rc.1 <0.4.0-0"
-  },
-  "dependencies": {
-    "imapflow": "^2.15.1",
-    "nodemailer": "^10.6.10"
   },
   "dsh": {
     "bundle": {

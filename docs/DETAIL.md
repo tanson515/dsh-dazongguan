@@ -1,70 +1,67 @@
-# 大总管 · 功能与使用
+# 大总管面板与能力说明（v4）
 
-大总管（`dsh-dazongguan`）是给 DeepSeek Harness 用的主动管家插件：按事件规则自己醒来，扫来源、判断、提醒或执行。
+## 页面结构
 
-## 首次使用
+插件管理器 → 大总管，顶部标签：**任务** / **行为洞察** / **触发规则** / **运行日志** / **设置**。
 
-安装并启用后打开 **插件 → 大总管**，会先看到引导：
+### 任务 · 项目进度表
 
-1. 行为分析看多久的会话：全部 / 最近 1 个月 / 2 周 / 1 周
-2. 发现之后默认动作：A0 收件箱 / A1 投递会话 / A2 新建会话执行 / A3 通知 / A4 工具动作
-3. 兴趣关键词（可选）
+- 顶部总览：各分类数量（在跑 / 等你决定 / 已暂停 / 待你验收 / 待办 / 已完成）与「全部展开 / 全部收起」。
+- 每个分类是一行可点击的折叠栏：
+  - **收起时**：分类名 + 数量 + 一行摘要（最多列 3 条任务的标题与当前下一步 / 暂停恢复条件，超出显示「等 N 项」）。
+  - **展开时**：表格详情——任务（含来源徽标、派单号/是否续接原会话、可展开的任务档案）、负责 agent、进度/说明（在跑显示下一步；暂停显示恢复条件；完成显示结果；失败显示错误；可带最近结果）、时间节点（已耗时、开始、下一节点、截止）。
+- 默认展开：在跑、等你决定、已暂停、待你验收；待办、已完成默认收起（历史派活记录较多，可随时展开）。
+- 状态与下一步由大总管/老板维护（洞察不会自动覆盖）；暂停任务不进「在跑/等你决定」，不催、不派活。
 
-完成后进入主面板。
+### 行为洞察
 
-## 面板
+- 顶部：运行行为洞察（手动）、洞察范围（7d / 14d / 30d / 全部；改后后台重跑）、进度条、出错提示。
+- **用户习惯**：按 1、2、3… 编号排列；每条先写清习惯正文，下面标注类别（Agent 分工 / 子 Agent 分工 / 工作流程 / 身份安排 / 工作内容）、置信度、最近确认时间，以及依据。长期有效，停用（retired）不显示。
+- **Agent 一览**：各 agent 的会话数、用途（usedFor）、角色/子 agent、项目列表、最近活动。
+- **洞察台账（工作项）**：需要推进 / 等待中 / 已完成（可归档）三组；每条有摘要、给老板的建议、下一步、会话数与更新时间。
 
-- **收件箱**：待处理 / 全部 / 邮件 / 资讯 / 热搜 / 关于你 / 任务 筛选；每条可 确认执行 / 已读 / 忽略 / 完成；可「立即巡检」。
-- **事件**：内置 E1–E8 事件规则（可停用）；添加自定义事件（关键词 watch / 社交平台热搜）；查看规则的动作、频率。
-- **任务**：任务看板，按 待办 / 进行中 / 等待中 / 待验收 / 已完成 分列；可添加、改状态、删除。
-- **设置**：巡检节律、LLM、兴趣与来源（HN / 本地会话 / RSS / 微博 / 知乎 / B站）、邮件（IMAP）、动作与投递（会话、Webhook、L0–L4 授权）。
+## 触发规则（内置 E2/E5/E6/E7/E9）
 
-## 事件规则（Trigger）
+| 规则 | 类型 | 默认间隔 | 作用 |
+| --- | --- | --- | --- |
+| E2 心跳巡检 | schedule | 60 分钟 | 唤醒大总管会话，由 agent 自己判断这一轮做点主动的事；对 doing 超 6 小时无新会话的任务附「⏳ 停滞提醒」（节流 6h，由 `state.stallRemindedAt` 记录） |
+| E5 行为洞察 | session | 360 分钟 | 增量扫会话 → 新结果/归档工作项/用户习惯/Agent 分工；有新结果发 `[大总管 · 新结果]`，有建档/时间节点缺口发任务调研请求 |
+| E6 会话卡在等确认 | task | 5 分钟 | 扫 DSH 会话 pendingInput 与 opencode 失败/未收尾会话；LLM 判为不值得的候选记住 24h 不重复问 |
+| E7 任务完成/失败 | task | 5 分钟 | 跟踪会话结束 + DSH 定时任务过期（「即将执行」倒计时预告预筛掉，不问 LLM） |
+| E9 任务看板巡检 | task | 5 分钟 | 到期/卡住（默认 3 天，用实际会话活动 recentAt 而非同步时间）提醒 + toast；跳过 done/paused |
 
-每条 Trigger 有：`id, name, kind, params, schedule, action(A0–A4), level(L0–L4), enabled, cooldownMinutes`。
+## 大总管会话与工作区
 
-内置：
+- 首次使用创建「大总管」会话时，`sessionController.create({ cwd, workspaceId })` 选择**最常用工作区**（`workspaceRegistry` 中 `sessionIds` 最多者；若 `channels.newSessionCwd` 等于某工作区 path 则优先它），并 `attachSession` 兜底；已有大总管会话若不在任何工作区，tick 会自动挂入并审计 `owner_session_workspace`，不会停在「未分组」。
 
-| ID | 名称 | 触发 |
-|---|---|---|
-| E1 | 每日晨间巡检 | 每天 09:00 全量巡检 + 摘要 |
-| E2 | 心跳巡检 | 每 60 分钟全量巡检 |
-| E3 | 重要邮件提醒 | 邮件轮询 |
-| E4 | 订阅源新文章 | RSS 轮询 |
-| E5 | 行为洞察 | 每 1440 分钟会话洞察 |
-| E6 | 会话卡在等确认 | 每 5 分钟检查 DSH 会话 pendingInput |
-| E7 | 任务完成/失败 | 每 5 分钟检查大总管新建的任务会话状态 |
-| E8 | 自定义 watch 模板 | 用户通过对话/面板创建 |
+## 派活与任务归口
 
-## 动作（A0–A4）与权限（L0–L4）
+- `dazongguan_dispatch action=agents`：mesh 在线 agent + 行为洞察 Agent 一览 + 忙闲 + **任务归口**（每个进行中/等待/暂停任务的原 agent 与同组最近会话候选 id，续接前需核对标题/档案）+ 派活规则。
+- 规则最高优先：同一条任务回原负责 agent 原会话续接（`send` 带 `session`）；禁止因为开发类改派其他 agent；仅原会话过长/不可用才在原 agent 新建会话并附任务总结、目录、已有文档、验收。
+- `action=sessions` 仅 opencode 支持列表；dsh/hermes 用任务归口给的原会话候选 id。
+- 派单记录 `session`/`continued`；`trackDispatchTasks` 用 `upsertTask` 逐条更新（不覆盖并发改动）；完成/失败通知失败会保留 `notified=false` 下轮重试。
 
-- A0 记入收件箱（默认）
-- A1 投递到配置的会话（sessionController.prompt）
-- A2 新建会话并投递任务
-- A3 POST 到配置的通知/IM Webhook
-- A4 以任务模板新建会话执行
+## 行为洞察数据与安全边界
 
-权限：`levels` 把 L0–L4 映射为 auto / confirm / deny；默认 L0–L2 auto、L3 confirm、L4 deny，全部可在设置里改。处于 confirm 的事件状态为 `awaiting_confirm`，在收件箱点「确认执行」才会执行。
+- 只读取本机会话：DSH（`~/.dsh/sessions/**/session.v4.jsonl(.zstd)`）、opencode（`~/.local/share/opencode/opencode.db` 的 session_v2）、Hermes（`%LOCALAPPDATA%/hermes/state.db`）。
+- 增量扫描：`lastScanAt` 检查点 + `sessionMeta` 轻量索引；只对新变化会话调 LLM 摘要；无变化轮零 LLM；已完成且分组未变的旧项原样携带。
+- 归并容错：LLM 报错/空输出/漏分组时保留旧工作项（不降级改名换 id）；新分组才建 fallback 项；写盘失败不破坏旧数据。
+- 暂停任务：不送归并、不催报；恢复时强制重新归并一次。已完成任务不催报。
+- 新结果：仅本轮重新摘要的会话；与上次结果相同或相似度 ≥0.72 视为旧结果换措辞；首次只建基线；投递成功前保留 `pendingResults`，失败重试；每条最多 240 字。
+- 状态权威：任务看板 `status/nextStep` 归大总管/老板；`syncTasksFromLedger` 只同步标题/负责/摘要，不再覆盖；`dazongguan_insight setStatus` 不再写永久 `overrides`；普通汇总按任务看板状态分类。
+- 缓存清理：`ledger.sessions` 只保留当前范围索引内的会话摘要；`resultsSeen` 只保留有结果的现存会话。
+- JSON 损坏：读取失败时复制为 `*.corrupt-<ts>` 后降级，不静默丢证据。
 
-## 社交动作（A4 工具动作）
+## 设置项（当前有效）
 
-A4 的 `trigger.params.tool` 可选：
+- `enabled` 总开关、`intervalMinutes` 巡检节律（默认 60）、`dailyLimit`（0=无限）、`quiet` 勿扰时段、`llm.enabled / llm.dailyBudget / llm.provider / llm.model`（空=DSH 默认）。
+- `analysisRange` 洞察范围（7d/14d/30d/all）、`defaultAction`、`levels` 权限策略（L0–L4）。
+- `channels.sessionId` 大总管会话、`newSessionCwd`（优先工作区）、Webhook、`windowsToast`。
+- `sync.enabled/url/token/user/intervalMinutes`（自建同步端点，`scripts/sync-server.mjs`）。
+- `tasks.stallDays`（E9 卡住天数，默认 3）。
 
-- `mail.reply`：用 DSH 默认模型写回复，经 nodemailer + SMTP 发出（需邮件账号/授权码 + SMTP 主机）
-- `mail.draft`：写草稿到 `<数据目录>/drafts/*.md`
-- `bilibili.like`：对事件里的 B站视频链接点赞（需在设置页「社交平台登录态」保存 B站 Cookie，含 `bili_jct`）
-- `weibo.post`：发一条微博（可用 `trigger.params.text` 模板，支持 `{event}` `{title}` `{url}`；未填则用 LLM 生成；需微博 Cookie 含 `XSRF-TOKEN`）
+已下线：IMAP/SMTP 邮件、RSS/HN 抓取、社交热搜/发帖、自定义 watch、A4 工具动作；相关界面与设置不再展示。
 
-Cookie 存 DSH credentials（`dazongguan.bilibili.cookie` / `dazongguan.weibo.cookie`），不写 settings.json。这些是平台私有接口，可能随平台改版失效；默认按 L3 逐次确认。
+## 变更记录
 
-## 数据
-
-`<DSH_HOME>/dazongguan/`：`settings.json`、`triggers.json`、`events.json`、`tasks.json`、`profile.json`、`state.json`、`digests.json`、`audit.jsonl`。
-
-邮件授权码走 DSH credentials 的 `dazongguan.mail.pass`。
-
-## 已知限制（当前版本）
-
-- 社交源目前支持公开的微博热搜 / 知乎热榜 / B站热门；需登录的平台（小红书 / X 等）与自动回复/发帖/点赞、跨设备同步尚未接入（M6–M8）。
-- 行为洞察的 LLM 语义总结与确定性统计会一起给出；LLM 关闭时只有统计。
-- 通知 Webhook 需要自己提供地址（系统通知/IM 推送的完整接入待 M4 完善）。
+- 2026-12-24：按审计修复与界面改版重写本文——任务项目进度表（折叠/汇总/详情/暂停恢复条件）、用户习惯编号列表（类别/依据/置信度）、大总管会话归入工作区、派活续接优先与任务归口、新结果基线与重试、状态权威与 overrides 移除、跳过候选记忆、并发写保护、E9 实际进展基准、toast 转义等。依据：老板 2026-12-24 要求与审计结果。

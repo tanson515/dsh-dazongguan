@@ -1,70 +1,51 @@
-# 大总管（dsh-dazongguan）
+# 大总管 · dsh-dazongguan
 
-一个给 DeepSeek Harness 用的「贾维斯式」主动管家：它自己醒来，看邮件、刷帖子、读会话、盯任务，判断值不值得说；该提醒的提醒、该做的做，并守住分寸和边界。
-
-> 状态：v0.2.0 开发中（实现计划 M0–M9）。
-> 需求与边界文档（PRD、实现计划、验收清单、发布清单）是内部文档，保存在本地 `dsh-dazongguan-internal/`，不随公开仓库发布。
+给 DeepSeek Harness（DSH）用的主动管家插件（v4）：先「行为洞察」读懂你在用各个 agent 做什么、有哪些长期习惯，再对每个任务深读资料写出任务档案，然后主动推进——派活、跟进、核实；只在需要你拍板或验收时找你。
 
 ## 它做什么
 
 | 能力 | 说明 |
-|---|---|
-| 事件引擎 | Trigger（事件规则）→ 来源 → 判定闸门 → 动作 → 审计；常驻调度，默认每 60 分钟巡检 |
-| 默认事件 E1–E8 | 晨间巡检、心跳巡检、重要邮件、订阅源新文章、行为洞察（工作台账 + 用户习惯）、会话卡在等确认、任务完成/失败、自定义 watch |
-| 来源 | 邮件（IMAP，读取程度可配：邮件头/正文）、RSS/Atom、Hacker News、本地 DSH 会话、微博热搜、知乎热榜（需 `zhihu-cli` 已登录，Cookie 在 `~/.zhihu-cli/config.json`）、B站热门、X 时间线（需 `xreach-cli` 已登录，`~/.config/xfetch/session.json`） |
-| LLM | 用 DSH 默认模型：判断值不值得说、行为洞察（会话摘要 + 工作项归并 + 用户习惯提炼）；预算默认无限、可配 |
-| 动作 A0–A4 | 收件箱 / 投递会话 / 新建会话执行 / 通知 Webhook / 工具动作 |
-| 权限 L0–L4 | 默认 L0–L2 自动、L3 逐次确认、L4 禁止；所有级别可在设置里调整 |
-| 任务看板 | 任务总账（待办/进行中/等待中/待验收/已完成） |
-| 面板 | 插件 → 大总管：收件箱、事件规则、任务、设置；首次使用引导（分析范围、默认动作、兴趣） |
-| 邮件回复 / 草稿（M7） | A4 工具动作：`mail.reply` 用 LLM 写回复并通过 SMTP 发出；`mail.draft` 生成草稿到 `drafts/` |
-| 跨设备同步 / 多用户（M8） | 自建同步端点 `scripts/sync-server.mjs`（每用户 token）；同步用户创建的事件、任务、画像 |
-| 社交动作（M7） | A4 工具动作 `bilibili.like`（B站点赞）、`weibo.post`（微博发帖），使用 DSH credentials 里的平台 Cookie；默认需确认 |
-| 跨 agent 任务巡检（M5） | 读 opencode 会话库（`opencode.db`，只读）提示失败/未收尾会话；读 DSH 定时任务存储提示即将执行/过期任务 |
-| 通知（M4） | A3：Webhook（notifyWebhook / imWebhook）+ Windows toast（`channels.windowsToast`，默认开） |
-| 桌面入口 | 左侧面板栏（与插件市场 / 自动化任务 / 代码评审同一排）新增「大总管」入口；原插件配置页保留 |
-| 会话通知 | 首次使用自动新建长期会话「大总管」；之后巡检 / 事件按批合并成一条调度上下文（`source.kind=schedule`，不冒充用户消息）投递到该会话，由会话里的「大总管」向你汇报并询问怎么处理；收件箱仍留档 |
+| --- | --- |
+| 行为洞察（E5） | 增量扫描 DSH / opencode / Hermes 本地会话（不读原文外传；摘要/习惯调用 DSH 默认 LLM），产出工作项、用户习惯、Agent 分工一览；**状态与下一步以任务看板为准**，洞察只做建议 |
+| 任务档案 | 大总管深入调研后写「初衷 / 需求 / 设计 / 变动 / 完成标准 / 出处」；没建档的任务不会当事实汇报或自动推进 |
+| 项目进度表 | 任务页按「在跑 / 等你决定 / 已暂停 / 待你验收 / 待办 / 已完成」分类，可展开收起；分类折叠后仍有数量与摘要，展开后有进度/说明、负责 agent、时间节点与档案 |
+| 已暂停 | 条件未达（等硬件、等朋友测试结果、等老板指示等）的任务标 `paused` + `resumeWhen`（恢复条件）；暂停期间不进在跑/等你决定，不催、不派活，恢复后再回到正常流程 |
+| 新结果必报 | 关注中的任务会话产出新结果（非旧结果换措辞）→ 发消息让大总管在其会话里向你报告；首次运行只建基线，投递失败会保留重试 |
+| 心跳巡检（E2） | 每小时唤醒大总管自己判断这一轮做点主动的事；对 doing 超 6 小时无新会话的任务加「⏳ 停滞提醒」要求核实处置（派活/暂停/关闭） |
+| 会话/任务巡检（E6/E7/E9） | E6：会话卡在等确认、opencode 失败/未收尾；E7：任务会话完成/失败、DSH 定时任务过期（「即将执行」倒计时预告已预筛，不问 LLM）；E9：任务到期/卡住提醒（窗口+toast） |
+| 任务看板工具 | `dazongguan_task`（add/list/update/remove，状态 todo/doing/waiting/review/paused/done，暂停写 `resumeWhen`）；`dazongguan_dossier` 写/读档案；`dazongguan_insight` 查看洞察台账 |
+| 派活（agent-mesh） | `dazongguan_dispatch`：`agents` 看分工、忙闲、**任务归口（原 agent + 原会话候选）**与派活规则；`send` 派给 opencode/hermes/dsh（带 `session` 续接原会话）；`status`/`tasks`/`sessions` 查进度与会话（sessions 列表仅 opencode 支持） |
+| 用户习惯 | 从会话提炼的长期习惯（分工、流程、身份安排、工作内容），常驻注入「大总管」会话；洞察页按 1/2/3 编号列清每条是什么、类别、依据与置信度 |
 
-## 安装
+## 派活铁律（最高优先）
 
-在 DSH 的「插件」页添加 `dsh-dazongguan`，或：
+同一条任务/项目必须**回原负责 agent 的原会话续接**（先 `dazongguan_dispatch action=agents` 看「任务归口」，带 `session` 发送）；**不得因为“是开发类”就改派 opencode 或其他 agent**。只有原会话确实过长/不可用、或老板明确要求换人时才换方式；原会话过长时也留在原 agent：新建会话并在消息里写清任务总结、项目目录、已有文档/进度与验收。只有全新任务才按「用来干什么」选人。
 
-```
-dsh plugin --profile desktop add dsh-dazongguan
-```
-
-本地目录安装用 `plugin_manager install_bundle`，目标为本目录绝对路径。首次安装后按面板引导完成设置。
-
-首次使用完成后，大总管会自动新建一个名为「大总管」的会话，之后每次巡检（邮件 / 订阅 / 热榜 / 任务等）发现值得说的事，都会在这个会话里列出并问你想怎么处理。
-
-> 本地 `link:` 安装时 pnpm 不会安装本包的依赖；请在插件目录执行 `npm install --omit=dev`（安装 imapflow、nodemailer）。npm 发布安装则自动处理。
-
-## 数据与隐私
-
-- 数据目录：`<DSH_HOME>/dazongguan/`（默认 `~/.dsh/dazongguan/`）：settings / triggers / events / tasks / profile / state / digests / ledger / habits / audit。
-- 邮件授权码存 DSH credentials（`dazongguan.mail.pass`），不写进 settings.json。
-- 数据只存本机；LLM 分析会把相关摘要发给当前 DSH 默认模型（可在设置里关闭 LLM 或设预算）。
-- 行为洞察读三个 agent 的本地会话（含子 agent 会话）：DSH（`~/.dsh/sessions` zstd JSONL）、opencode（`~/.local/share/opencode/opencode.db`）、Hermes（`%LOCALAPPDATA%/hermes/state.db`），以及身份定义（opencode `.opencode/agents/*.md`、DSH preset、Hermes profile/SOUL.md）；范围由「分析范围」设置决定。每个会话用 LLM 总结「在做什么工作 / 产出 / 状态（继续推进|已完成）/ 下一步」，同一件事的多个会话归并成一个工作项，并提炼「用户习惯」（agent/子 agent 分工、身份安排、工作流程；会随行为变化更新）。台账存 `ledger.json`，习惯存 `habits.json`，面板「行为洞察」页（进度条 / 用户习惯 / 需要继续推进 / 已完成·可归档 / 手动改状态）。首次全量是后台任务逐批跑、带进度条。
-
-## 给 Agent 的工具
-
-`dazongguan_status` / `dazongguan_run` / `dazongguan_inbox` / `dazongguan_ack` / `dazongguan_confirm` / `dazongguan_watch` / `dazongguan_task` / `dazongguan_prefs`
-
-## 开发
+## 安装与开发
 
 ```powershell
-npm install
-npm test
+# 本仓库通过 DSH 插件 manager / profile link 加载（D:\DSH Workspace\dsh-dazongguan）
+pnpm install        # 开发依赖：jsdom / react / react-dom（渲染测试）
+npm test            # 9 套：smoke / engine / session-flow / insight / watch / sync / client-smoke / mesh / render
 ```
 
-`npm test` 会跑：smoke（设置/解析/洞察）、engine（闸门/权限/确认/动作）、session-flow（会话投递）、insight（行为洞察）、watch（真实源 watch）、social（社交动作 mock）、sync（同步端点）、client-smoke（槽位注册）、render（jsdom 面板渲染）。
+- 运行环境：DSH 0.3.0-rc.5（`engines.dsh >=0.3.0-rc.1 <0.4.0`）；Node ≥ 22.15；无运行时第三方依赖（仅内置模块 + 宿主服务）。
+- 数据：`%DSH_HOME%\dazongguan\`（默认 `C:\Users\<你>\.dsh\dazongguan`）：`settings.json` `triggers.json` `events.json` `tasks.json` `ledger.json` `habits.json` `dossiers.json` `dossiers/*.md` `state.json` `audit.jsonl`；关键数据写盘为原子替换，损坏 JSON 会先留 `.corrupt-<ts>` 备份。
+- 会话归属：大总管会话创建/迁移时归入**最常用工作区**（`workspaceRegistry` 会话数最多者；若设置了 `channels.newSessionCwd` 且等于某工作区 path 则用它），不再落到「未分组」。
 
-旧 v0.1.0 原型源码归档在 `archive/dsh-proactive-assistant-v0.1.0.zip`。
+## 面板
+
+插件管理器 → 大总管：
+
+- **任务**：项目进度表（分类可展开/收起；全部展开/收起；每条含任务、负责、进度/说明、时间节点、档案；暂停显示恢复条件）。
+- **行为洞察**：用户习惯编号列表（每条正文 + 类别 + 置信度 + 最近确认 + 依据）；Agent 一览；洞察台账（工作项摘要/建议/下一步）。
+- **触发规则 / 运行日志 / 设置**。
+
+## 文档
+
+- 公开说明：本 README、[docs/DETAIL.md](docs/DETAIL.md)、[CHANGELOG.md](CHANGELOG.md)
+- 内部需求与实现记录：`D:\DSH Workspace\dsh-dazongguan-internal\`（PRD、需求确认、实现计划；不随包发布）
 
 ## 变更记录
 
-- 2026-12-22：M0 改名与骨架：包名 `dsh-dazongguan`、中文名「大总管」；新增事件引擎（Trigger/Event/Action/审计）、默认事件 E1–E8、LLM 判断、社交热搜来源、任务看板、首次使用引导；旧 v0.1.0 原型归档。依据：PRD Q1–Q32 + 实现计划 M0–M1。
-- 2026-12-22：M7/M8 首轮：A4 工具动作 `mail.reply` / `mail.draft`（nodemailer SMTP + LLM 草稿）；`lib/sync.js` + `scripts/sync-server.mjs`（每用户 token，跨设备同步任务/自定义事件/画像）；本地 link 安装需先 `npm install`。依据：PRD Q28 全做 + 实现计划 M7/M8。
-- 2026-12-22：第 2 轮：`lib/social-actions.js`（bilibili.like / weibo.post）；`test/watch.mjs`、`test/social.mjs`；设置页社交 Cookie 卡片；本地 git 仓库首次提交。依据：实现计划 M6/M7/M9。
-- 2026-12-22：第 3 轮：`scanOpencodeSessions()` 接入 E6（opencode 失败/未收尾会话，node:sqlite 只读）。依据：实现计划 M5 跨 agent。
-- 2026-12-22：第 5 轮：A3 加 Windows toast（`lib/notify.js`）；watch 默认动作用 defaultAction。依据：实现计划 M4 通知补齐。
+- 2026-12-24：文档对齐 v4 现状——删除已下线的邮件/RSS/社交/自定义 watch 描述与依赖；补充行为洞察增量、任务档案、项目进度表、`paused` 暂停态、新结果必报、停滞提醒、派活续接优先与任务归口、工作区归属；测试改为当前 9 套。依据：v3 瘦身与 v4 档案/本轮审计修复后实际代码。

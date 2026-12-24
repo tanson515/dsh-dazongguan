@@ -46,6 +46,7 @@ function overview(onboardingDone = false) {
       { id: 'task-1', title: '测试任务', status: 'doing', nextStep: '下一步', source: 'insight', agent: 'opencode', insightId: 'wi:1' },
       { id: 'task-mesh-t_x', title: '派活任务', status: 'waiting', nextStep: '正在执行（opencode）', source: 'dispatch', agent: 'opencode', meshTaskId: 't_x', resultSummary: '派活结果摘要' },
       { id: 'task-2', title: '待验收任务', status: 'review', nextStep: '', source: 'insight', agent: 'hermes', insightId: 'wi:2' },
+      { id: 'task-3', title: '暂停任务', status: 'paused', resumeWhen: '等摄像头到货', nextStep: '到货前不推进', source: 'insight', agent: 'opencode', insightId: 'wi:3' },
     ] : [],
     dossiers: onboardingDone ? {
       'task-1': {
@@ -85,10 +86,13 @@ root = createRoot(document.getElementById('root'))
 await act(async () => { root.render(React.createElement(Panel)) })
 await new Promise((r) => setTimeout(r, 80))
 text = document.getElementById('root').textContent
-assert.ok(text.includes('任务看板'), 'tasks tab rendered by default')
+assert.ok(text.includes('项目进度表'), 'tasks tab rendered by default')
+assert.ok(text.includes('进度 / 说明'), 'expanded progress table rendered by default')
+assert.ok(text.includes('已暂停'), 'paused category rendered')
+assert.ok(text.includes('等摄像头到货'), 'paused resumeWhen rendered')
 assert.ok(text.includes('测试任务'), 'insight task rendered')
-assert.ok(text.includes('来自行为洞察'), 'insight badge rendered')
-assert.ok(text.includes('大总管派活'), 'dispatch badge rendered')
+assert.ok(text.includes('洞察'), 'insight badge rendered')
+assert.ok(text.includes('派活'), 'dispatch badge rendered')
 assert.ok(text.includes('派活结果摘要'), 'dispatch result rendered')
 assert.ok(text.includes('任务档案'), 'dossier summary rendered')
 assert.ok(text.includes('【初衷】老板要做测试任务'), 'dossier origin rendered')
@@ -97,6 +101,20 @@ assert.ok(text.includes('未建档'), 'no-dossier hint rendered')
 assert.ok(text.includes('待你验收'), 'review column rendered')
 assert.ok(![...document.querySelectorAll('button')].some((b) => b.textContent.includes('收件箱')), 'inbox tab removed')
 assert.ok(text.includes('立即巡检'), 'scan now button kept')
+// 分类可展开/收起：全部收起后表格头消失，汇总行仍在（含数量与预览）；全部展开恢复
+const foldAll = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '全部收起')
+assert.ok(foldAll, 'collapse-all button exists')
+await act(async () => { foldAll.click() })
+await new Promise((r) => setTimeout(r, 30))
+text = document.getElementById('root').textContent
+assert.ok(!text.includes('进度 / 说明'), 'tables hidden after collapse all')
+assert.ok(text.includes('已暂停') && text.includes('等摄像头到货'), 'collapsed summary still shows category count + preview')
+const openAll = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '全部展开')
+assert.ok(openAll, 'expand-all button exists')
+await act(async () => { openAll.click() })
+await new Promise((r) => setTimeout(r, 30))
+text = document.getElementById('root').textContent
+assert.ok(text.includes('进度 / 说明'), 'tables shown after expand all')
 console.log('render ok (tasks):', text.slice(0, 90).replace(/\s+/g, ' '))
 
 // 3) insight tab
@@ -108,9 +126,15 @@ text = document.getElementById('root').textContent
 assert.ok(text.includes('测试工作项'), 'ledger item rendered')
 assert.ok(text.includes('用户习惯'), 'habits rendered')
 assert.ok(text.includes('习惯用 opencode 做编程'), 'habit statement rendered')
+assert.ok(text.includes('按编号排列'), 'habits numbered hint rendered')
+assert.ok(text.includes('Agent 分工'), 'habit kind label rendered')
+assert.ok(text.includes('置信度 high'), 'habit confidence rendered')
+assert.ok(document.querySelectorAll('div').length > 0, 'dom ok')
 assert.ok(text.includes('可归档'), 'archive-ready label rendered')
 assert.ok(text.includes('洞察范围'), 'insight range selector rendered')
-assert.ok(text.includes('等待中'), 'waiting bucket rendered')
+assert.ok(text.includes('等你决定 / 待验收'), 'waiting bucket rendered (by task board status)')
+assert.ok(text.includes('已暂停（等条件/等硬件/等结果）'), 'paused ledger bucket rendered')
+assert.ok(text.includes('⏸ 恢复条件：等摄像头到货'), 'paused ledger resumesWhen rendered')
 assert.ok(text.includes('Agent 一览'), 'agent roster rendered')
 assert.ok(text.includes('game-build'), 'subagent rendered')
 assert.ok(text.includes('按规划执行开发'), 'subagent usedFor rendered')
