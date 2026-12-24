@@ -165,5 +165,31 @@ await ok('rollbackQueuedWatches restores fields of a reused unfinished check tas
   }
 })
 
+await ok('rollbackQueuedWatches keeps a newly created task that was edited before rollback, but removes untouched new task', async () => {
+  const now = new Date(2026, 11, 25, 17, 0).getTime()
+  const prevW = store.loadWatches(); const prevT = store.loadTasks()
+  try {
+    const w = sanitizeWatch({ id: 'w:new-edit', topic: '新建任务被人工改', sources: '官网', frequency: 'daily', at: '09:00' }, {})
+    w.createdAt = now - 2 * 86400000; w.lastQueuedAt = 0; w.lastTaskId = ''
+    store.saveWatches({ version: 1, seeded: true, items: [w] }); store.saveTasks([])
+    const q = engine.proactive.queueDueWatches(now)
+    assert.equal(q.length, 1); assert.ok(q[0].createdTask)
+    const taskId = q[0].taskId
+    store.upsertTask({ id: taskId, title: '老板期间改了标题', status: 'waiting', notes: '别删这个任务' })
+    engine.proactive.rollbackQueuedWatches(q)
+    const cur = store.loadTasks().find((t) => t.id === taskId)
+    assert.ok(cur, 'edited new task survives rollback'); assert.equal(cur.title, '老板期间改了标题'); assert.equal(cur.status, 'waiting'); assert.equal(cur.notes, '别删这个任务')
+
+    const w2 = sanitizeWatch({ id: 'w:new-pristine', topic: '新建未改任务', sources: '官网', frequency: 'daily', at: '09:00' }, {})
+    w2.createdAt = now - 2 * 86400000; w2.lastQueuedAt = 0; w2.lastTaskId = ''
+    store.saveWatches({ version: 1, seeded: true, items: [w2] }); store.saveTasks([])
+    const q2 = engine.proactive.queueDueWatches(now)
+    engine.proactive.rollbackQueuedWatches(q2)
+    assert.equal(store.loadTasks().some((t) => t.id === q2[0].taskId), false, 'untouched new task removed')
+  } finally {
+    store.saveTasks(prevT); store.saveWatches(prevW)
+  }
+})
+
 fs.rmSync(dir, { recursive: true, force: true })
 console.log(`\n${passed} watch checks passed`)

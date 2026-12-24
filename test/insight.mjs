@@ -218,6 +218,20 @@ await ok('insightSummaryLists excludes archived tasks and their ledger items fro
   assert.deepEqual(r.pausedList, [])
 })
 
+await ok('syncTasksFromLedger leaves archived insight tasks untouched and does not delete them when items disappear', () => {
+  const archived = { id: 'task-archived-keep', title: '归档时的标题', status: 'done', source: 'insight', insightId: 'wi:archived-keep', agent: 'dsh', notes: '归档备注', archived: true, insightTitle: '归档时的标题', insightAgent: 'dsh', createdAt: 1, updatedAt: 1234 }
+  const ledgerNew = { items: [{ id: 'wi:archived-keep', title: 'LLM 新标题', summary: 'LLM 新摘要', status: 'done', agents: ['hermes'], roles: [], nextSteps: [] }] }
+  const r = syncTasksFromLedger([archived], ledgerNew, 9000)
+  const t = r.tasks[0]
+  assert.equal(t.title, '归档时的标题'); assert.equal(t.agent, 'dsh'); assert.equal(t.notes, '归档备注'); assert.equal(t.updatedAt, 1234)
+  assert.equal(t.insightTitle, '归档时的标题'); assert.equal(t.insightAgent, 'dsh'); assert.equal(r.changed, 0)
+
+  const ledgerGone = { items: [{ id: 'wi:other-new', title: '其他新工作项', summary: '新摘要', status: 'continue', agents: ['opencode'], roles: [], nextSteps: [] }] }
+  const r2 = syncTasksFromLedger([archived], ledgerGone, 10000)
+  assert.ok(r2.tasks.some((x) => x.id === 'task-archived-keep'), 'archived task kept even if ledger item disappeared')
+  assert.equal(r2.tasks.find((x) => x.id === 'task-archived-keep').title, '归档时的标题')
+})
+
 await ok('isOwnerSession excludes 大总管 owner/notification sessions from insight', async () => {
   assert.equal(isOwnerSession({ agent: 'dsh', title: '大总管' }, ''), true)
   assert.equal(isOwnerSession({ agent: 'dsh', id: 'x', title: '其他' }, 'x'), true)

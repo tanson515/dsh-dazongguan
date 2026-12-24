@@ -106,6 +106,11 @@
 - 补回实际生效的「Windows 通知弹窗」开关（`channels.windowsToast`，E9/E6/E7 提醒使用）；DETAIL 同时修正该字段并非旧兼容项。
 - 清理 `maybeRunDiscovery` 成功路径里一行对旧快照无用的 expire 调用。测试：engine 27、insight 16、smoke 6、watch 8 等 9 套全绿；render 增加自动采纳反悔按钮、Windows 开关、长备注尾段断言。
 
+### N47 循环审查第 2 轮（独立复核发现 2 个归档/回滚边界）
+- **关注回滚不误删已被人工改过的新查看任务**：`queueDueWatches` 为每轮新建任务记录 `createdTask` 快照；投递失败 `rollbackQueuedWatches` 只删除仍与新建快照完全一致的未改任务，期间老板/大总管改过标题/状态/备注就保留；原来无条件按 taskId 删除会丢掉这期间的编辑。新增 watch 回归覆盖“新建后人工编辑保留 / 新建未改删除”。
+- **已归档的洞察任务不再被 E5 同步改写或清理删除**：`syncTasksFromLedger` 对 `archived=true` 的关联任务跳过标题/负责/派生基线更新，台账 item 消失时也保留归档历史；未归档任务逻辑不变。新增 insight 回归。
+- 测试：watch 11、insight 20；其余套件同 N46，全量 `npm test` 通过。
+
 ### N46 循环审查第 1 轮（独立审计 + 自审）
 - **行为洞察同步不再覆盖人工备注**（高）：`syncTasksFromLedger` 此前每轮 E5 用 LLM 摘要覆盖已有 tasks 的 `notes`，采纳建议追加的参考/人工备注会丢失；现已有任务永不覆盖 `notes`（仅新建时用摘要初始化）。标题/负责加 `insightTitle/insightAgent` 派生基线：任务值未被人工改过才随洞察更新，手工改过即保留人工值；新增保留备注/人工标题/人工 agent 与旧任务首次同步基线测试。
 - **行为洞察页「Agent 一览」恢复显示**：`overview` 手工构造 ledger 时漏了 `roster`，真实页面拿到 `undefined` 永远不显示 Agent 卡；新增 `clientLedgerView` 保留 roster，真实 RPC 形状 smoke 断言。
