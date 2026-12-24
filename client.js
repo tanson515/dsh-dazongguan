@@ -38,6 +38,7 @@ window.__ModuleLoader__.load({
     const TASK_COLS = [
       ['doing', '在跑', 'Doing'],
       ['waiting', '等待中 · 待你决定', 'Waiting · needs you'],
+      ['paused', '已暂停（等条件/等硬件/等结果）', 'Paused'],
       ['review', '待你验收', 'To review'],
       ['todo', '待办', 'To do'],
       ['done', '已完成', 'Done'],
@@ -240,6 +241,7 @@ window.__ModuleLoader__.load({
                 t.agent ? h('span', { style: S.hint }, t.agent) : null,
                 t.meshTaskId ? h('span', { style: S.hint }, t.meshTaskId) : null),
               h('div', { style: S.meta }, elapsedOf(t) ? `⏱ ${t.status === 'done' ? '耗时共 ' : '已 '}${elapsedOf(t)}${t.startedAt ? ' · 起 ' + String(t.startedAt).slice(0, 16) : ''}` : '⏱ 无时间节点'),
+              t.status === 'paused' ? h('div', { style: S.meta }, `⏸ 恢复条件：${t.resumeWhen || '待大总管补（等条件满足/老板恢复）'}`) : null,
               dossierView(t),
               (t.resultSummary || t.error) ? h('div', { style: { ...S.meta, marginTop: 2 } }, t.error ? `失败：${t.error}` : `结果：${String(t.resultSummary).slice(0, 400)}`) : null)) : h('div', { style: S.hint }, '—'))
         }),

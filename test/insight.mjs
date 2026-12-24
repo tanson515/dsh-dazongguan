@@ -149,11 +149,17 @@ await ok('syncTasksFromLedger upserts insight tasks (continue→doing, done→do
   assert.equal(a.agent, 'opencode · game-build')
   assert.equal(r1.tasks.find((t) => t.insightId === 'wi:bbb').status, 'done')
   assert.equal(r1.tasks.find((t) => t.id === 'task-user').status, 'todo')
-  const ledger2 = { items: [{ ...ledger.items[0], status: 'done' }] }
+  // 状态/下一步归大总管·老板权威：已有任务不再被洞察 LLM 的 status/nextStep 覆盖（老板 2026-12-24）
+  const ledger2 = { items: [{ ...ledger.items[0], status: 'done', nextSteps: ['LLM 新下一步'] }] }
   const r2 = syncTasksFromLedger(r1.tasks, ledger2, 2000)
   assert.equal(r2.tasks.filter((t) => t.insightId === 'wi:aaa').length, 1)
-  assert.equal(r2.tasks.find((t) => t.insightId === 'wi:aaa').status, 'done')
-  // waiting → waiting；不在台账里的旧 insight 任务会被清掉
+  assert.equal(r2.tasks.find((t) => t.insightId === 'wi:aaa').status, 'doing') // 不被洞察的 done 覆盖
+  assert.equal(r2.tasks.find((t) => t.insightId === 'wi:aaa').nextStep, '下一步')
+  const pausedTasks = r1.tasks.map((t) => t.insightId === 'wi:aaa' ? { ...t, status: 'paused', resumeWhen: '等朋友复测' } : t)
+  const rp = syncTasksFromLedger(pausedTasks, ledger2, 2500)
+  assert.equal(rp.tasks.find((t) => t.insightId === 'wi:aaa').status, 'paused') // 暂停不被翻回
+  assert.equal(rp.tasks.find((t) => t.insightId === 'wi:aaa').resumeWhen, '等朋友复测')
+  // waiting 只用于新任务初始状态；不在台账里的旧 insight 任务会被清掉
   const ledger3 = { items: [{ ...ledger.items[0], id: 'wi:ccc', title: '等待任务', status: 'waiting' }] }
   const r3 = syncTasksFromLedger(r2.tasks, ledger3, 3000)
   assert.equal(r3.tasks.filter((t) => t.source === 'insight').length, 1)

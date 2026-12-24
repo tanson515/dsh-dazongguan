@@ -144,7 +144,7 @@ export function apply(ctx, config = {}) {
       case 'tasks.save': {
         const t = payload.task && typeof payload.task === 'object' ? payload.task : payload
         if (!t.title) throw new Error('title 必填')
-        const task = { id: t.id || `task-${Date.now()}-${Math.floor(Math.random() * 1e4)}`, title: String(t.title).slice(0, 200), status: ['todo', 'doing', 'waiting', 'review', 'done'].includes(t.status) ? t.status : 'todo', source: String(t.source || 'user'), agent: String(t.agent || ''), nextStep: String(t.nextStep || ''), due: t.due || '', evidence: String(t.evidence || ''), notes: String(t.notes || ''), createdAt: t.createdAt || Date.now(), updatedAt: Date.now() }
+        const task = { id: t.id || `task-${Date.now()}-${Math.floor(Math.random() * 1e4)}`, title: String(t.title).slice(0, 200), status: ['todo', 'doing', 'waiting', 'review', 'paused', 'done'].includes(t.status) ? t.status : 'todo', source: String(t.source || 'user'), agent: String(t.agent || ''), nextStep: String(t.nextStep || ''), due: t.due || '', evidence: String(t.evidence || ''), notes: String(t.notes || ''), resumeWhen: String(t.resumeWhen || ''), createdAt: t.createdAt || Date.now(), updatedAt: Date.now() }
         return store.upsertTask(task)
       }
       case 'tasks.remove': { store.removeTask(String(payload.id || '')); return { ok: true } }
@@ -297,18 +297,18 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_task',
-      description: '管理大总管的任务看板（任务总账）：add/list/update/remove。状态 todo/doing/waiting/review/done。',
-      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['add', 'list', 'update', 'remove'] }, id: { type: 'string' }, title: { type: 'string' }, status: { type: 'string', enum: ['todo', 'doing', 'waiting', 'review', 'done'] }, nextStep: { type: 'string' }, due: { type: 'string', description: '截止/计划完成时间' }, nextAt: { type: 'string', description: '下一节点时间' }, nextNode: { type: 'string', description: '下一节点做什么' }, startedAt: { type: 'string', description: '开始时间' }, agent: { type: 'string' }, notes: { type: 'string' } }, required: ['action'], additionalProperties: false },
+      description: '管理大总管的任务看板（任务总账）：add/list/update/remove。状态 todo/doing/waiting/review/paused/done。paused=已暂停（条件未达/等硬件/等外部结果/老板让冻结）：恢复条件写 resumeWhen；暂停期间不进「在跑/等你决定」、不催、不派活，等条件满足或老板说恢复再改回。状态与下一步由大总管/老板维护，洞察不会自动覆盖。',
+      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['add', 'list', 'update', 'remove'] }, id: { type: 'string' }, title: { type: 'string' }, status: { type: 'string', enum: ['todo', 'doing', 'waiting', 'review', 'paused', 'done'] }, nextStep: { type: 'string' }, due: { type: 'string', description: '截止/计划完成时间' }, nextAt: { type: 'string', description: '下一节点时间' }, nextNode: { type: 'string', description: '下一节点做什么' }, startedAt: { type: 'string', description: '开始时间' }, resumeWhen: { type: 'string', description: '暂停时的恢复条件（如：等朋友复测结果 / 等摄像头到货 / 等老板指示）' }, agent: { type: 'string' }, notes: { type: 'string' } }, required: ['action'], additionalProperties: false },
       output: textOut, timeoutMs: 5000, isConcurrencySafe: () => false,
       async execute(args = {}) {
         if (args.action === 'list') {
           const list = store.loadTasks()
           if (!list.length) return { text: '任务看板是空的。' }
-          return { text: list.map((t) => `${t.id} [${t.status}] ${t.title}${t.agent ? ` [${t.agent}]` : ''}${t.nextStep ? ` → ${t.nextStep}` : ''}${t.startedAt ? ` · 起 ${t.startedAt}` : ''}${t.nextAt ? ` · 节点 ${t.nextAt} ${t.nextNode || ''}` : ''}${t.due ? ` · 截止 ${t.due}` : ''}`).join('\n') }
+          return { text: list.map((t) => `${t.id} [${t.status}] ${t.title}${t.agent ? ` [${t.agent}]` : ''}${t.nextStep ? ` → ${t.nextStep}` : ''}${t.startedAt ? ` · 起 ${t.startedAt}` : ''}${t.nextAt ? ` · 节点 ${t.nextAt} ${t.nextNode || ''}` : ''}${t.due ? ` · 截止 ${t.due}` : ''}${t.resumeWhen ? ` · 恢复条件 ${t.resumeWhen}` : ''}`).join('\n') }
         }
         if (args.action === 'add') {
           if (!args.title) return { text: 'add 需要 title' }
-          const t = store.upsertTask({ id: `task-${Date.now()}-${Math.floor(Math.random() * 1e4)}`, title: args.title, status: args.status || 'todo', source: 'agent', nextStep: args.nextStep || '', due: args.due || '', nextAt: args.nextAt || '', nextNode: args.nextNode || '', startedAt: args.startedAt || '', agent: args.agent || '', notes: args.notes || '' })
+          const t = store.upsertTask({ id: `task-${Date.now()}-${Math.floor(Math.random() * 1e4)}`, title: args.title, status: args.status || 'todo', source: 'agent', nextStep: args.nextStep || '', due: args.due || '', nextAt: args.nextAt || '', nextNode: args.nextNode || '', startedAt: args.startedAt || '', resumeWhen: args.resumeWhen || '', agent: args.agent || '', notes: args.notes || '' })
           return { text: `已添加任务 ${t.id}：${t.title}` }
         }
         if (args.action === 'update') {
@@ -316,7 +316,7 @@ export function apply(ctx, config = {}) {
           const cur = store.loadTasks().find((t) => t.id === args.id)
           if (!cur) return { text: '没有找到这个任务' }
           const patch = {}
-          for (const k of ['title', 'status', 'nextStep', 'due', 'nextAt', 'nextNode', 'startedAt', 'agent', 'notes']) if (args[k] !== undefined) patch[k] = args[k]
+          for (const k of ['title', 'status', 'nextStep', 'due', 'nextAt', 'nextNode', 'startedAt', 'resumeWhen', 'agent', 'notes']) if (args[k] !== undefined) patch[k] = args[k]
           store.upsertTask({ ...cur, ...patch })
           return { text: `已更新任务 ${args.id}` }
         }
@@ -349,7 +349,12 @@ export function apply(ctx, config = {}) {
           it.archiveReady = args.status === 'done'
           lg.overrides = { ...(lg.overrides || {}), [it.id]: args.status }
           store.saveLedger(lg)
-          try { const r = syncTasksFromLedger(store.loadTasks(), lg); if (r.changed) store.saveTasks(r.tasks) } catch { /* ignore */ }
+          try {
+            const r = syncTasksFromLedger(store.loadTasks(), lg)
+            const tk = r.tasks.find((x) => x.insightId === it.id)
+            if (tk) { const mapSt = args.status === 'done' ? 'done' : args.status === 'waiting' ? 'waiting' : 'doing'; if (tk.status !== mapSt) { tk.status = mapSt; tk.updatedAt = Date.now(); r.changed += 1 } }
+            if (r.changed) store.saveTasks(r.tasks)
+          } catch { /* ignore */ }
           store.appendAudit({ type: 'insight_status_manual', id: it.id, status: it.status, via: 'tool' })
           return { text: `已把「${it.title}」标为 ${args.status}（任务看板已同步）` }
         }
