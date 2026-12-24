@@ -30,10 +30,7 @@ const engine = createEngine({ ctx, store })
 const s0 = store.loadSettings()
 s0.llm.enabled = false
 s0.onboardingDone = true
-s0.sources.hackerNews = false
 s0.sources.session = false
-s0.sources.mail.enabled = false
-s0.sources.mailAccounts = []
 s0.channels.sessionId = ''
 store.saveSettings(s0)
 

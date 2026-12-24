@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createStore } from '../lib/store.js'
-import { createEngine } from '../lib/engine.js'
+import { createEngine, batchNewResults } from '../lib/engine.js'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-engine-'))
 const store = createStore(dir)
@@ -110,6 +110,18 @@ await ok('audit log has entries', async () => {
   const audit = store.loadAudit(50)
   assert.ok(audit.length > 0)
   assert.ok(audit.some((a) => a.type === 'event_added'))
+})
+
+await ok('batchNewResults caps each message at 5 and keeps overflow pending for next round', async () => {
+  const many = Array.from({ length: 12 }, (_, i) => ({ key: 'k' + i, task: '任务' + i, result: '结果' + i }))
+  const b = batchNewResults(many, 5)
+  assert.equal(b.batch.length, 5)
+  assert.equal(b.remaining, 7)
+  assert.deepEqual(b.batch.map((x) => x.key), ['k0', 'k1', 'k2', 'k3', 'k4'])
+  const small = batchNewResults(many.slice(0, 3), 5)
+  assert.equal(small.batch.length, 3)
+  assert.equal(small.remaining, 0)
+  assert.deepEqual(batchNewResults(null).batch, [])
 })
 
 globalThis.fetch = origFetch

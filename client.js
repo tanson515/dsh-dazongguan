@@ -51,7 +51,7 @@ window.__ModuleLoader__.load({
       { key: 'todo', zh: '待办', en: 'To do', icon: '📋', color: '#5a8dee' },
       { key: 'done', zh: '已完成', en: 'Done', icon: '✅', color: '#339CFF' },
     ]
-    const HABIT_KIND = { 'agent-role': ['Agent 分工', 'Agent role'], 'subagent-role': ['子 Agent 分工', 'Sub-agent role'], workflow: ['工作流程', 'Workflow'], identity: ['身份安排', 'Identity'], 'work-content': ['工作内容', 'Work content'] }
+    const HABIT_KIND = { 'agent-role': ['Agent 分工', 'Agent role'], 'subagent-role': ['子 Agent 分工', 'Sub-agent role'], workflow: ['工作流程', 'Workflow'], identity: ['身份安排', 'Identity'] }
     const TRIGGER_INFO = {
       E2: ['心跳巡检', '唤醒大总管：自己判断这一轮推进什么（派活 / 核实 / 跟进 / 收尾）', 'Heartbeat — wake 大总管 to pick and do the next useful thing'],
       E5: ['行为洞察', '扫 DSH / opencode / Hermes 会话 → 工作项 / 习惯 / Agent 一览；新任务交大总管深入调研写任务档案', 'Insight — scan sessions; hand new tasks to 大总管 for dossiers'],

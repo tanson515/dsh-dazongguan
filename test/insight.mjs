@@ -209,6 +209,11 @@ await ok('habits are long-term preferences, not task status (filter + LLM output
   assert.equal(isTaskLikeHabit('《我要成神》仍是老板投入最多的主项目，且投入在扩量，本轮新增第12神系'), true)
   assert.equal(isTaskLikeHabit('正在把大总管从被动接任务改为主动工作，目前已完成检查点'), true)
   assert.equal(isTaskLikeHabit('新增会话：刚完成 XX 修复并已上线'), true)
+  assert.equal(isTaskLikeHabit('老板最近在忙《我要成神》开发'), true)
+  // 否定/条件用法不能误伤（真实偏好）
+  assert.equal(isTaskLikeHabit('习惯等 agent 已完成初稿后再自己审阅'), false)
+  assert.equal(isTaskLikeHabit('对重复巡检、洞察与派活有省 token 意识：只增量处理新增/变化/活跃项；派活先核对旧记录、不重做已完成、只补遗漏。'), false)
+  assert.equal(isTaskLikeHabit('派活前先核对已有记录，只补遗漏、不重做已完成项'), false)
   // 老板的固定偏好/分工/流程仍是习惯
   assert.equal(isTaskLikeHabit('偏好先给结论、短报告并尽量少确认'), false)
   assert.equal(isTaskLikeHabit('AI 硬件项目固定由 dsh 负责，不派给 opencode'), false)
@@ -225,6 +230,47 @@ await ok('habits are long-term preferences, not task status (filter + LLM output
   assert.equal(active.length, 2)
   assert.ok(active.every((h) => isTaskLikeHabit(h.statement) === false))
   assert.ok(active.every((h) => ['agent-role', 'subagent-role', 'workflow', 'identity'].includes(h.kind))) // 不落 work-content
+})
+
+await ok('mergeWorkItems never emits duplicate ids when keeping old items + fallback/LLM reuse id/title', async () => {
+  const mk = (key, cwd) => ({ key, agent: 'dsh', cwd, sessions: [{ key: key + ':s', agent: 'dsh', cwd, updatedAt: 10 }] })
+  const gOld = mk('dsh::D:/old/hardware project', 'D:/old/hardware project')
+  const gNew = mk('dsh::D:/hardware project', 'D:/hardware project')
+  const cache = { 'dsh::D:/old/hardware project:s': { doing: '旧', state: 'continue' }, 'dsh::D:/hardware project:s': { doing: '新', state: 'continue' } }
+  const prev = [{ id: 'wi:oldhw', title: 'hardware project', summary: '旧', status: 'continue', groups: [gOld.key] }]
+  // 1) LLM down + 新分组 fallback 标题与保留旧项同名/同哈希：仍必须两个不同 id，旧 id 留在旧项
+  const r1 = await mergeWorkItems({ llm: { complete: async () => { throw new Error('down') } }, groups: [gOld, gNew], cache, now: 1, prevItems: prev })
+  assert.equal(r1.length, 2)
+  assert.equal(new Set(r1.map((x) => x.id)).size, 2)
+  const kept = r1.find((x) => (x.groups || []).includes(gOld.key))
+  assert.equal(kept.id, 'wi:oldhw')
+  assert.notEqual(r1.find((x) => (x.groups || []).includes(gNew.key)).id, 'wi:oldhw')
+
+  // 2) LLM 给不相交的新分组复用旧 id：旧项保留旧 id，新项换新 id
+  const llmReuse = { complete: async () => ({ text: JSON.stringify({ id: 'wi:oldhw', title: '另一件事', summary: '新事', status: 'continue', suggestion: '', groups: [gNew.key] }) }) }
+  const r2 = await mergeWorkItems({ llm: llmReuse, groups: [gOld, gNew], cache, now: 2, prevItems: prev })
+  assert.equal(r2.length, 2)
+  assert.equal(new Set(r2.map((x) => x.id)).size, 2)
+  assert.equal(r2.find((x) => (x.groups || []).includes(gOld.key)).id, 'wi:oldhw')
+
+  // 3) LLM 用与旧项相同的标题但没有 id 且分组不相交：旧项保留旧 id，新项新 id
+  const llmSameTitle = { complete: async () => ({ text: JSON.stringify({ title: 'hardware project', summary: '新标题同', status: 'continue', suggestion: '', groups: [gNew.key] }) }) }
+  const r3 = await mergeWorkItems({ llm: llmSameTitle, groups: [gOld, gNew], cache, now: 3, prevItems: prev })
+  assert.equal(r3.length, 2)
+  assert.equal(new Set(r3.map((x) => x.id)).size, 2)
+  assert.equal(r3.find((x) => (x.groups || []).includes(gOld.key)).id, 'wi:oldhw')
+})
+
+await ok('corrupt JSON backup is content-hash deduped (repeated reads do not create new files)', async () => {
+  const dir = path.join(root, 'corrupt-bak')
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, 'settings.json'), '{bad json 1')
+  const s = createStore(dir)
+  for (let i = 0; i < 3; i++) { s.loadSettings(); await new Promise((r) => setTimeout(r, 5)) }
+  assert.equal(fs.readdirSync(dir).filter((x) => x.includes('.corrupt-')).length, 1)
+  fs.writeFileSync(path.join(dir, 'settings.json'), '{bad json 2')
+  s.loadSettings()
+  assert.equal(fs.readdirSync(dir).filter((x) => x.includes('.corrupt-')).length, 2)
 })
 
 await ok('mergeWorkItems keeps old items when LLM throws or omits groups (no rebuild rename)', async () => {

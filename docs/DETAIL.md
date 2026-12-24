@@ -66,3 +66,4 @@
 
 - 2026-12-24：按审计修复与界面改版重写本文——任务项目进度表（折叠/汇总/详情/暂停恢复条件）、用户习惯编号列表（类别/依据/置信度）、大总管会话归入工作区、派活续接优先与任务归口、新结果基线与重试、状态权威与 overrides 移除、跳过候选记忆、并发写保护、E9 实际进展基准、toast 转义等。依据：老板 2026-12-24 要求与审计结果。
 - 2026-12-24（晚）：面板根加 `maxHeight:72vh + overflowY:auto` 滚动条；用户习惯改为只记长期偏好/分工/流程/身份（prompt 重写 + `isTaskLikeHabit` 过滤 + 禁 `work-content`）；当前 18 条长期习惯，退役 4 条任务状态/项目进展。依据：老板反馈无滚动条、第一条是任务状态。
+- 2026-12-24（二轮审计 N35）：`mergeWorkItems` 防重复 id（旧项保留即登记 usedIds；候选旧 id/同名标题的旧分组与本项不相交时不复用；最终重复者按 id+groups+now 重新生成）；`isTaskLikeHabit` 先剔除否定/条件短语再判进展，补「最近在忙/投入最多」漏判；`readJson` 用 sha1 内容哈希 `.corrupt-<hash>` 去重；轮换补 backlog 投递、失败 `ownerRotateTryAt` 冷却 10 分钟；`batchNewResults` 每消息最多 5 条、溢出留 pending 且只清已送达；`carried` 排除 paused、最终按 id 去重；空 `resultsSeen` 当首次基线；`resolveOwnerWorkspace` 支持把已存在但未注册的 newSessionCwd 注册为工作区；删除 sources.js 旧邮件/RSS/分析死代码与 store 旧设置字段（201 行遗留清理），测试同步。依据：二轮全面审计发现的重复 id/误伤漏判/备份刷文件/轮换漏 backlog/结果消息无上限/paused+done 双份等。
