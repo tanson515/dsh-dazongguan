@@ -51,6 +51,18 @@
 - 新增「主动建议（值得做）」：默认每天一次（设置/对话可配）；从任务卡住/等太久、结果遗留下一步、反复需求/习惯、外部关注发现评审候选；证据门槛 + 去重 + 每日最多正式提 1 条；只先说“发现了什么、为什么”，**不先调研/动手**，老板同意后才转正式任务或关联原任务（写档案/备注、原 agent 原会话续接）；拒绝同类 14 天不提，不回应 3 天过期。
 - 新增数据 watches.json、suggestions.json；settings.discovery（enabled/hours，默认开、24h）；工具 dazongguan_watch / dazongguan_suggestions；RPC watches.save/remove。测试新增 engine 21 项、watch 8 项（关注配置/到期/建议流程）。
 
+### 主动建议改为即时/不限条数 + 主动程度三档（N40，老板 2026-12-24 纠正）
+- 去掉「每天最多正式提 1 条」「每天只 offer 1 次」「只在心跳末尾顺带一提」：评审数量不设上限（符合证据门槛都保留），发现后**立即**把全部未通知候选合成一条提示发进大总管会话；不等 E2、不限当天条数，已有待回应建议也不阻塞新发现。
+- 通知失败保留 pending/未通知标记，冷却 2 分钟后下一次 tick 重试；成功记 notifiedAt/notifiedMode/offeredAt。
+- `settings.discovery.mode` 三档（设置页「发现后怎么处理」、`dazongguan_prefs discoveryMode`、对话可改）：
+  - `ask`（默认）：先提一嘴——只说发现了什么/为什么/证据，不调研、不动手；
+  - `research`（主动调研）：大总管先做只读调研（档案/文档/公开网页/问相关 agent），再把查到什么、是否值得做、建议怎么做汇报给老板；不改文件/任务/配置、不派活、不付款/发帖/下单/登录新账号；
+  - `do`（主动做）：无需老板先同意，系统自动采纳全部候选（关联活跃原任务写备注/档案、无关联建 task-proactive-* 正式任务、paused 原任务只记参考不解冻），提示大总管直接推进；**外部副作用红线**不变：付款、发帖/对外发消息、删除数据、改生产环境、登录新账号等仍先问老板，派活时一并交代。
+- 数据：settings.discovery 增 mode；suggestions 增 notifiedAt/notifiedMode/notifyAttempts/lastNotifyTryAt/lastNotifyError/auto/autoAt/autoPaused；备份 settings/suggestions.json.bak-n40。
+- 测试：engine 21（三个模式：ask 三条候选全部即时提且未改任务档案、research 只读调研提示且不改任务、do 自动采纳含活跃/paused/新建任务与红线提示；拒绝暂停+恢复可通知）、watch 8、render（设置三档下拉+不限条数即提提示）。全量 `npm test` 全绿。
+- 实测：重载后 15:16:15 首次 tick 立即把此前 2 条 pending 一并通知（suggestion_notified count=2, mode=ask）；大总管会话 15:16:33 逐条向老板报告了两条并说明「尚未调研也没动任务」，任务数保持 26、未自动改任务/档案。
+
+
 ## 0.2.0 早期（2026-12-22，大部分已被 v3/v4 取代）
 - 事件引擎 Trigger/Event/Action/审计、A0–A4 动作、权限 L0–L4、Windows toast/Webhook、任务看板、跨设备同步（保留）。
 - 早期邮件/社交/自定义 watch/RSS 能力已下线，不再列出。

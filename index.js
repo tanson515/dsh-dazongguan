@@ -483,7 +483,7 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_suggestions',
-      description: '管理插件主动筛出的「值得做」建议（每天最多正式提 1 条；只先告诉老板发现了什么、为什么）。action=list 看最近建议；respond 传老板的决定：{id, decision:"accept"|"reject", note?}；resume 是老板说「继续找值得做的事」时提前恢复被连续拒绝暂停 7 天的建议。只有老板明确说做/不做时才 accept/reject；accept 会把建议关联到原任务或转成正式任务。不要替老板决定。老板同意前绝不先调研、派活或动手（调研要花 token）。',
+      description: '管理插件主动筛出的「值得做」建议：发现合格候选就立即发到大总管会话，**不限每天条数**；提示方式按设置 discovery.mode 三档（默认先提一嘴=不调研不动手；主动调研=先只读查清再汇报；主动做=无需等老板确认直接推进，但付款/发帖/对外发消息/删除/改生产等外部副作用仍先问老板）。action=list 看最近建议；respond 传老板的决定：{id, decision:"accept"|"reject", note?}；resume 是老板说「继续找值得做的事」时提前恢复被连续拒绝暂停 7 天的建议。只有老板明确说做/不做时才 accept/reject（主动做模式已自动 accept 的除外）；accept 会把建议关联到原任务或转成正式任务。不要替老板决定。非主动调研/主动做模式下，老板同意前绝不先调研、派活或动手（调研要花 token）。',
       parameters: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'respond', 'resume'] }, id: { type: 'string' }, decision: { type: 'string', enum: ['accept', 'reject'] }, note: { type: 'string' } }, required: ['action'], additionalProperties: false },
       output: textOut, timeoutMs: 5000, isConcurrencySafe: () => false,
       async execute(args = {}) {
@@ -522,8 +522,8 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_prefs',
-      description: '读取或修改大总管设置：兴趣词、每日上限、静默、LLM 预算、动作级别策略、默认动作、投递会话等。',
-      parameters: { type: 'object', properties: { interests: { type: 'array', items: { type: 'string' } }, intervalMinutes: { type: 'number' }, dailyLimit: { type: 'number' }, quietEnabled: { type: 'boolean' }, quietStart: { type: 'string' }, quietEnd: { type: 'string' }, analysisRange: { type: 'string', enum: ['all', '7d', '14d', '30d'] }, defaultAction: { type: 'string', enum: ['A0', 'A1', 'A2', 'A3', 'A4'] }, llmBudget: { type: 'number' }, sessionId: { type: 'string' }, levels: { type: 'object' }, enabled: { type: 'boolean' }, discoveryEnabled: { type: 'boolean', description: '是否每天主动找「值得做」的事（只提建议，不先调研）' }, discoveryHours: { type: 'number', description: '多久找一次值得做的事（小时，默认 24）' } }, additionalProperties: false },
+      description: '读取或修改大总管设置：兴趣词、每日上限、静默、LLM 预算、动作级别策略、默认动作、投递会话、找「值得做」的频率与方式等。老板说「以后发现值得做先自己调研/直接去做/还是先问我」时用 discoveryMode 改：ask=先提一嘴（默认，不调研不动手）、research=主动调研（只读查清再汇报）、do=主动做（直接推进，外部副作用仍先问）。',
+      parameters: { type: 'object', properties: { interests: { type: 'array', items: { type: 'string' } }, intervalMinutes: { type: 'number' }, dailyLimit: { type: 'number' }, quietEnabled: { type: 'boolean' }, quietStart: { type: 'string' }, quietEnd: { type: 'string' }, analysisRange: { type: 'string', enum: ['all', '7d', '14d', '30d'] }, defaultAction: { type: 'string', enum: ['A0', 'A1', 'A2', 'A3', 'A4'] }, llmBudget: { type: 'number' }, sessionId: { type: 'string' }, levels: { type: 'object' }, enabled: { type: 'boolean' }, discoveryEnabled: { type: 'boolean', description: '是否主动找「值得做」的事（默认开）' }, discoveryHours: { type: 'number', description: '多久找一次值得做的事（小时，默认 24）' }, discoveryMode: { type: 'string', enum: ['ask', 'research', 'do'], description: '发现后怎么做：ask=先提一嘴（默认，不调研不动手）；research=主动调研（只读查清再汇报）；do=主动做（无需先等老板同意，直接调研/推进；外部副作用仍先问）' } }, additionalProperties: false },
       output: textOut, timeoutMs: 5000, isConcurrencySafe: () => false,
       async execute(args = {}) {
         const patch = {}
@@ -534,9 +534,9 @@ export function apply(ctx, config = {}) {
         if (args.llmBudget !== undefined) patch.llm = { ...(patch.llm || {}), dailyBudget: Number(args.llmBudget) || 0 }
         if (args.sessionId !== undefined) patch.channels = { ...(patch.channels || {}), sessionId: args.sessionId }
         if (args.levels !== undefined) patch.levels = args.levels
-        if (args.discoveryEnabled !== undefined || args.discoveryHours !== undefined) patch.discovery = { ...(patch.discovery || {}), ...(args.discoveryEnabled !== undefined ? { enabled: !!args.discoveryEnabled } : {}), ...(args.discoveryHours !== undefined ? { hours: Number(args.discoveryHours) || 24 } : {}) }
+        if (args.discoveryEnabled !== undefined || args.discoveryHours !== undefined || args.discoveryMode !== undefined) patch.discovery = { ...(patch.discovery || {}), ...(args.discoveryEnabled !== undefined ? { enabled: !!args.discoveryEnabled } : {}), ...(args.discoveryHours !== undefined ? { hours: Number(args.discoveryHours) || 24 } : {}), ...(args.discoveryMode !== undefined ? { mode: ['ask', 'research', 'do'].includes(args.discoveryMode) ? args.discoveryMode : 'ask' } : {}) }
         const s = Object.keys(patch).length ? store.saveSettings(patch) : store.loadSettings()
-        return { text: `当前设置：开启=${s.enabled}；间隔 ${s.intervalMinutes} 分钟；每日上限 ${s.dailyLimit || '无限'}；静默 ${s.quiet.enabled ? `${s.quiet.start}–${s.quiet.end}` : '关闭'}；分析范围 ${s.analysisRange}；默认动作 ${s.defaultAction}；LLM 预算 ${s.llm.dailyBudget || '无限'}；级别 ${JSON.stringify(s.levels)}；兴趣：${s.interests.join('、') || '无'}；找「值得做」：${s.discovery.enabled ? `每 ${s.discovery.hours} 小时` : '关闭'}（只提建议，调研/动手要老板同意）。` }
+        return { text: `当前设置：开启=${s.enabled}；间隔 ${s.intervalMinutes} 分钟；每日上限 ${s.dailyLimit || '无限'}；静默 ${s.quiet.enabled ? `${s.quiet.start}–${s.quiet.end}` : '关闭'}；分析范围 ${s.analysisRange}；默认动作 ${s.defaultAction}；LLM 预算 ${s.llm.dailyBudget || '无限'}；级别 ${JSON.stringify(s.levels)}；兴趣：${s.interests.join('、') || '无'}；找「值得做」：${s.discovery.enabled ? `每 ${s.discovery.hours} 小时` : '关闭'}，方式：${s.discovery.mode === 'research' ? '主动调研（先只读查清再汇报）' : s.discovery.mode === 'do' ? '主动做（直接推进；外部副作用仍先问）' : '先提一嘴（默认，不调研不动手）'}。` }
       },
     },
   ]

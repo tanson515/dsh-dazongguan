@@ -252,7 +252,7 @@ await ok('due watch creates one lightweight check task; record auto-archives no-
   store.saveTasks(store.loadTasks().filter((t) => t.id !== check[0].id))
 })
 
-await ok('worth-doing: only evidence candidate kept; offer once/day; accept links task + dossier, no research before accept', async () => {
+await ok('worth-doing: no daily cap; all evidence candidates notified immediately in ask mode; no research/action before boss agrees; accept links task+dossier', async () => {
   const orig = store.loadSettings()
   const origDoss = store.loadDossiers()
   store.upsertTask({ id: 'task-disc-1', title: '内存价格调研', status: 'doing', source: 'agent', nextStep: '旧步骤' })
@@ -260,68 +260,163 @@ await ok('worth-doing: only evidence candidate kept; offer once/day; accept link
   fakeLlm = {
     async *stream() {
       const one = JSON.stringify({ title: '给内存价格任务补一份多平台比价', why: '老板多次查内存与 SSD 价格', evidence: '关注项：京东/淘宝比价；任务 task-disc-1', nextStep: '整理三家平台当前价格并标注最低价', agent: 'dsh', relatedTaskIds: ['task-disc-1'], type: 'reference', confidence: 'high' })
-      const two = JSON.stringify({ title: '没有证据的瞎建议', why: '空', evidence: '', nextStep: '', agent: '', relatedTaskIds: [], type: 'risk', confidence: 'low' })
-      yield { type: 'text-delta', text: one + '\n' + two }
+      const two = JSON.stringify({ title: '给笔记本电池续航做一次真实测试', why: '老板常带笔记本外出', evidence: '习惯：老板重视实测数据', nextStep: '查清电池实际续航', agent: 'dsh', relatedTaskIds: [], type: 'followup', confidence: 'medium' })
+      const three = JSON.stringify({ title: '给 SSD 采购补一张保修条款对照表', why: '不同平台保修差别大', evidence: '关注项：SSD 价格；任务 task-disc-1', nextStep: '对照京东/淘宝/官方保修条款', agent: '', relatedTaskIds: ['task-nonexistent'], type: 'reference', confidence: 'medium' })
+      const bad = JSON.stringify({ title: '没有证据的瞎建议', why: '空', evidence: '', nextStep: '', agent: '', relatedTaskIds: [], type: 'risk', confidence: 'low' })
+      yield { type: 'text-delta', text: one + '\n' + two + '\n' + three + '\n' + bad }
       yield { type: 'finish', reason: { kind: 'stop' } }
     },
   }
   try {
-    const s = store.loadSettings(); s.llm = { ...s.llm, enabled: true, provider: 'fake-p', model: 'fake-m' }; s.discovery = { enabled: true, hours: 24 }; store.saveSettings(s)
-    const sst = store.loadSuggestions(); sst.items = []; sst.lastRunAt = 0; sst.lastOfferedDate = ''; store.saveSuggestions(sst)
+    const s = store.loadSettings(); s.llm = { ...s.llm, enabled: true, provider: 'fake-p', model: 'fake-m' }; s.discovery = { enabled: true, hours: 24, mode: 'ask' }; store.saveSettings(s)
+    const sst = store.loadSuggestions(); sst.items = []; sst.lastRunAt = 0; sst.lastOfferedDate = ''; sst.pausedUntil = 0; sst.rejectStreak = 0; store.saveSuggestions(sst)
     const run = await engine.proactive.maybeRunDiscovery(Date.now(), { force: true })
     assert.equal(run.ok, true)
-    assert.equal(run.candidates, 1, 'candidate without evidence dropped')
+    assert.equal(run.candidates, 3, 'no per-day count cap; candidate without evidence dropped')
     let sg = store.loadSuggestions()
-    assert.equal(sg.items.length, 1)
-    assert.equal(sg.items[0].status, 'pending')
-    assert.equal(sg.items[0].title, '给内存价格任务补一份多平台比价')
-    assert.deepEqual(sg.items[0].relatedTaskIds, ['task-disc-1'])
-    const offer1 = engine.proactive.takeSuggestionToOffer(Date.now())
-    assert.ok(offer1 && offer1.id === sg.items[0].id)
-    assert.equal(engine.proactive.takeSuggestionToOffer(Date.now()), null, 'only one offer per day')
-    const ptext = engine.proactive.suggestionPrompt(offer1)
-    assert.ok(ptext.includes('只提一嘴'))
-    assert.ok(ptext.includes('不要先去调研'))
+    assert.equal(sg.items.length, 3)
+    assert.ok(sg.items.every((x) => x.status === 'pending' && !x.notifiedAt))
     const tkBefore = store.loadTasks().find((t) => t.id === 'task-disc-1')
     assert.equal(tkBefore.status, 'doing')
-    assert.ok(!tkBefore.notes || !tkBefore.notes.includes('主动建议已采纳'), 'no changes before boss agrees')
-    const rr = engine.proactive.respondSuggestion({ id: offer1.id, decision: 'accept' })
-    assert.equal(rr.ok, true); assert.equal(rr.linked, true); assert.equal(rr.taskId, 'task-disc-1')
+    assert.ok(!tkBefore.notes || !tkBefore.notes.includes('主动建议已采纳'), 'no changes before notice')
+    const p0 = calls.prompt.length
+    const fl = await engine.flushSuggestionNotifications(Date.now())
+    assert.equal(fl.ok, true)
+    assert.equal(fl.count, 3, 'all three notified at once')
+    assert.equal(calls.prompt.length, p0 + 1)
+    const txt = calls.prompt[p0].content[0].text
+    assert.ok(txt.includes('请先只说给老板听（共 3 条）'))
+    assert.ok(txt.includes('只提一嘴') && txt.includes('不要先去调研'))
+    assert.ok(txt.includes('给内存价格任务补一份多平台比价') && txt.includes('给 SSD 采购补一张保修条款对照表'))
+    sg = store.loadSuggestions()
+    assert.ok(sg.items.every((x) => x.status === 'offered' && x.notifiedAt > 0 && x.offeredAt > 0 && x.notifiedMode === 'ask'))
+    const tkStill = store.loadTasks().find((t) => t.id === 'task-disc-1')
+    assert.equal(tkStill.status, 'doing')
+    assert.ok(!tkStill.notes || !tkStill.notes.includes('主动建议已采纳'), 'ask mode: no task change before boss agrees')
+    assert.equal(store.loadDossiers()['task-disc-1'].changes, '初始')
+    const p1 = calls.prompt.length
+    const fl2 = await engine.flushSuggestionNotifications(Date.now())
+    assert.equal(fl2.skipped, 'none')
+    assert.equal(calls.prompt.length, p1, 'not notified twice')
+    const first = sg.items.find((x) => x.title === '给内存价格任务补一份多平台比价')
+    const rr = engine.proactive.respondSuggestion({ id: first.id, decision: 'accept' })
+    assert.equal(rr.ok, true); assert.equal(rr.linked, true); assert.equal(rr.taskId, 'task-disc-1'); assert.equal(rr.auto, false)
     const updated = store.loadTasks().find((t) => t.id === 'task-disc-1')
     assert.ok(updated.notes.includes('主动建议已采纳'))
     assert.equal(updated.status, 'doing')
     assert.ok(String(store.loadDossiers()['task-disc-1'].changes).includes('外部参考'))
     sg = store.loadSuggestions()
-    assert.equal(sg.items.find((x) => x.id === offer1.id).status, 'accepted')
-    assert.equal(sg.items.find((x) => x.id === offer1.id).acceptedTaskId, 'task-disc-1')
+    assert.equal(sg.items.find((x) => x.id === first.id).status, 'accepted')
+    assert.equal(sg.items.find((x) => x.id === first.id).acceptedTaskId, 'task-disc-1')
   } finally {
     fakeLlm = null
     store.saveSettings(orig)
     store.saveDossiers(origDoss)
     store.saveTasks(store.loadTasks().filter((t) => t.id !== 'task-disc-1'))
-    const s2 = store.loadSuggestions(); s2.items = []; s2.lastRunAt = 0; s2.lastOfferedDate = ''; store.saveSuggestions(s2)
+    const s2 = store.loadSuggestions(); s2.items = []; s2.lastRunAt = 0; s2.lastOfferedDate = ''; s2.pausedUntil = 0; s2.rejectStreak = 0; store.saveSuggestions(s2)
   }
 })
 
-await ok('watch recording: two consecutive failures ask boss once; success resets failure count', async () => {
-  const w = engine.proactive.saveWatch({ topic: '失败测试关注', sources: '某个会挡登录的站', origin: 'panel' })
-  let r = engine.proactive.recordWatch({ id: w.id, summary: '被登录挡住 403', failed: true })
-  assert.equal(r.failed, true); assert.equal(r.failCount, 1); assert.equal(r.tellBoss, false)
-  r = engine.proactive.recordWatch({ id: w.id, summary: '还是被登录挡住', failed: true })
-  assert.equal(r.failCount, 2); assert.equal(r.tellBoss, true, 'second failure tells boss')
-  r = engine.proactive.recordWatch({ id: w.id, summary: '第三次失败', failed: true })
-  assert.equal(r.failCount, 3); assert.equal(r.tellBoss, false, 'only once until success resets')
-  r = engine.proactive.recordWatch({ id: w.id, summary: '恢复能看了，无新变化', worthTelling: false })
-  assert.equal(r.failed, false)
-  const saved = store.loadWatches().items.find((x) => x.id === w.id)
-  assert.equal(saved.failCount, 0); assert.equal(saved.lastError, '')
-  engine.proactive.removeWatch(w.id)
+await ok('worth-doing research mode: immediate notice asks owner to do read-only research first; no task/dossier changes', async () => {
+  const orig = store.loadSettings()
+  const origDoss = store.loadDossiers()
+  store.upsertTask({ id: 'task-res-1', title: '调研蓝牙耳机续航', status: 'doing', source: 'agent' })
+  store.saveDossiers({ ...origDoss, 'task-res-1': { taskId: 'task-res-1', title: '调研蓝牙耳机续航', origin: '老板要买耳机', requirements: '续航', design: '对比', changes: '初始', criteria: [], sources: [], updatedAt: 1 } })
+  fakeLlm = {
+    async *stream() {
+      yield { type: 'text-delta', text: JSON.stringify({ title: '给蓝牙耳机续航补一个实测对比', why: '老板在挑耳机', evidence: '任务 task-res-1；习惯：重视实测', nextStep: '找三款耳机的实测续航', agent: 'dsh', relatedTaskIds: ['task-res-1'], type: 'followup', confidence: 'medium' }) }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }
+  try {
+    const s = store.loadSettings(); s.llm = { ...s.llm, enabled: true, provider: 'fake-p', model: 'fake-m' }; s.discovery = { enabled: true, hours: 24, mode: 'research' }; store.saveSettings(s)
+    const sst = store.loadSuggestions(); sst.items = []; sst.lastRunAt = 0; sst.lastOfferedDate = ''; sst.pausedUntil = 0; sst.rejectStreak = 0; store.saveSuggestions(sst)
+    const run = await engine.proactive.maybeRunDiscovery(Date.now(), { force: true })
+    assert.equal(run.ok, true); assert.equal(run.candidates, 1)
+    const before = calls.prompt.length
+    const fl = await engine.flushSuggestionNotifications(Date.now())
+    assert.equal(fl.ok, true); assert.equal(fl.mode, 'research'); assert.equal(fl.count, 1)
+    assert.equal(calls.prompt.length, before + 1)
+    const txt = calls.prompt[before].content[0].text
+    assert.ok(txt.includes('主动调研已开启（共 1 条）'))
+    assert.ok(txt.includes('先自己做只读调研') && txt.includes('只读红线'))
+    assert.ok(txt.includes('不要写/改任何文件'))
+    const sg = store.loadSuggestions()
+    assert.equal(sg.items[0].status, 'offered'); assert.equal(sg.items[0].notifiedMode, 'research')
+    const tk = store.loadTasks().find((t) => t.id === 'task-res-1')
+    assert.ok(!tk.notes || !tk.notes.includes('主动建议已采纳'), 'research mode does not accept/change task')
+    assert.equal(store.loadDossiers()['task-res-1'].changes, '初始')
+  } finally {
+    fakeLlm = null
+    store.saveSettings(orig)
+    store.saveDossiers(origDoss)
+    store.saveTasks(store.loadTasks().filter((t) => t.id !== 'task-res-1'))
+    const s2 = store.loadSuggestions(); s2.items = []; s2.lastRunAt = 0; s2.lastOfferedDate = ''; s2.pausedUntil = 0; s2.rejectStreak = 0; store.saveSuggestions(s2)
+  }
 })
 
-await ok('three consecutive rejections pause worth-doing for 7 days; resume clears pause', async () => {
+await ok('worth-doing do mode: auto-accepts all, links open task, keeps paused paused, creates proactive task; notice states redline', async () => {
+  const orig = store.loadSettings()
+  const origDoss = store.loadDossiers()
+  let createdId = ''
+  store.upsertTask({ id: 'task-do-open', title: '内存价格调研', status: 'doing', source: 'agent' })
+  store.upsertTask({ id: 'task-do-paused', title: '等摄像头到货后再测', status: 'paused', source: 'agent', resumeWhen: '等摄像头到货' })
+  store.saveDossiers({ ...origDoss,
+    'task-do-open': { taskId: 'task-do-open', title: '内存价格调研', origin: '老板要省钱', requirements: '调研', design: '对比', changes: '初始', criteria: [], sources: [], updatedAt: 1 },
+    'task-do-paused': { taskId: 'task-do-paused', title: '等摄像头到货后再测', origin: '老板要买摄像头', requirements: '等货', design: '到货测', changes: '初始', criteria: [], sources: [], updatedAt: 1 },
+  })
+  fakeLlm = {
+    async *stream() {
+      const one = JSON.stringify({ title: '给内存价格任务补一份比价表', why: '老板多次查内存价格', evidence: '任务 task-do-open；关注项：内存价格', nextStep: '整理三家平台价格', agent: 'dsh', relatedTaskIds: ['task-do-open'], type: 'reference', confidence: 'high' })
+      const two = JSON.stringify({ title: '摄像头到货前先核对型号兼容性', why: '暂停任务等摄像头', evidence: '任务 task-do-paused', nextStep: '核对型号与接口兼容', agent: 'dsh', relatedTaskIds: ['task-do-paused'], type: 'optimize', confidence: 'medium' })
+      const three = JSON.stringify({ title: '整理一份内存采购砍价话术', why: '老板会多平台比价', evidence: '习惯：老板多平台比价', nextStep: '整理砍价话术', agent: '', relatedTaskIds: [], type: 'followup', confidence: 'medium' })
+      yield { type: 'text-delta', text: one + '\n' + two + '\n' + three }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }
+  try {
+    const s = store.loadSettings(); s.llm = { ...s.llm, enabled: true, provider: 'fake-p', model: 'fake-m' }; s.discovery = { enabled: true, hours: 24, mode: 'do' }; store.saveSettings(s)
+    const sst = store.loadSuggestions(); sst.items = []; sst.lastRunAt = 0; sst.lastOfferedDate = ''; sst.pausedUntil = 0; sst.rejectStreak = 0; store.saveSuggestions(sst)
+    const run = await engine.proactive.maybeRunDiscovery(Date.now(), { force: true })
+    assert.equal(run.ok, true); assert.equal(run.candidates, 3)
+    const before = calls.prompt.length
+    const fl = await engine.flushSuggestionNotifications(Date.now())
+    assert.equal(fl.ok, true); assert.equal(fl.mode, 'do'); assert.equal(fl.count, 3)
+    assert.equal(calls.prompt.length, before + 1)
+    const txt = calls.prompt[before].content[0].text
+    assert.ok(txt.includes('已按「主动做」自动采纳 · 直接推进（共 3 条）'))
+    assert.ok(txt.includes('无需再等老板确认') && txt.includes('外部副作用'))
+    assert.ok(txt.includes('付款') && txt.includes('原任务暂停'))
+    const sg = store.loadSuggestions()
+    assert.ok(sg.items.every((x) => x.status === 'accepted' && x.auto === true && x.notifiedAt > 0 && x.notifiedMode === 'do'))
+    const open = store.loadTasks().find((t) => t.id === 'task-do-open')
+    assert.equal(open.status, 'doing'); assert.ok(open.notes.includes('主动建议已采纳'))
+    const paused = store.loadTasks().find((t) => t.id === 'task-do-paused')
+    assert.equal(paused.status, 'paused', 'paused task not auto-unfrozen'); assert.ok(paused.notes.includes('主动建议已采纳'))
+    const sgOpen = sg.items.find((x) => x.title === '给内存价格任务补一份比价表')
+    assert.equal(sgOpen.acceptedTaskId, 'task-do-open'); assert.equal(sgOpen.autoPaused, false)
+    const sgPaused = sg.items.find((x) => x.title === '摄像头到货前先核对型号兼容性')
+    assert.equal(sgPaused.acceptedTaskId, 'task-do-paused'); assert.equal(sgPaused.autoPaused, true)
+    const sgNew = sg.items.find((x) => x.title === '整理一份内存采购砍价话术')
+    assert.match(sgNew.acceptedTaskId, /^task-proactive-/); createdId = sgNew.acceptedTaskId
+    const newTask = store.loadTasks().find((t) => t.id === createdId)
+    assert.ok(newTask && newTask.source === 'proactive' && newTask.status === 'doing')
+    assert.ok(String(store.loadDossiers()['task-do-open'].changes).includes('外部参考'))
+    assert.ok(String(store.loadDossiers()['task-do-paused'].changes).includes('外部参考'))
+  } finally {
+    fakeLlm = null
+    store.saveSettings(orig)
+    store.saveDossiers(origDoss)
+    store.saveTasks(store.loadTasks().filter((t) => !['task-do-open', 'task-do-paused', createdId].includes(t.id)))
+    const s2 = store.loadSuggestions(); s2.items = []; s2.lastRunAt = 0; s2.lastOfferedDate = ''; s2.pausedUntil = 0; s2.rejectStreak = 0; store.saveSuggestions(s2)
+  }
+})
+
+await ok('three consecutive rejections pause worth-doing for 7 days; no notifications while paused; resume clears pause', async () => {
   const s = store.loadSuggestions()
   const now = Date.now()
   s.items = ['r1', 'r2', 'r3'].map((x) => ({ id: 'sg:' + x, title: '回退测试建议 ' + x, why: '测试', evidence: '测试', status: 'pending', createdAt: now }))
+  s.items.push({ id: 'sg:pause-pending', title: '暂停期间新发现', why: '测试', evidence: '测试', status: 'pending', createdAt: now })
   s.lastRunAt = now; s.lastOfferedDate = ''; s.pausedUntil = 0; s.rejectStreak = 0
   store.saveSuggestions(s)
   let r = engine.proactive.respondSuggestion({ id: 'sg:r1', decision: 'reject' })
@@ -333,31 +428,12 @@ await ok('three consecutive rejections pause worth-doing for 7 days; resume clea
   let s2 = store.loadSuggestions()
   assert.ok(s2.pausedUntil > now + 6 * 86400000)
   assert.equal(s2.rejectStreak, 0)
-  assert.equal(engine.proactive.takeSuggestionToOffer(now), null, 'no offer while paused')
+  assert.equal(engine.proactive.pendingForNotify(now).length, 0, 'no pending notification while paused')
   engine.proactive.resumeSuggestions()
   s2 = store.loadSuggestions()
   assert.equal(s2.pausedUntil, 0)
-  s2.items = []; s2.lastRunAt = 0; s2.lastOfferedDate = ''; store.saveSuggestions(s2)
-})
-
-await ok('E2 heartbeat attaches today’s one suggestion in report’s “by the way” section (no extra research)', async () => {
-  const s = store.loadSuggestions()
-  s.items = [{ id: 'sg:e2', title: '试一次 E2 附带建议', why: '任务卡住可优化', evidence: 'task-probe', nextStep: '给原任务补下一步', relatedTaskIds: [], type: 'followup', confidence: 'medium', status: 'pending', createdAt: Date.now(), offeredAt: 0 }]
-  s.lastOfferedDate = ''; s.pausedUntil = 0; s.rejectStreak = 0
-  store.saveSuggestions(s)
-  const before = calls.prompt.length
-  const e2 = store.loadTriggers().find((t) => t.id === 'E2')
-  const r = await engine.runTrigger(e2, { manual: true, now: Date.now() + 60000 })
-  assert.match(r.summary, /已唤醒大总管/)
-  assert.equal(calls.prompt.length, before + 1)
-  const txt = calls.prompt[before].content[0].text
-  assert.ok(txt.includes('【主动建议 · 顺带一提（今天唯一 1 条）】'))
-  assert.ok(txt.includes('sg:e2'))
-  assert.ok(txt.includes('只提一嘴') && txt.includes('不要先去调研'))
-  const s2 = store.loadSuggestions()
-  assert.equal(s2.items[0].status, 'offered')
-  assert.ok(s2.items[0].offeredAt > 0)
-  s2.items = []; s2.lastOfferedDate = ''; store.saveSuggestions(s2)
+  assert.equal(engine.proactive.pendingForNotify(now).length, 1, 'pending can notify after resume')
+  s2.items = []; s2.lastRunAt = 0; s2.lastOfferedDate = ''; s2.pausedUntil = 0; s2.rejectStreak = 0; store.saveSuggestions(s2)
 })
 
 await ok('audit log has entries', async () => {

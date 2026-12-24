@@ -35,7 +35,7 @@ function overview(onboardingDone = false) {
       channels: { sessionId: 'session-x', notifyWebhook: '', imWebhook: '', newSessionCwd: '' },
       onboardingDone, analysisRange: '7d', defaultAction: 'A1',
       sync: { enabled: false, url: '', token: '', user: '', intervalMinutes: 5 },
-      discovery: { enabled: true, hours: 24 },
+      discovery: { enabled: true, hours: 24, mode: 'ask' },
     },
     state: { lastRunAt: Date.now(), lastRunSummary: '已唤醒大总管（心跳巡检）', llmTokensToday: 10, triggerLastRun: { E2: Date.now() } },
     events: [],
@@ -199,6 +199,9 @@ text = document.getElementById('root').textContent
 assert.ok(text.includes('模型 / LLM'), 'LLM card rendered')
 assert.ok(text.includes('主动建议 · 值得做的事'), 'proactive discovery settings card rendered')
 assert.ok(text.includes('多久找一次（小时，24=每天）'), 'discovery frequency setting rendered')
+assert.ok(text.includes('发现后怎么处理'), 'discovery mode select rendered')
+assert.ok(text.includes('先提一嘴（默认，不调研不动手）') && text.includes('主动调研（先只读查清再汇报）') && text.includes('主动做（直接调研并推进；外部副作用仍先问）'), 'three discovery modes rendered')
+assert.ok(text.includes('发现几条合格的就立即全部提，不限条数，不再等心跳'), 'no daily cap + immediate hint rendered')
 assert.ok(text.includes('大总管会话 Session ID'), 'session card rendered')
 assert.ok(text.includes('跨设备同步'), 'sync card rendered (advanced)')
 assert.ok(text.includes('保存设置'), 'save button rendered')

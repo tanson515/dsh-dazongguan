@@ -131,6 +131,7 @@ window.__ModuleLoader__.load({
         notifyWebhook: s.channels.notifyWebhook || '', imWebhook: s.channels.imWebhook || '',
         syncEnabled: s.sync.enabled, syncUrl: s.sync.url, syncUser: s.sync.user, syncToken: '', syncHasToken: !!s.sync.token, syncInterval: s.sync.intervalMinutes,
         discoveryEnabled: !s.discovery || s.discovery.enabled !== false, discoveryHours: (s.discovery && s.discovery.hours) || 24,
+        discoveryMode: (s.discovery && s.discovery.mode) || 'ask',
       })
       const applyData = (v) => {
         setData(v)
@@ -185,7 +186,7 @@ window.__ModuleLoader__.load({
             llm: { enabled: !!form.llmEnabled, dailyBudget: Number(form.llmBudget) || 0 },
             channels: { sessionId: form.sessionId || '', notifyWebhook: form.notifyWebhook || '', imWebhook: form.imWebhook || '', newSessionCwd: form.newSessionCwd || '' },
             sync: { enabled: !!form.syncEnabled, url: form.syncUrl || '', user: form.syncUser || '', intervalMinutes: Number(form.syncInterval) || 5 },
-            discovery: { enabled: !!form.discoveryEnabled, hours: Number(form.discoveryHours) || 24 },
+            discovery: { enabled: !!form.discoveryEnabled, hours: Number(form.discoveryHours) || 24, mode: form.discoveryMode || 'ask' },
           }
           if (form.syncToken) patch.sync.token = form.syncToken
           const v = await rpc('settings.save', { patch })
@@ -516,8 +517,12 @@ window.__ModuleLoader__.load({
         h('div', { style: S.card }, h('div', { style: S.h2 }, T('主动建议 · 值得做的事', 'Proactive suggestions · worth doing')),
           h('div', { style: S.grid },
             field(T('启用「值得做」评审', 'Enable worth-doing review'), h('input', { type: 'checkbox', checked: !!form.discoveryEnabled, onChange: (e) => set('discoveryEnabled', e.target.checked) })),
-            field(T('多久找一次（小时，24=每天）', 'Look every N hours (24 = daily)'), input(form.discoveryHours, (v) => set('discoveryHours', v), { type: 'number' }))),
-          h('div', { style: { ...S.hint, marginTop: 4 } }, T('默认每天一次。只先向您说「发现了什么值得做、为什么」，调研或动手要您同意后才开始。也可直接在大总管会话里改频率。', 'Default daily. Only tells you what and why first; research or action waits for your approval.'))),
+            field(T('多久找一次（小时，24=每天）', 'Look every N hours (24 = daily)'), input(form.discoveryHours, (v) => set('discoveryHours', v), { type: 'number' })),
+            field(T('发现后怎么处理', 'After finding'), h('select', { style: S.input, value: form.discoveryMode || 'ask', onChange: (e) => set('discoveryMode', e.target.value) },
+              h('option', { value: 'ask' }, T('先提一嘴（默认，不调研不动手）', 'Ask first (default)')),
+              h('option', { value: 'research' }, T('主动调研（先只读查清再汇报）', 'Auto research (read-only first)')),
+              h('option', { value: 'do' }, T('主动做（直接调研并推进；外部副作用仍先问）', 'Auto do (external side effects still ask)'))))),
+          h('div', { style: { ...S.hint, marginTop: 4 } }, T('默认每天评审一次；发现几条合格的就立即全部提，不限条数，不再等心跳。默认「先提一嘴」：不调研、不动手；「主动调研」先只读查清再汇报；「主动做」无需您先同意即可调研/派活推进，但付款、发帖、对外发消息、删除数据、改生产环境等外部副作用仍先问您。也可直接跟大总管说改方式或频率。', 'Default daily; all qualifying findings are raised immediately with no per-day cap. Default ask first; auto research (read-only) and auto do (external side effects still ask) are configurable.'))),
         h('div', { style: S.card }, h('div', { style: S.h2 }, T('会话', 'Session')),
           h('div', { style: S.grid },
             field(T('大总管会话 Session ID', 'Owner session'), input(form.sessionId, (v) => set('sessionId', v), { placeholder: 'session-...' })),
