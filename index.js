@@ -143,7 +143,7 @@ export function apply(ctx, config = {}) {
         try { await engine.ensureOwnerSession() } catch { /* ignore */ }
         return { settings: await settingsForClient() }
       }
-      case 'tasks.list': return { items: store.loadTasks() }
+      case 'tasks.list': return { items: store.loadTasks().filter((t) => !t.archived) }
       case 'tasks.save': {
         const t = payload.task && typeof payload.task === 'object' ? payload.task : payload
         if (!t.title) throw new Error('title 必填')

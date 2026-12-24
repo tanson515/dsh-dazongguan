@@ -195,12 +195,13 @@ await ok('roster: agents/subagents counts + habits injection text', async () => 
   assert.ok(!text.includes('【Agent 一览')) // 按需加载：不再常驻注入
   assert.ok(text.includes('dazongguan_dispatch action=agents'))
   // 按需的 Agent 一览 + 忙闲 + 派活规则 由 action=agents 返回
-  const dir = buildAgentDirectory({ roster, sessionMeta: { 'opencode:a': { agent: 'opencode', updatedAt: Date.now() - 60000 } } }, [{ title: '联机服', status: 'doing', agent: 'opencode/general' }, { title: '旧任务', status: 'done', agent: 'hermes' }], Date.now())
+  const dir = buildAgentDirectory({ roster, sessionMeta: { 'opencode:a': { agent: 'opencode', updatedAt: Date.now() - 60000 } } }, [{ title: '联机服', status: 'doing', agent: 'opencode/general' }, { title: '旧任务', status: 'done', agent: 'hermes' }, { title: '查看：价格', status: 'doing', source: 'watch-check', agent: 'opencode' }], Date.now())
   assert.ok(dir.includes('【Agent 一览'))
   assert.ok(dir.includes('game-build'))
   assert.ok(dir.includes('【忙闲'))
   assert.ok(dir.includes('进行中：联机服'))
   assert.ok(!dir.includes('旧任务'))
+  assert.ok(!dir.includes('查看：价格'), 'watch-check lightweight task not counted as busy/dispatch-owner task')
   assert.ok(dir.includes('【派活规则'))
 })
 
