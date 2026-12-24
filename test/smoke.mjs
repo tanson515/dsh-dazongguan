@@ -5,7 +5,7 @@ import path from 'node:path'
 import { sanitizeSettings, sanitizeTrigger, defaultSettings, defaultTriggers, localDateString } from '../lib/store.js'
 import { hashId } from '../lib/sources.js'
 import { clientLedgerView } from '../index.js'
-import { PLAIN_GUIDE, PLAIN_FIELD_GUIDE, PLAIN_ALL_GUIDE } from '../lib/plain.js'
+import { PLAIN_GUIDE, PLAIN_FIELD_GUIDE, PLAIN_ALL_GUIDE, dispatchBoardCopy } from '../lib/plain.js'
 
 let passed = 0
 function ok(name, fn) {
@@ -85,6 +85,14 @@ ok('N10 plain-language guide: conclusion/impact/action, examples, self-check, fi
   assert.ok(idxSrc.includes('title/nextStep/notes 会直接显示给老板，必须说人话'), 'task tool description requires plain fields')
   assert.ok(idxSrc.includes('四节必须说人话'), 'dossier tool description requires plain fields')
   assert.ok(idxSrc.includes('topic/sources/condition/summary 会直接显示在老板的关注页'), 'watch tool description requires plain fields')
+  assert.ok(idxSrc.includes('必须带 taskTitle') && idxSrc.includes('taskSummary'), 'dispatch tool asks for plain board title/summary')
+  const fallback = dispatchBoardCopy({ agent: 'dsh', message: '继续《AI 硬件项目接手与文档审核》的收尾，仍只改文档，不改代码、配置、凭据（task-insight-f0d22a1fdf）。\n\n先看 D:\\hardware project\\_review\\G-文档改动总账.md' })
+  assert.equal(fallback.title, '交给 dsh 的任务', 'raw long technical instruction is not copied into board title')
+  assert.ok(!fallback.notes.includes('task-insight') && !fallback.notes.includes('hardware project'), 'raw instruction is not copied into notes')
+  assert.equal(fallback.nextStep, '已交给 dsh 开始处理')
+  const given = dispatchBoardCopy({ agent: 'dsh', message: 'raw technical task instruction', taskTitle: ' AI 硬件项目文档收尾 ', taskSummary: '已把文档收尾交给原 DSH 会话，结果还没回来。' })
+  assert.equal(given.title, 'AI 硬件项目文档收尾'); assert.equal(given.notes, '已把文档收尾交给原 DSH 会话，结果还没回来。')
+  assert.equal(dispatchBoardCopy({ agent: 'opencode', message: '帮我修复报价机器人报错' }).title, '帮我修复报价机器人报错')
 })
 
 console.log(`\n${passed} checks passed`)

@@ -8,6 +8,7 @@ import { createEngine } from './lib/engine.js'
 import { syncTasksFromLedger, buildAgentDirectory } from './lib/insight.js'
 import { hashId } from './lib/sources.js'
 import { watchFrequencyLabel } from './lib/watch.js'
+import { dispatchBoardCopy } from './lib/plain.js'
 
 export const name = 'dazongguan'
 
@@ -326,8 +327,8 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_dispatch',
-      description: '把任务派给其他 agent（agent-mesh 任务总线），或让它继续之前的对话：action=send 发给 opencode / hermes / dsh（跨机写 d70/opencode；不带 session=新建会话，带 session=续接之前的对话）；sessions 列出该 agent 最近的会话（仅 opencode 支持；dsh/hermes 用 action=agents 的「任务归口」拿原会话候选 id）；status 查任务进度/结果；agents 看各 agent/子角色分工、当前忙闲与派活规则（派活前先查它）；tasks 看最近任务。续接优先：同一条任务/项目先回原负责 agent 的原会话（action=sessions 拿 session id → send 带 session），不得因开发类改派其他 agent；原会话过长才在原 agent 新建会话并附任务总结/目录/已有文档。老板的活该由别的 agent 做时用它，不要自己硬做。',
-      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['send', 'status', 'agents', 'tasks', 'sessions'] }, agent: { type: 'string', description: '目标 agent：opencode / hermes / dsh / d70/opencode' }, message: { type: 'string', description: '任务说明（含目录/文件/目标/验收）' }, session: { type: 'string' }, cwd: { type: 'string' }, wait: { type: 'boolean', description: 'true = 等这一轮跑完再返回结果（长任务别用）' }, taskId: { type: 'string' } }, required: ['action'], additionalProperties: false },
+      description: '把任务派给其他 agent（agent-mesh 任务总线），或让它继续之前的对话：action=send 发给 opencode / hermes / dsh（跨机写 d70/opencode；不带 session=新建会话，带 session=续接之前的对话）；sessions 列出该 agent 最近的会话（仅 opencode 支持；dsh/hermes 用 action=agents 的「任务归口」拿原会话候选 id）；status 查任务进度/结果；agents 看各 agent/子角色分工、当前忙闲与派活规则（派活前先查它）；tasks 看最近任务。续接优先：同一条任务/项目先回原负责 agent 的原会话（action=sessions 拿 session id → send 带 session），不得因开发类改派其他 agent；原会话过长才在原 agent 新建会话并附任务总结/目录/已有文档。老板的活该由别的 agent 做时用它，不要自己硬做。派活会在任务页自动建一条记录：send 时必须带 taskTitle（说人话，≤30字，写清让谁做什么）和 taskSummary（一两句大白话说明要做什么/做到哪一步）；message 是给执行 agent 的技术说明，不要把原始长指令、代码/路径/内部编号直接抄进 taskTitle/taskSummary，否则界面会看不懂。缺省时系统会用简短白话兜底，不把指令原文铺到看板。',
+      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['send', 'status', 'agents', 'tasks', 'sessions'] }, agent: { type: 'string', description: '目标 agent：opencode / hermes / dsh / d70/opencode' }, message: { type: 'string', description: '任务说明（含目录/文件/目标/验收）' }, taskTitle: { type: 'string', description: '要显示在任务页的标题（必须说人话：≤30字，写清做什么，不堆技术指令/代码/编号）' }, taskSummary: { type: 'string', description: '要显示在任务页的备注（一两句大白话：做什么/当前到哪一步/要不要老板做什么）' }, session: { type: 'string' }, cwd: { type: 'string' }, wait: { type: 'boolean', description: 'true = 等这一轮跑完再返回结果（长任务别用）' }, taskId: { type: 'string' } }, required: ['action'], additionalProperties: false },
       output: textOut, timeoutMs: 60000, isConcurrencySafe: () => false,
       async execute(args = {}) {
         try {
@@ -364,14 +365,14 @@ export function apply(ctx, config = {}) {
           let taskNote = ''
           try {
             const now = Date.now()
-            const firstLine = String(args.message || '').replace(/^【[^】]*】\s*/, '').split('\n')[0].trim()
+            const copy = dispatchBoardCopy({ agent: args.agent, message: args.message, taskTitle: args.taskTitle, taskSummary: args.taskSummary })
             store.upsertTask({
               id: 'task-mesh-' + d.taskId,
-              title: (firstLine || ('派活给 ' + args.agent)).slice(0, 90),
+              title: copy.title,
               status: 'todo',
-              nextStep: `已派给 ${args.agent}，等待开始（mesh ${d.taskId}）`,
+              nextStep: copy.nextStep,
               agent: args.agent,
-              notes: String(args.message || '').slice(0, 2000),
+              notes: copy.notes,
               source: 'dispatch',
               meshTaskId: d.taskId,
               session: String(args.session || ''),
