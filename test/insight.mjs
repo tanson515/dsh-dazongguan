@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createStore } from '../lib/store.js'
-import { readDshSessions, groupSessions, groupKeyOf, summarizeSessions, mergeWorkItems, updateHabits, applyHabitUpdates, parseJsonObjects, sessionFingerprint, habitsBrief, rangeDays, syncTasksFromLedger, isTaskLikeHabit, isOwnerSession, rosterStats, buildRoster, buildHabitsInjection, buildAgentDirectory, insightJobRestartNeeded, freshInsightJobFor, insightSummaryLists, habitPrompt, rosterPrompt } from '../lib/insight.js'
+import { readDshSessions, readHermesSessions, readArchivedSessionKeys, groupSessions, groupKeyOf, summarizeSessions, mergeWorkItems, updateHabits, applyHabitUpdates, parseJsonObjects, sessionFingerprint, habitsBrief, rangeDays, syncTasksFromLedger, isTaskLikeHabit, isOwnerSession, rosterStats, buildRoster, buildHabitsInjection, buildAgentDirectory, insightJobRestartNeeded, freshInsightJobFor, insightSummaryLists, habitPrompt, rosterPrompt } from '../lib/insight.js'
 
 let passed = 0
 async function ok(name, fn) { try { await fn(); passed += 1; console.log('ok -', name) } catch (e) { console.error('FAIL -', name, '\n ', e.message); process.exitCode = 1 } }
@@ -32,6 +32,42 @@ await ok('readDshSessions reads user text, assistant reply, preset role and sub-
   assert.equal(got[0].key, 'dsh:session-test-1')
   assert.equal(got[0].role, 'cordis')
   assert.equal(got[0].isSub, true)
+})
+
+await ok('archived sessions are excluded before reading and removed from old cached insight', async () => {
+  const ar = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-archived-'))
+  try {
+    for (const name of ['session-active-1', 'session-archived-1']) {
+      const d = path.join(ar, 'ws1', name); fs.mkdirSync(d, { recursive: true })
+      const obj = [
+        { type: 'session', id: name, cwd: 'D:\\proj', createdAt: 1000, agentPreset: 'dsh', delegationDepth: 0 },
+        { type: 'session/title', data: { title: name } },
+        { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '在吗' }] } },
+        { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '在' }] } } },
+      ]
+      fs.writeFileSync(path.join(d, 'session.v4.jsonl'), obj.map((l) => JSON.stringify(l)).join('\n'))
+    }
+    const wf = path.join(ar, 'workspace.json')
+    fs.writeFileSync(wf, JSON.stringify({ global: { archivedSessionIds: ['session-archived-1'] } }))
+    const got = readDshSessions({ root: ar, days: 3650, workspaceFile: wf })
+    assert.deepEqual(got.map((s) => s.id), ['session-active-1'])
+    const hdb = path.join(ar, 'hermes.db')
+    const { DatabaseSync } = await import('node:sqlite')
+    const db = new DatabaseSync(hdb)
+    db.exec('create table sessions (id text, title text, display_name text, cwd text, started_at real, ended_at real, end_reason text, last_activity_at real, profile_name text, archived integer, auto_archived integer); create table messages (session_id text, content text, role text, timestamp real);')
+    const now = Math.floor(Date.now() / 1000)
+    const add = db.prepare('insert into sessions values (?,?,?,?,?,?,?,?,?,?,?)')
+    add.run('h-active', 'active', null, 'D:\\x', now, null, null, now, 'default', 0, 0)
+    add.run('h-arch', 'arch', null, 'D:\\x', now, null, null, now, 'default', 1, 0)
+    add.run('h-auto', 'auto', null, 'D:\\x', now, null, null, now, 'default', 0, 1)
+    const addMsg = db.prepare("insert into messages values (?,?,'user',?)")
+    for (const id of ['h-active', 'h-arch', 'h-auto']) addMsg.run(id, '在吗', now)
+    db.close()
+    const hs = await readHermesSessions({ dbPath: hdb, days: 3650 })
+    assert.deepEqual(hs.map((s) => s.id), ['h-active'])
+    const keys = await readArchivedSessionKeys({ dshWorkspaceFile: wf, hermesDb: hdb, opencodeDb: path.join(ar, 'missing.db') })
+    assert.ok(keys.has('dsh:session-archived-1') && keys.has('hermes:h-arch') && keys.has('hermes:h-auto') && !keys.has('dsh:session-active-1'))
+  } finally { fs.rmSync(ar, { recursive: true, force: true }) }
 })
 
 await ok('groupSessions collapses sessions by agent + cwd (one job, many sessions)', async () => {
