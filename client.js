@@ -35,14 +35,6 @@ window.__ModuleLoader__.load({
     }
 
     const RANGES = [['7d', '最近 1 周', '1 week'], ['14d', '最近 2 周', '2 weeks'], ['30d', '最近 1 个月', '30 days'], ['all', '全部', 'All']]
-    const TASK_COLS = [
-      ['doing', '在跑', 'Doing'],
-      ['waiting', '等待中 · 待你决定', 'Waiting · needs you'],
-      ['paused', '已暂停（等条件/等硬件/等结果）', 'Paused'],
-      ['review', '待你验收', 'To review'],
-      ['todo', '待办', 'To do'],
-      ['done', '已完成', 'Done'],
-    ]
     const TASK_SECTIONS = [
       { key: 'doing', zh: '在跑', en: 'Doing', icon: '🏃', color: '#1a9c62' },
       { key: 'waiting', zh: '等你决定', en: 'Needs you', icon: '⏳', color: '#cc8a00' },
@@ -52,6 +44,9 @@ window.__ModuleLoader__.load({
       { key: 'done', zh: '已完成', en: 'Done', icon: '✅', color: '#339CFF' },
     ]
     const HABIT_KIND = { 'agent-role': ['Agent 分工', 'Agent role'], 'subagent-role': ['子 Agent 分工', 'Sub-agent role'], workflow: ['工作流程', 'Workflow'], identity: ['身份安排', 'Identity'] }
+    const SUGGESTION_STATE = {
+      pending: ['待通知', 'Pending'], offered: ['等您决定', 'Needs you'], accepted: ['已采纳', 'Accepted'], rejected: ['已拒绝', 'Rejected'], expired: ['已过期', 'Expired'],
+    }
     const TRIGGER_INFO = {
       E2: ['心跳巡检', '唤醒大总管：自己判断这一轮推进什么（派活 / 核实 / 跟进 / 收尾）', 'Heartbeat — wake 大总管 to pick and do the next useful thing'],
       E5: ['行为洞察', '扫 DSH / opencode / Hermes 会话 → 工作项 / 习惯 / Agent 一览；新任务交大总管深入调研写任务档案', 'Insight — scan sessions; hand new tasks to 大总管 for dossiers'],
@@ -128,8 +123,8 @@ window.__ModuleLoader__.load({
         enabled: s.enabled,
         llmEnabled: s.llm.enabled, llmBudget: s.llm.dailyBudget,
         sessionId: s.channels.sessionId, newSessionCwd: s.channels.newSessionCwd,
-        notifyWebhook: s.channels.notifyWebhook || '', imWebhook: s.channels.imWebhook || '',
         syncEnabled: s.sync.enabled, syncUrl: s.sync.url, syncUser: s.sync.user, syncToken: '', syncHasToken: !!s.sync.token, syncInterval: s.sync.intervalMinutes,
+        tasksStallDays: (s.tasks && s.tasks.stallDays) || 3,
         discoveryEnabled: !s.discovery || s.discovery.enabled !== false, discoveryHours: (s.discovery && s.discovery.hours) || 24,
         discoveryMode: (s.discovery && s.discovery.mode) || 'ask',
       })
@@ -176,6 +171,39 @@ window.__ModuleLoader__.load({
           await load()
         } catch (e) { setNotice(String(e && e.message ? e.message : e)) } finally { setBusy(false) }
       }
+      const archiveTask = async (tk) => {
+        setBusy(true); setNotice('')
+        try { await rpc('tasks.archive', { id: tk.id }); await load(); setNotice(`已归档：${tk.title}`) }
+        catch (e) { setNotice(String(e && e.message ? e.message : e)) } finally { setBusy(false) }
+      }
+      const archiveAllDone = async (list) => {
+        if (!list || !list.length) return
+        let ok = true
+        try { ok = window.confirm(T(`归档全部 ${list.length} 条已完成任务？归档后从任务页隐藏，数据仍保留。`, `Archive all ${list.length} completed tasks? They will be hidden from the board; data is kept.`)) } catch { ok = true }
+        if (!ok) return
+        setBusy(true); setNotice('')
+        try {
+          for (const tk of list) await rpc('tasks.archive', { id: tk.id })
+          await load(); setNotice(`已归档 ${list.length} 条已完成任务`)
+        } catch (e) { setNotice(String(e && e.message ? e.message : e)) } finally { setBusy(false) }
+      }
+      const saveTriggerMinutes = async (t, raw) => {
+        const minutes = Math.round(Number(raw))
+        if (!Number.isFinite(minutes) || minutes < 1 || minutes > 43200) { setNotice(T('间隔需为 1–43200 分钟', 'Minutes must be 1–43200')); return }
+        setBusy(true); setNotice('')
+        try { await rpc('triggers.save', { trigger: { ...t, schedule: { ...(t.schedule || {}), minutes } } }); await load(); setNotice(`已把 ${t.id} 间隔改为每 ${minutes} 分钟`) }
+        catch (e) { setNotice(String(e && e.message ? e.message : e)) } finally { setBusy(false) }
+      }
+      const respondSuggestion = async (id, decision) => {
+        setBusy(true); setNotice('')
+        try { const r = await rpc('suggestions.respond', { id, decision }); await load(); setNotice(r?.text || T('已处理建议', 'Suggestion handled')) }
+        catch (e) { setNotice(String(e && e.message ? e.message : e)) } finally { setBusy(false) }
+      }
+      const resumeSuggestions = async () => {
+        setBusy(true); setNotice('')
+        try { await rpc('suggestions.resume'); await load(); setNotice(T('已恢复主动建议', 'Proactive suggestions resumed')) }
+        catch (e) { setNotice(String(e && e.message ? e.message : e)) } finally { setBusy(false) }
+      }
 
       const save = async () => {
         if (!form) return
@@ -184,8 +212,9 @@ window.__ModuleLoader__.load({
           const patch = {
             enabled: !!form.enabled,
             llm: { enabled: !!form.llmEnabled, dailyBudget: Number(form.llmBudget) || 0 },
-            channels: { sessionId: form.sessionId || '', notifyWebhook: form.notifyWebhook || '', imWebhook: form.imWebhook || '', newSessionCwd: form.newSessionCwd || '' },
+            channels: { sessionId: form.sessionId || '', newSessionCwd: form.newSessionCwd || '' },
             sync: { enabled: !!form.syncEnabled, url: form.syncUrl || '', user: form.syncUser || '', intervalMinutes: Number(form.syncInterval) || 5 },
+            tasks: { stallDays: Math.min(30, Math.max(1, Number(form.tasksStallDays) || 3)) },
             discovery: { enabled: !!form.discoveryEnabled, hours: Number(form.discoveryHours) || 24, mode: form.discoveryMode || 'ask' },
           }
           if (form.syncToken) patch.sync.token = form.syncToken
@@ -202,7 +231,7 @@ window.__ModuleLoader__.load({
       }
       const finishOnboarding = async () => {
         try {
-          await rpc('onboarding.complete', { analysisRange: onboard.analysisRange || '7d', defaultAction: 'A1' })
+          await rpc('onboarding.complete', { analysisRange: onboard.analysisRange || '7d' })
           setNotice('')
           setForm(null)
           await load()
@@ -245,6 +274,12 @@ window.__ModuleLoader__.load({
           h('summary', { style: { ...S.hint, cursor: 'pointer' } }, `📄 任务档案 · 更新 ${fmtTime(d.updatedAt)}`),
           h('div', { style: { ...S.meta, marginTop: 2, whiteSpace: 'pre-wrap', lineHeight: 1.6, color: 'var(--dsw-alias-label-secondary)' } },
             `【初衷】${d.origin}\n【需求】${d.requirements}\n【设计】${d.design}\n【变动】${d.changes}\n【时间节点】起 ${d.startedAt || '—'} · 已用 ${elapsedOf({ startedAt: d.startedAt, status: t.status, updatedAt: t.updatedAt }) || '—'} · 截止 ${d.due || '—'} · 下一节点 ${d.nextAt || '—'} ${d.nextNode || ''}\n【完成标准】${(d.criteria || []).map((c) => `[${c.check}] ${c.text}`).join('；') || '—'}\n【出处】${(d.sources || []).join('；') || '—'}`))
+      }
+
+      const notesView = (t) => {
+        const notes = String(t.notes || '').trim()
+        if (!notes) return null
+        return h('div', { style: { ...S.meta, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, `📝 备注：${notes.length > 320 ? notes.slice(0, 320) + '…' : notes}`)
       }
 
       // ── 项目进度表（任务）───────────────────────────────────────────────
@@ -292,8 +327,11 @@ window.__ModuleLoader__.load({
                     h('span', { style: { fontWeight: 600 } }, tk.title),
                     tk.source === 'insight' ? h('span', { style: S.badge }, T('洞察', 'insight')) : null,
                     tk.source === 'dispatch' ? h('span', { style: S.badge }, T('派活', 'dispatch')) : null,
-                    tk.source === 'watch-check' ? h('span', { style: S.badge }, T('关注查看', 'watch')) : null),
+                    tk.source === 'watch-check' ? h('span', { style: S.badge }, T('关注查看', 'watch')) : null,
+                    tk.source === 'proactive' ? h('span', { style: S.badge }, T('主动建议', 'proactive')) : null,
+                    tk.status === 'done' && !tk.archived ? h('button', { type: 'button', title: T('归档后从任务页隐藏，数据保留', 'Hide from the board; data is kept'), style: { ...S.btnGhost, height: 22, fontSize: 11, padding: '0 7px', marginLeft: 'auto' }, disabled: busy, onClick: () => { void archiveTask(tk) } }, T('归档', 'Archive')) : null),
                   tk.meshTaskId ? h('div', { style: S.meta }, tk.meshTaskId + (tk.continued ? ' · 续接原会话' : '')) : null,
+                  notesView(tk),
                   dossierView(tk)),
                 h('td', { style: { ...tdStyle, whiteSpace: 'nowrap' } }, tk.agent || '—'),
                 h('td', { style: { ...tdStyle, minWidth: 200 } }, goCell(tk)),
@@ -307,6 +345,7 @@ window.__ModuleLoader__.load({
               h('div', { style: { fontSize: 16, fontWeight: 700 } }, T('项目进度表', 'Project progress board')),
               h('div', { style: { ...S.hint, marginTop: 2 } }, T('按阶段分类，可展开收起；收起看汇总，展开看详情（点任务可看档案）。状态与下一步由大总管维护。', 'Grouped by stage; expand for details; click a task for its dossier.'))),
             h('div', { style: { ...S.row, marginLeft: 'auto' } },
+              tasksBy.done.length ? h('button', { type: 'button', style: { ...S.btnGhost, height: 26, fontSize: 12 }, disabled: busy, onClick: () => { void archiveAllDone(tasksBy.done) } }, `${T('归档全部已完成', 'Archive all done')}（${tasksBy.done.length}）`) : null,
               h('button', { type: 'button', style: { ...S.btnGhost, height: 26, fontSize: 12 }, onClick: () => setAllTasks(true) }, T('全部展开', 'Expand all')),
               h('button', { type: 'button', style: { ...S.btnGhost, height: 26, fontSize: 12 }, onClick: () => setAllTasks(false) }, T('全部收起', 'Collapse all')))),
           h('div', { style: { ...S.row, marginTop: 10, gap: 6 } },
@@ -441,7 +480,7 @@ window.__ModuleLoader__.load({
           h('div', { style: S.row },
             h('div', null,
               h('div', { style: { fontSize: 15, fontWeight: 650 } }, T('外部关注', 'External watches')),
-              h('div', { style: { ...S.hint, marginTop: 2 } }, T('这里只配置和查看关注项：关注什么话题 / 去哪里看 / 什么情况值得说 / 多久看一次。到点会生成一条「查看」执行任务；真值得做的会转成正式任务或挂到已有任务。也可以直接在大总管会话里说，增删改都行。', 'Configure watched topics here. Due checks become execution tasks; actionable findings become formal tasks.'))),
+              h('div', { style: { ...S.hint, marginTop: 2 } }, T('这里只配置和查看关注项：关注什么话题 / 去哪里看 / 什么情况值得说 / 多久看一次。到点会生成一条「查看」执行任务；发现可能值得做的会先进入「值得做」评审，评审选中且您同意（或主动做模式自动采纳）后才转成正式任务或挂到已有任务。也可以直接在大总管会话里说，增删改都行。', 'Configure watched topics here. Due checks become execution tasks; actionable findings enter the worth-doing review first and only become or update tasks after acceptance.'))),
             h('button', { type: 'button', style: { ...S.btn, marginLeft: 'auto' }, disabled: busy, onClick: startNewWatch }, T('新增关注', 'Add watch'))),
           h('div', { style: { ...S.hint, marginTop: 4 } }, T('首次行为洞察完成后，会自动从你的会话里配好初始关注（最多 3 条，标明自动生成）；之后随时可改。', 'First insight seeds up to 3 watches automatically.'))),
         wf ? h('div', { style: S.card },
@@ -455,7 +494,7 @@ window.__ModuleLoader__.load({
             h('div', { style: S.field }, h('label', { style: S.label }, T('多久看一次', 'Frequency')), h('select', { style: S.input, value: wf.frequency || 'daily', onChange: (e) => setW('frequency', e.target.value) }, h('option', { value: 'hourly' }, T('约每小时', 'Hourly')), h('option', { value: 'daily' }, T('每天', 'Daily')), h('option', { value: 'weekly' }, T('每周', 'Weekly')))),
             (wf.frequency === 'weekly') ? h('div', { style: S.field }, h('label', { style: S.label }, T('星期几', 'Weekday')), h('select', { style: S.input, value: wf.weekday || 1, onChange: (e) => setW('weekday', Number(e.target.value)) }, [1, 2, 3, 4, 5, 6, 7].map((d) => h('option', { key: d, value: d }, T(['', '周一', '周二', '周三', '周四', '周五', '周六', '周日'][d], ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][d]))))) : null,
             (wf.frequency || 'daily') !== 'hourly' ? h('div', { style: S.field }, h('label', { style: S.label }, T('几点看（约，跟随心跳）', 'Time')), input(wf.at || '09:00', (v) => setW('at', v), { placeholder: '09:00' })) : null,
-            h('div', { style: S.field }, h('label', { style: S.label }, T('谁去看（留空=大总管自己）', 'Who checks')), input(wf.agent || '', (v) => setW('agent', v), { placeholder: '大总管 / 某个 agent' }))),
+            h('div', { style: S.field }, h('label', { style: S.label }, T('建议谁去看（只提示大总管，不会自动派活）', 'Suggested checker (hint only; no auto-dispatch)')), input(wf.agent || '', (v) => setW('agent', v), { placeholder: '留空=大总管自己看；如 opencode / hermes / dsh' }))),
           h('div', { style: { ...S.row, marginTop: 8 } },
             h('button', { type: 'button', style: S.btn, disabled: busy, onClick: () => { void saveWatch() } }, T('保存关注', 'Save watch')),
             h('button', { type: 'button', style: S.btnGhost, onClick: () => { setWatchEdit(null); setNotice('') } }, T('取消', 'Cancel')))) : null,
@@ -476,15 +515,23 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', style: { ...S.btnGhost, height: 24, fontSize: 12 }, onClick: () => deleteWatch(w) }, T('删除', 'Delete'))))) : h('div', { style: S.card }, h('div', { style: S.hint }, T('还没有关注项。可以直接在大总管会话里说「帮我盯着 XX」，或点上面的「新增关注」；首次行为洞察完成后也会自动从你的会话里配好最多 3 条。', 'No watches yet.'))),
         notice ? h('div', { style: { ...S.ok, marginTop: 4 } }, notice) : null)
 
+      const triggerWhenNode = (t) => {
+        const sc = t.schedule || {}
+        if (sc.type !== 'interval') return h('span', { style: S.hint }, triggerWhen(t))
+        return h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 4 } },
+          h('span', { style: S.hint }, T('每', 'every')),
+          h('input', { type: 'number', min: 1, max: 43200, step: 1, defaultValue: sc.minutes, title: T('改完按回车或移开光标即保存', 'Press Enter or blur to save'), 'aria-label': `${t.id} ${T('间隔（分钟）', 'interval (minutes)')}`, style: { ...S.input, height: 24, width: 66, padding: '0 4px', fontSize: 11.5 }, onKeyDown: (e) => { if (e.key === 'Enter') e.currentTarget.blur() }, onBlur: (e) => { if (Number(e.target.value) !== Number(sc.minutes)) void saveTriggerMinutes(t, e.target.value) } }),
+          h('span', { style: S.hint }, T('分钟', 'min')))
+      }
       const triggersTab = h('div', null,
         h('div', { style: S.card },
           h('div', { style: S.h2 }, T('触发规则', 'Triggers')),
-          h('div', { style: { ...S.hint, marginBottom: 4 } }, T('到点唤醒大总管或跑巡检（内置 5 条）。大总管也会因「任务调研」「派活结果」等消息被唤醒。', 'Built-in schedules wake 大总管; it also wakes on task-research and dispatch-result messages.')),
+          h('div', { style: { ...S.hint, marginBottom: 4 } }, T('到点唤醒大总管或跑巡检（内置 5 条）；间隔数字改完按回车或移开光标即保存。大总管也会因「任务调研」「派活结果」等消息被唤醒。', 'Built-in schedules wake 大总管. Edit an interval and press Enter or blur to save; task-research and dispatch-result messages also wake it.')),
           triggers.length ? triggers.map((t) => h('div', { key: t.id, style: { padding: '5px 0', borderBottom: '1px solid var(--dsw-alias-border-l2)' } },
             h('div', { style: S.row },
               h('span', { style: S.badge }, t.id),
               h('span', { style: { fontWeight: 600 } }, triggerDesc(t)),
-              h('span', { style: S.hint }, triggerWhen(t)),
+              triggerWhenNode(t),
               h('span', { style: { ...S.hint, marginLeft: 'auto' } }, lastRun[t.id] ? `${T('上次 ', 'last ')}${fmtTime(lastRun[t.id])}` : ''),
               h('button', { style: { ...S.btnGhost, height: 24, fontSize: 12 }, onClick: () => { void toggleTrigger(t) } }, t.enabled ? T('停用', 'Disable') : T('启用', 'Enable'))))) : h('div', { style: S.hint }, '—')),
         notice ? h('div', { style: { ...S.ok, marginTop: 4 } }, notice) : null)
@@ -501,6 +548,9 @@ window.__ModuleLoader__.load({
           (audit && audit.length) ? audit.map((a, i) => h('div', { key: i, style: { ...S.hint, padding: '2px 0' } }, `${fmtTime(a.ts)} · ${a.type}${a.triggerId ? ` · ${a.triggerId}` : ''}${a.title ? ` · ${a.title}` : ''}${a.summary ? ` · ${a.summary}` : ''}${a.error ? ` · ${a.error}` : ''}${a.reason ? ` · ${a.reason}` : ''}`)) : h('div', { style: S.hint }, T('点「刷新」加载最近审计', 'Click refresh to load recent audit'))))
 
       // ── 设置 ──────────────────────────────────────────────────────────────
+      const sgState = data.suggestions || {}
+      const sgRecent = [...(sgState.items || [])].reverse().slice(0, 6)
+      const sgPaused = Number(sgState.pausedUntil || 0) > Date.now()
       const settingsTab = form ? h('div', null,
         h('div', { style: S.card },
           h('div', { style: S.h2 }, T('大总管', 'Dazongguan')),
@@ -514,6 +564,10 @@ window.__ModuleLoader__.load({
             field(T('每日 token 预算（0=无限）', 'Daily token budget (0=unlimited)'), input(form.llmBudget, (v) => set('llmBudget', v), { type: 'number' })),
             h('button', { style: S.btnGhost, disabled: busy, onClick: () => { void testLlm() } }, T('测试 LLM', 'Test LLM'))),
           h('div', { style: { ...S.hint, marginTop: 4 } }, `当前模型：${data.llm?.provider || '?'} / ${data.llm?.model || '?'}（默认用 DSH 默认模型）`)),
+        h('div', { style: S.card }, h('div', { style: S.h2 }, T('任务巡检', 'Task patrol')),
+          h('div', { style: S.grid },
+            field(T('多久没进展算卡住（天，1–30）', 'Stalled after N days (1–30)'), input(form.tasksStallDays, (v) => set('tasksStallDays', v), { type: 'number', min: 1, max: 30 }))),
+          h('div', { style: { ...S.hint, marginTop: 4 } }, T('E2 心跳的停滞提醒和 E9 看板巡检都按这个天数判断；提醒后会按节流周期再提醒。', 'E2 stalled checks and E9 due/stalled reminders use this threshold.'))),
         h('div', { style: S.card }, h('div', { style: S.h2 }, T('主动建议 · 值得做的事', 'Proactive suggestions · worth doing')),
           h('div', { style: S.grid },
             field(T('启用「值得做」评审', 'Enable worth-doing review'), h('input', { type: 'checkbox', checked: !!form.discoveryEnabled, onChange: (e) => set('discoveryEnabled', e.target.checked) })),
@@ -522,18 +576,32 @@ window.__ModuleLoader__.load({
               h('option', { value: 'ask' }, T('先提一嘴（默认，不调研不动手）', 'Ask first (default)')),
               h('option', { value: 'research' }, T('主动调研（先只读查清再汇报）', 'Auto research (read-only first)')),
               h('option', { value: 'do' }, T('主动做（直接调研并推进；外部副作用仍先问）', 'Auto do (external side effects still ask)'))))),
-          h('div', { style: { ...S.hint, marginTop: 4 } }, T('默认每天评审一次；发现几条合格的就立即全部提，不限条数，不再等心跳。默认「先提一嘴」：不调研、不动手；「主动调研」先只读查清再汇报；「主动做」无需您先同意即可调研/派活推进，但付款、发帖、对外发消息、删除数据、改生产环境等外部副作用仍先问您。也可直接跟大总管说改方式或频率。', 'Default daily; all qualifying findings are raised immediately with no per-day cap. Default ask first; auto research (read-only) and auto do (external side effects still ask) are configurable.'))),
+          h('div', { style: { ...S.hint, marginTop: 4 } }, T('默认每天评审一次；发现几条合格的就立即全部提，不限条数，不再等心跳。默认「先提一嘴」：不调研、不动手；「主动调研」先只读查清再汇报；「主动做」无需您先同意即可调研/派活推进，但付款、发帖、对外发消息、删除数据、改生产环境等外部副作用仍先问您。也可直接跟大总管说改方式或频率。', 'Default daily; all qualifying findings are raised immediately with no per-day cap. Default ask first; auto research (read-only) and auto do (external side effects still ask) are configurable.')),
+          h('div', { style: { borderTop: '1px solid var(--dsw-alias-border-l2)', marginTop: 8, paddingTop: 6 } },
+            h('div', { style: S.row },
+              h('span', { style: { fontWeight: 600, fontSize: 12.5 } }, T('最近建议', 'Recent suggestions')),
+              sgPaused ? h('span', { style: { ...S.badge, color: '#8a6d00' } }, `已暂停至 ${fmtTime(sgState.pausedUntil)}`) : null,
+              sgPaused ? h('button', { type: 'button', style: { ...S.btnGhost, height: 24, fontSize: 11.5, padding: '0 8px' }, disabled: busy, onClick: () => { void resumeSuggestions() } }, T('恢复主动建议', 'Resume')) : null),
+            sgRecent.length ? sgRecent.map((sg) => {
+              const lab = SUGGESTION_STATE[sg.status] || [sg.status || '未知', sg.status || 'unknown']
+              const when = sg.notifiedAt || sg.autoAt || sg.createdAt
+              return h('div', { key: sg.id, style: { padding: '5px 0', borderTop: '1px solid var(--dsw-alias-border-l2)' } },
+                h('div', { style: S.row },
+                  h('span', { style: { fontWeight: 600 } }, String(sg.title || '（无标题）').slice(0, 70)),
+                  h('span', { style: S.badge }, T(lab[0], lab[1])),
+                  sg.auto ? h('span', { style: S.badge }, T('自动采纳', 'auto')) : null,
+                  when ? h('span', { style: { ...S.hint, marginLeft: 'auto' } }, fmtTime(when)) : null,
+                  sg.status === 'offered' ? h('button', { type: 'button', style: { ...S.btn, height: 22, fontSize: 11, padding: '0 8px' }, disabled: busy, onClick: () => { void respondSuggestion(sg.id, 'accept') } }, T('采纳', 'Accept')) : null,
+                  sg.status === 'offered' ? h('button', { type: 'button', style: { ...S.btnGhost, height: 22, fontSize: 11, padding: '0 8px' }, disabled: busy, onClick: () => { void respondSuggestion(sg.id, 'reject') } }, T('不做', 'Reject')) : null),
+                sg.why ? h('div', { style: S.meta }, String(sg.why).slice(0, 160)) : null)
+            }) : h('div', { style: { ...S.hint, marginTop: 3 } }, T('还没有主动建议。', 'No suggestions yet.')))),
         h('div', { style: S.card }, h('div', { style: S.h2 }, T('会话', 'Session')),
           h('div', { style: S.grid },
             field(T('大总管会话 Session ID', 'Owner session'), input(form.sessionId, (v) => set('sessionId', v), { placeholder: 'session-...' })),
             field(T('新建会话工作目录', 'New session cwd'), input(form.newSessionCwd, (v) => set('newSessionCwd', v), { placeholder: 'D:\\DSH Workspace' }))),
           h('div', { style: { ...S.hint, marginTop: 4 } }, T('大总管的汇报、提醒、任务调研都投递到它的专属会话；会话不存在时会在首次引导完成时自动新建。', 'Reports, reminders and task-research requests go to its owner session.'))),
         h('details', { style: S.card }, h('summary', { style: { ...S.h2, cursor: 'pointer' } }, T('高级（可选）', 'Advanced')),
-          h('div', { style: { ...S.h2, marginTop: 8 } }, T('通知 Webhook', 'Notify webhooks')),
-          h('div', { style: S.grid },
-            field(T('通知 Webhook', 'Notify webhook'), input(form.notifyWebhook, (v) => set('notifyWebhook', v))),
-            field(T('IM Webhook', 'IM webhook'), input(form.imWebhook, (v) => set('imWebhook', v)))),
-          h('div', { style: { ...S.h2, marginTop: 10 } }, T('跨设备同步（可选）', 'Cross-device sync')),
+          h('div', { style: { ...S.h2, marginTop: 8 } }, T('跨设备同步（可选）', 'Cross-device sync')),
           h('div', { style: S.grid },
             field(T('启用同步', 'Enable sync'), h('input', { type: 'checkbox', checked: !!form.syncEnabled, onChange: (e) => set('syncEnabled', e.target.checked) })),
             field(T('同步地址', 'Sync URL'), input(form.syncUrl, (v) => set('syncUrl', v), { placeholder: 'http://127.0.0.1:8787' })),
@@ -541,7 +609,7 @@ window.__ModuleLoader__.load({
             field(T('令牌（留空不改）', 'Token'), input(form.syncToken, (v) => set('syncToken', v), { type: 'password', placeholder: form.syncHasToken ? T('已保存', 'Saved') : '' })),
             field(T('同步间隔（分钟）', 'Sync interval (min)'), input(form.syncInterval, (v) => set('syncInterval', v), { type: 'number' })),
             h('button', { style: S.btnGhost, disabled: busy, onClick: async () => { setBusy(true); try { const r = await rpc('sync.run'); setNotice(r.skipped ? T('同步未启用', 'Sync disabled') : T('同步完成', 'Synced')) } catch (e) { setNotice(String(e && e.message ? e.message : e)) } finally { setBusy(false) } } }, T('立即同步', 'Sync now'))),
-          h('div', { style: { ...S.hint, marginTop: 4 } }, T('同步用户创建的事件、任务和画像；内置事件与设置（含凭据）不上传。', 'Syncs user triggers, tasks and profile; built-in triggers and settings are not uploaded.'))),
+          h('div', { style: { ...S.hint, marginTop: 4 } }, T('同步用户自己创建的规则、任务和画像；内置规则、设置（含凭据）、关注项、任务档案、主动建议和事件记录不同步。', 'Syncs user-created triggers, tasks and profile; built-in triggers, settings/credentials, watches, dossiers, suggestions and events are not synced.'))),
         h('div', { style: S.row },
           h('button', { style: S.btn, disabled: busy, onClick: () => { void save() } }, busy ? T('保存中…', 'Saving…') : T('保存设置', 'Save settings')),
           notice ? h('span', { style: S.ok }, notice) : null),

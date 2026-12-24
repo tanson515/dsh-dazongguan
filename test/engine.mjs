@@ -1,5 +1,5 @@
 // Engine-level integration test with a fake host ctx: gate, levels, confirm,
-// actions A0–A4, quiet hours, daily limit. No real DSH services required.
+// actions A0–A4, legacy settings migrated, snapshots. No real DSH services required.
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -98,52 +98,21 @@ await ok('deny level stores denied and does not execute', async () => {
   const s2 = store.loadSettings(); s2.levels.L1 = 'auto'; store.saveSettings(s2)
 })
 
-await ok('quiet hours block auto ingest', async () => {
-  const s = store.loadSettings(); s.quiet = { enabled: true, start: '00:00', end: '23:59' }; store.saveSettings(s)
-  const added = await engine.ingest([cand('c6', '静默期间')], trigger, store.loadSettings(), { manual: false })
-  assert.equal(added.length, 0)
-  const s2 = store.loadSettings(); s2.quiet.enabled = false; store.saveSettings(s2)
-})
-
-await ok('daily limit blocks after N events', async () => {
-  const s = store.loadSettings(); s.dailyLimit = 1; store.saveSettings(s)
-  const st = store.loadState(); st.sentDate = new Date().toLocaleDateString('en-CA'); st.sentCount = 1; store.saveState(st)
-  const added = await engine.ingest([cand('c7', '超限')], trigger, store.loadSettings(), { manual: true })
-  assert.equal(added.length, 0)
-  const s2 = store.loadSettings(); s2.dailyLimit = 0; store.saveSettings(s2)
-})
-
-
-await ok('daily limit is enforced within one batch (not only on the next run)', async () => {
-  const s = store.loadSettings(); s.dailyLimit = 3; store.saveSettings(s)
-  const st = store.loadState(); st.sentDate = localDateString(new Date()); st.sentCount = 0; store.saveState(st)
-  const batch = Array.from({ length: 5 }, (_, i) => cand('q' + i, '配额测试 ' + i))
-  const added = await engine.ingest(batch, trigger, store.loadSettings(), { manual: true })
-  assert.equal(added.length, 3, 'only 3 accepted in this single batch')
-  assert.equal(store.loadState().sentCount, 3)
-  const s2 = store.loadSettings(); s2.dailyLimit = 0; store.saveSettings(s2)
-})
-
-await ok('deny level neither calls LLM judge nor consumes daily quota; allowed next candidate still judges once', async () => {
+await ok('deny level neither calls LLM judge; allowed next candidate still judges once', async () => {
   const orig = store.loadSettings()
-  const st0 = store.loadState()
   let judgeCalls = 0
   fakeLlm = { async *stream() { judgeCalls += 1; yield { type: 'text-delta', text: '{"worth":true,"score":5,"reason":"ok"}' }; yield { type: 'finish', reason: { kind: 'stop' } } } }
   try {
-    const s = store.loadSettings(); s.llm = { ...s.llm, enabled: true, provider: 'fake-p', model: 'fake-m' }; s.levels.L1 = 'deny'; s.dailyLimit = 2; store.saveSettings(s)
-    store.saveState({ ...store.loadState(), sentDate: localDateString(new Date()), sentCount: 0 })
+    const s = store.loadSettings(); s.llm = { ...s.llm, enabled: true, provider: 'fake-p', model: 'fake-m' }; s.levels.L1 = 'deny'; store.saveSettings(s)
     const tDeny = { ...trigger, id: 'T-deny-judge', action: 'A1', level: 'L1' }
     const d = await engine.ingest([cand('deny-judge-1', '被拒绝的候选')], tDeny, store.loadSettings(), { manual: true })
     assert.equal(d[0].status, 'denied'); assert.equal(judgeCalls, 0, 'denied branch must not call LLM judge')
-    assert.equal(store.loadState().sentCount, 0, 'denied event does not use daily quota')
     const s2 = store.loadSettings(); s2.levels.L1 = 'auto'; store.saveSettings(s2)
     const a = await engine.ingest([cand('allow-judge-1', '允许的候选')], { ...tDeny, id: 'T-allow-judge' }, store.loadSettings(), { manual: true })
     assert.equal(a[0].status, 'new'); assert.equal(judgeCalls, 1, 'allowed branch judges exactly once')
-    assert.equal(store.loadState().sentCount, 1)
   } finally {
     fakeLlm = null
     store.saveSettings(orig)
-    store.saveState({ ...store.loadState(), sentDate: st0.sentDate, sentCount: st0.sentCount })
     for (const e of store.loadEvents()) if (e.dedupeKey === 'deny-judge-1' || e.dedupeKey === 'allow-judge-1') store.removeEvent(e.id)
   }
 })

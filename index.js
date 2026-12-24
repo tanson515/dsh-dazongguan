@@ -31,78 +31,21 @@ export function apply(ctx, config = {}) {
       case 'overview': {
         const settings = await settingsForClient()
         const state = store.loadState()
-        const events = store.loadEvents()
         const triggers = store.loadTriggers()
         const tasks = store.loadTasks()
-        const digests = store.loadDigests()
-        const counts = {
-          new: events.filter((x) => x.status === 'new').length,
-          awaiting: events.filter((x) => x.status === 'awaiting_confirm').length,
-          inbox: events.filter((x) => x.status === 'new' || x.status === 'awaiting_confirm').length,
-          total: events.length,
-          mail: events.filter((x) => x.kind === 'mail' && x.status === 'new').length,
-          read: events.filter((x) => (x.kind === 'feed' || x.kind === 'hn') && x.status === 'new').length,
-          social: events.filter((x) => x.kind === 'social' && x.status === 'new').length,
-          insight: events.filter((x) => x.kind === 'insight' && x.status === 'new').length,
-          task: events.filter((x) => x.kind === 'task' && x.status === 'new').length,
-        }
         const sel = engine.llm.resolveModel(store.loadSettings())
         const lg = store.loadLedger()
         const ledger = { generatedAt: lg.generatedAt || 0, days: lg.days || 7, items: lg.items || [], sessionCount: lg.sessionCount || 0, agents: lg.agents || {}, errors: lg.errors || {}, job: lg.job || null }
         const hb = store.loadHabits()
         const habits = { updatedAt: hb.updatedAt || 0, habits: hb.habits || [] }
         const dossiers = store.loadDossiers()
-        return { settings, state, events: events.slice(0, 200), triggers, tasks, digests: digests.slice(0, 5), counts, llm: { provider: sel.provider, model: sel.model }, dataDir, running: engine.getRunning(), ledger, habits, dossiers, watches: store.loadWatches(), suggestions: store.loadSuggestions() }
-      }
-      case 'insight.setStatus': {
-        const id = String(payload.id || '')
-        const status = ['continue', 'waiting', 'done'].includes(payload.status) ? payload.status : 'continue'
-        const lg = store.loadLedger()
-        const it = (lg.items || []).find((x) => x.id === id)
-        if (!it) throw new Error('没有这个工作项')
-        it.status = status
-        it.archiveReady = status === 'done'
-        lg.overrides = {}
-        store.saveLedger(lg)
-        try {
-          const tasks = store.loadTasks(); const tk = tasks.find((x) => x.insightId === id)
-          if (tk) { const mapSt = status === 'done' ? 'done' : status === 'waiting' ? 'waiting' : 'doing'; if (tk.status !== mapSt) { tk.status = mapSt; tk.updatedAt = Date.now(); store.saveTasks(tasks) } }
-        } catch { /* ignore */ }
-        store.appendAudit({ type: 'insight_status_manual', id, status })
-        return { ok: true }
-      }
-      case 'events.list': {
-        let items = store.loadEvents()
-        if (payload.status && payload.status !== 'all') items = items.filter((x) => x.status === payload.status)
-        if (payload.kind) items = items.filter((x) => x.kind === payload.kind)
-        return { items: items.slice(0, Math.min(500, Number(payload.limit) || 200)) }
-      }
-      case 'events.ack': {
-        const allowed = ['new', 'read', 'dismissed', 'done']
-        if (!payload.id || !allowed.includes(payload.status)) throw new Error('id 与合法 status 必填')
-        const r = store.updateEvent(String(payload.id), { status: payload.status })
-        if (!r) throw new Error('没有找到这条事件')
-        store.appendAudit({ type: 'event_ack', eventId: r.id, status: payload.status })
-        return r
-      }
-      case 'events.remove': {
-        if (!payload.id) throw new Error('id 必填')
-        store.removeEvent(String(payload.id))
-        return { ok: true }
-      }
-      case 'events.confirm': {
-        const r = await engine.confirmEvent(String(payload.id || ''))
-        if (!r.ok) throw new Error(r.error || '确认执行失败')
-        return r.event || r
+        return { settings, state, triggers, tasks, llm: { provider: sel.provider, model: sel.model }, dataDir, running: engine.getRunning(), ledger, habits, dossiers, watches: store.loadWatches(), suggestions: store.loadSuggestions() }
       }
       case 'run': {
         // 与后台 tick 互斥（并发会重复投递/重复派活/洞察互相覆盖）
         const r = await engine.runManual(payload.triggerId ? String(payload.triggerId) : '')
         if (r?.busy) throw new Error(r.summary || '巡检正在进行中，请稍后再试')
         return r
-      }
-      case 'triggers.list': {
-        return { items: store.loadTriggers() }
       }
       case 'triggers.save': {
         const input = payload.trigger && typeof payload.trigger === 'object' ? payload.trigger : payload
@@ -119,13 +62,6 @@ export function apply(ctx, config = {}) {
         store.saveTriggers([...cur, next])
         return next
       }
-      case 'triggers.remove': {
-        if (!payload.id) throw new Error('id 必填')
-        const t = store.loadTriggers().find((x) => x.id === payload.id)
-        if (t?.builtin) throw new Error('内置事件不能删除，可以停用')
-        store.removeTrigger(String(payload.id))
-        return { ok: true }
-      }
       case 'settings.save': {
         const patch = payload.patch && typeof payload.patch === 'object' ? { ...payload.patch } : {}
         if (patch.sync && typeof patch.sync === 'object' && (patch.sync.token === '' || patch.sync.token === '••••••••')) delete patch.sync.token
@@ -136,21 +72,19 @@ export function apply(ctx, config = {}) {
       case 'onboarding.complete': {
         const patch = { onboardingDone: true }
         if (payload.analysisRange) patch.analysisRange = payload.analysisRange
-        if (payload.defaultAction) patch.defaultAction = payload.defaultAction
-        if (payload.interests) patch.interests = payload.interests
         if (payload.levels && typeof payload.levels === 'object') patch.levels = payload.levels
         const next = store.saveSettings(patch)
         try { await engine.ensureOwnerSession() } catch { /* ignore */ }
         return { settings: await settingsForClient() }
       }
-      case 'tasks.list': return { items: store.loadTasks().filter((t) => !t.archived) }
-      case 'tasks.save': {
-        const t = payload.task && typeof payload.task === 'object' ? payload.task : payload
-        if (!t.title) throw new Error('title 必填')
-        const task = { id: t.id || `task-${Date.now()}-${Math.floor(Math.random() * 1e4)}`, title: String(t.title).slice(0, 200), status: ['todo', 'doing', 'waiting', 'review', 'paused', 'done'].includes(t.status) ? t.status : 'todo', source: String(t.source || 'user'), agent: String(t.agent || ''), nextStep: String(t.nextStep || ''), due: t.due || '', evidence: String(t.evidence || ''), notes: String(t.notes || ''), resumeWhen: String(t.resumeWhen || ''), createdAt: t.createdAt || Date.now(), updatedAt: Date.now() }
-        return store.upsertTask(task)
+      case 'tasks.archive': {
+        const id = String(payload.id || '')
+        const task = store.loadTasks().find((t) => t.id === id)
+        if (!task) throw new Error('没有找到这个任务')
+        store.upsertTask({ id, archived: true })
+        store.appendAudit({ type: 'task_archived', taskId: id, title: task.title })
+        return { ok: true, id }
       }
-      case 'tasks.remove': { store.removeTask(String(payload.id || '')); return { ok: true } }
       case 'watches.save': {
         const w = payload.watch && typeof payload.watch === 'object' ? payload.watch : payload
         return { watch: engine.proactive.saveWatch(w) }
@@ -159,14 +93,16 @@ export function apply(ctx, config = {}) {
         if (!payload.id) throw new Error('id 必填')
         return { ok: engine.proactive.removeWatch(String(payload.id)) }
       }
+      case 'suggestions.respond': {
+        return engine.proactive.respondSuggestion({ id: String(payload.id || ''), decision: String(payload.decision || '') })
+      }
+      case 'suggestions.resume': return engine.proactive.resumeSuggestions()
       case 'audit.list': return { items: store.loadAudit(Math.min(300, Number(payload.limit) || 100)) }
       case 'llm.test': {
         const r = await engine.llm.complete('用一句中文回复：大总管在线。', { maxTokens: 40 })
         return { ok: true, text: r.text, tokens: r.tokens, provider: r.provider, model: r.model }
       }
-      case 'digest.latest': return { digest: store.loadDigests()[0] || null }
       case 'sync.run': { const r = await engine.sync.syncNow(store.loadSettings()); return r }
-      case 'sync.status': { const s = store.loadSettings(); const st = store.loadState(); return { enabled: s.sync.enabled, url: s.sync.url, user: s.sync.user, lastSyncAt: st.lastSyncAt || 0 } }
       default: throw new Error(`unknown endpoint: ${endpoint}`)
     }
   }
@@ -179,7 +115,7 @@ export function apply(ctx, config = {}) {
   const tools = [
     {
       name: 'dazongguan_status',
-      description: '查看大总管的状态：启用与否、上次巡检、未读事件数、待确认动作、LLM 用量。',
+      description: '查看大总管的状态：启用与否、上次巡检、事件记录、用户习惯、LLM 用量。',
       parameters: { type: 'object', properties: {}, additionalProperties: false },
       output: textOut, timeoutMs: 5000, isConcurrencySafe: () => true,
       async execute() {
@@ -192,7 +128,7 @@ export function apply(ctx, config = {}) {
         const sel = engine.llm.resolveModel(s)
         const hb = store.loadHabits()
         const ah = (hb.habits || []).filter((x) => x.status !== 'retired')
-        return { text: [`大总管：${s.enabled ? '已开启' : '已暂停'}；巡检默认 ${s.intervalMinutes} 分钟；静默 ${s.quiet.enabled ? `${s.quiet.start}–${s.quiet.end}` : '关闭'}；每日条数上限 ${s.dailyLimit || '无限'}；LLM：${sel.provider}/${sel.model}，今日 ${st.llmTokensToday || 0} tokens。`, `上次巡检：${last}${st.lastRunSummary ? `（${st.lastRunSummary}）` : ''}`, `收件箱：未读 ${fresh.length} 条，待确认 ${awaiting.length} 条，共 ${events.length} 条。`, `用户习惯：${ah.length} 条${ah.length ? `（${ah.slice(0, 3).map((x) => x.statement).join('；')}）` : ''}`, fresh.length ? `最近几条：\n${fresh.slice(0, 8).map((x) => `- [${x.kind}] ${x.title}（${x.source}）`).join('\n')}` : ''].filter(Boolean).join('\n') }
+        return { text: [`大总管：${s.enabled ? '已开启' : '已暂停'}；LLM：${sel.provider}/${sel.model}，今日 ${st.llmTokensToday || 0} tokens。`, `上次巡检：${last}${st.lastRunSummary ? `（${st.lastRunSummary}）` : ''}`, `事件记录：未读 ${fresh.length} 条，待确认 ${awaiting.length} 条，共 ${events.length} 条。`, `用户习惯：${ah.length} 条${ah.length ? `（${ah.slice(0, 3).map((x) => x.statement).join('；')}）` : ''}`, fresh.length ? `最近几条：\n${fresh.slice(0, 8).map((x) => `- [${x.kind}] ${x.title}（${x.source}）`).join('\n')}` : ''].filter(Boolean).join('\n') }
       },
     },
     {
@@ -309,8 +245,8 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_task',
-      description: '管理大总管的任务看板（任务总账）：add/list/update/remove。状态 todo/doing/waiting/review/paused/done。paused=已暂停（条件未达/等硬件/等外部结果/老板让冻结）：恢复条件写 resumeWhen；暂停期间不进「在跑/等你决定」、不催、不派活，等条件满足或老板说恢复再改回。状态与下一步由大总管/老板维护，洞察不会自动覆盖。',
-      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['add', 'list', 'update', 'remove'] }, id: { type: 'string' }, title: { type: 'string' }, status: { type: 'string', enum: ['todo', 'doing', 'waiting', 'review', 'paused', 'done'] }, nextStep: { type: 'string' }, due: { type: 'string', description: '截止/计划完成时间' }, nextAt: { type: 'string', description: '下一节点时间' }, nextNode: { type: 'string', description: '下一节点做什么' }, startedAt: { type: 'string', description: '开始时间' }, resumeWhen: { type: 'string', description: '暂停时的恢复条件（如：等朋友复测结果 / 等摄像头到货 / 等老板指示）' }, agent: { type: 'string' }, notes: { type: 'string' } }, required: ['action'], additionalProperties: false },
+      description: '管理大总管的任务看板（任务总账）：add/list/update/archive/remove。状态 todo/doing/waiting/review/paused/done。paused=已暂停（条件未达/等硬件/等外部结果/老板让冻结）：恢复条件写 resumeWhen；暂停期间不进「在跑/等你决定」、不催、不派活，等条件满足或老板说恢复再改回。archive=把已完成/不再展示的任务隐藏归档（保留数据）。状态与下一步由大总管/老板维护，洞察不会自动覆盖。',
+      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['add', 'list', 'update', 'archive', 'remove'] }, id: { type: 'string' }, title: { type: 'string' }, status: { type: 'string', enum: ['todo', 'doing', 'waiting', 'review', 'paused', 'done'] }, nextStep: { type: 'string' }, due: { type: 'string', description: '截止/计划完成时间' }, nextAt: { type: 'string', description: '下一节点时间' }, nextNode: { type: 'string', description: '下一节点做什么' }, startedAt: { type: 'string', description: '开始时间' }, resumeWhen: { type: 'string', description: '暂停时的恢复条件（如：等朋友复测结果 / 等摄像头到货 / 等老板指示）' }, agent: { type: 'string' }, notes: { type: 'string' } }, required: ['action'], additionalProperties: false },
       output: textOut, timeoutMs: 5000, isConcurrencySafe: () => false,
       async execute(args = {}) {
         if (args.action === 'list') {
@@ -338,6 +274,14 @@ export function apply(ctx, config = {}) {
           if (!args.id) return { text: 'remove 需要 id' }
           store.removeTask(args.id)
           return { text: `已删除任务 ${args.id}` }
+        }
+        if (args.action === 'archive') {
+          if (!args.id) return { text: 'archive 需要 id' }
+          const cur = store.loadTasks().find((t) => t.id === args.id)
+          if (!cur) return { text: '没有找到这个任务' }
+          store.upsertTask({ id: cur.id, archived: true })
+          store.appendAudit({ type: 'task_archived', taskId: cur.id, title: cur.title, via: 'tool' })
+          return { text: `已归档任务 ${cur.id}：${cur.title}` }
         }
         return { text: '未知 action' }
       },
@@ -522,21 +466,18 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_prefs',
-      description: '读取或修改大总管设置：兴趣词、每日上限、静默、LLM 预算、动作级别策略、默认动作、投递会话、找「值得做」的频率与方式等。老板说「以后发现值得做先自己调研/直接去做/还是先问我」时用 discoveryMode 改：ask=先提一嘴（默认，不调研不动手）、research=主动调研（只读查清再汇报）、do=主动做（直接推进，外部副作用仍先问）。',
-      parameters: { type: 'object', properties: { interests: { type: 'array', items: { type: 'string' } }, intervalMinutes: { type: 'number' }, dailyLimit: { type: 'number' }, quietEnabled: { type: 'boolean' }, quietStart: { type: 'string' }, quietEnd: { type: 'string' }, analysisRange: { type: 'string', enum: ['all', '7d', '14d', '30d'] }, defaultAction: { type: 'string', enum: ['A0', 'A1', 'A2', 'A3', 'A4'] }, llmBudget: { type: 'number' }, sessionId: { type: 'string' }, levels: { type: 'object' }, enabled: { type: 'boolean' }, discoveryEnabled: { type: 'boolean', description: '是否主动找「值得做」的事（默认开）' }, discoveryHours: { type: 'number', description: '多久找一次值得做的事（小时，默认 24）' }, discoveryMode: { type: 'string', enum: ['ask', 'research', 'do'], description: '发现后怎么做：ask=先提一嘴（默认，不调研不动手）；research=主动调研（只读查清再汇报）；do=主动做（无需先等老板同意，直接调研/推进；外部副作用仍先问）' } }, additionalProperties: false },
+      description: '读取或修改大总管设置：LLM 预算、投递会话、分析范围、事件确认级别与「值得做」频率/方式。老板说「以后发现值得做先自己调研/直接去做/还是先问我」时用 discoveryMode 改：ask=先提一嘴（默认，不调研不动手）、research=主动调研（只读查清再汇报）、do=主动做（直接推进，外部副作用仍先问）。注意：触发频率不在这里，去触发规则页按规则改。',
+      parameters: { type: 'object', properties: { analysisRange: { type: 'string', enum: ['all', '7d', '14d', '30d'] }, llmBudget: { type: 'number' }, sessionId: { type: 'string' }, levels: { type: 'object' }, enabled: { type: 'boolean' }, discoveryEnabled: { type: 'boolean', description: '是否主动找「值得做」的事（默认开）' }, discoveryHours: { type: 'number', description: '多久找一次值得做的事（小时，默认 24）' }, discoveryMode: { type: 'string', enum: ['ask', 'research', 'do'], description: '发现后怎么做：ask=先提一嘴（默认，不调研不动手）；research=主动调研（只读查清再汇报）；do=主动做（无需先等老板同意，直接调研/推进；外部副作用仍先问）' } }, additionalProperties: false },
       output: textOut, timeoutMs: 5000, isConcurrencySafe: () => false,
       async execute(args = {}) {
         const patch = {}
-        for (const k of ['interests', 'intervalMinutes', 'dailyLimit', 'analysisRange', 'defaultAction', 'enabled']) if (args[k] !== undefined) patch[k] = args[k]
-        if (args.quietEnabled !== undefined) patch.quiet = { ...(patch.quiet || {}), enabled: !!args.quietEnabled }
-        if (args.quietStart !== undefined) patch.quiet = { ...(patch.quiet || {}), start: args.quietStart }
-        if (args.quietEnd !== undefined) patch.quiet = { ...(patch.quiet || {}), end: args.quietEnd }
+        for (const k of ['analysisRange', 'enabled']) if (args[k] !== undefined) patch[k] = args[k]
         if (args.llmBudget !== undefined) patch.llm = { ...(patch.llm || {}), dailyBudget: Number(args.llmBudget) || 0 }
         if (args.sessionId !== undefined) patch.channels = { ...(patch.channels || {}), sessionId: args.sessionId }
         if (args.levels !== undefined) patch.levels = args.levels
         if (args.discoveryEnabled !== undefined || args.discoveryHours !== undefined || args.discoveryMode !== undefined) patch.discovery = { ...(patch.discovery || {}), ...(args.discoveryEnabled !== undefined ? { enabled: !!args.discoveryEnabled } : {}), ...(args.discoveryHours !== undefined ? { hours: Number(args.discoveryHours) || 24 } : {}), ...(args.discoveryMode !== undefined ? { mode: ['ask', 'research', 'do'].includes(args.discoveryMode) ? args.discoveryMode : 'ask' } : {}) }
         const s = Object.keys(patch).length ? store.saveSettings(patch) : store.loadSettings()
-        return { text: `当前设置：开启=${s.enabled}；间隔 ${s.intervalMinutes} 分钟；每日上限 ${s.dailyLimit || '无限'}；静默 ${s.quiet.enabled ? `${s.quiet.start}–${s.quiet.end}` : '关闭'}；分析范围 ${s.analysisRange}；默认动作 ${s.defaultAction}；LLM 预算 ${s.llm.dailyBudget || '无限'}；级别 ${JSON.stringify(s.levels)}；兴趣：${s.interests.join('、') || '无'}；找「值得做」：${s.discovery.enabled ? `每 ${s.discovery.hours} 小时` : '关闭'}，方式：${s.discovery.mode === 'research' ? '主动调研（先只读查清再汇报）' : s.discovery.mode === 'do' ? '主动做（直接推进；外部副作用仍先问）' : '先提一嘴（默认，不调研不动手）'}。` }
+        return { text: `当前设置：开启=${s.enabled}；分析范围 ${s.analysisRange}；LLM 预算 ${s.llm.dailyBudget || '无限'}；事件确认级别 ${JSON.stringify(s.levels)}；投递会话 ${s.channels.sessionId || '未设置'}；找「值得做」：${s.discovery.enabled ? `每 ${s.discovery.hours} 小时` : '关闭'}，方式：${s.discovery.mode === 'research' ? '主动调研（先只读查清再汇报）' : s.discovery.mode === 'do' ? '主动做（直接推进；外部副作用仍先问）' : '先提一嘴（默认，不调研不动手）'}。` }
       },
     },
   ]

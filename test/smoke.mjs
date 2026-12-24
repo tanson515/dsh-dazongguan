@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { inQuietHours, sanitizeSettings, sanitizeTrigger, defaultSettings, defaultTriggers, localDateString } from '../lib/store.js'
+import { sanitizeSettings, sanitizeTrigger, defaultSettings, defaultTriggers, localDateString } from '../lib/store.js'
 import { hashId } from '../lib/sources.js'
 
 let passed = 0
@@ -12,32 +12,29 @@ function ok(name, fn) {
 
 ok('defaults match PRD (Q9/Q30)', () => {
   const s = defaultSettings()
-  assert.equal(s.intervalMinutes, 60)
-  assert.equal(s.dailyLimit, 0)
-  assert.equal(s.quiet.enabled, false)
+  assert.equal(s.intervalMinutes, undefined)
+  assert.equal(s.dailyLimit, undefined)
+  assert.equal(s.quiet, undefined)
+  assert.equal(s.interests, undefined)
+  assert.equal(s.defaultAction, undefined)
   assert.equal(s.llm.dailyBudget, 0)
   assert.equal(s.levels.L3, 'confirm')
   assert.equal(s.levels.L4, 'deny')
   assert.equal(s.sources.session, true)
   assert.equal(s.channels.sessionId, '')
+  assert.equal(s.channels.inbox, undefined)
+  assert.equal(s.tasks.stallDays, 3)
 })
 
-ok('quiet hours object semantics', () => {
-  const d = (h, m) => new Date(2026, 11, 22, h, m)
-  assert.equal(inQuietHours(d(23, 30), { enabled: false, start: '23:00', end: '08:00' }), false)
-  assert.equal(inQuietHours(d(23, 30), { enabled: true, start: '23:00', end: '08:00' }), true)
-  assert.equal(inQuietHours(d(3, 0), { enabled: true, start: '23:00', end: '08:00' }), true)
-  assert.equal(inQuietHours(d(12, 0), { enabled: true, start: '23:00', end: '08:00' }), false)
-  assert.equal(inQuietHours(d(12, 0), { enabled: true, start: '10:00', end: '10:00' }), false)
-})
-
-ok('settings sanitize + defaults', () => {
-  const s = sanitizeSettings({ intervalMinutes: 1, dailyLimit: -5, quiet: { enabled: true, start: '25:00' }, interests: ['AI', 'AI', ' 游戏 '], levels: { L4: 'auto' }, sources: { session: false, rss: ['https://a.example/feed'] } })
-  assert.equal(s.intervalMinutes, 5)
-  assert.equal(s.dailyLimit, 0)
-  assert.equal(s.quiet.enabled, true)
-  assert.equal(s.quiet.start, '23:00')
-  assert.deepEqual(s.interests, ['AI', '游戏'])
+ok('settings sanitize + defaults (legacy keys dropped)', () => {
+  const s = sanitizeSettings({ intervalMinutes: 1, dailyLimit: -5, quiet: { enabled: true, start: '25:00' }, interests: ['AI', 'AI', ' 游戏 '], defaultAction: 'A4', levels: { L4: 'auto' }, tasks: { stallDays: 99 }, channels: { inbox: false }, sources: { session: false, rss: ['https://a.example/feed'] } })
+  assert.equal(s.intervalMinutes, undefined)
+  assert.equal(s.dailyLimit, undefined)
+  assert.equal(s.quiet, undefined)
+  assert.equal(s.interests, undefined)
+  assert.equal(s.defaultAction, undefined)
+  assert.equal(s.channels.inbox, undefined)
+  assert.equal(s.tasks.stallDays, 30)
   assert.equal(s.levels.L4, 'auto')
   assert.equal(s.sources.session, false)
   assert.equal(s.sources.rss, undefined) // 外部抓取来源已下线，旧字段忽略

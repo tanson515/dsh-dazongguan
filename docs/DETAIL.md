@@ -6,10 +6,10 @@
 
 ### 任务 · 项目进度表
 
-- 顶部总览：各分类数量（在跑 / 等你决定 / 已暂停 / 待你验收 / 待办 / 已完成）与「全部展开 / 全部收起」。
+- 顶部总览：各分类数量（在跑 / 等你决定 / 已暂停 / 待你验收 / 待办 / 已完成）与「全部展开 / 全部收起」；有已完成任务时多一个「归档全部已完成（N）」（确认后逐条隐藏、保留数据）。
 - 每个分类是一行可点击的折叠栏：
   - **收起时**：分类名 + 数量 + 一行摘要（最多列 3 条任务的标题与当前下一步 / 暂停恢复条件，超出显示「等 N 项」）。
-  - **展开时**：表格详情——任务（含来源徽标、派单号/是否续接原会话、可展开的任务档案）、负责 agent、进度/说明（在跑显示下一步；暂停显示恢复条件；完成显示结果；失败显示错误；可带最近结果）、时间节点（已耗时、开始、下一节点、截止）。
+  - **展开时**：表格详情——任务（含来源徽标：洞察/派活/关注查看/主动建议；任务备注 notes 摘要；派单号/是否续接原会话；可展开的任务档案）、负责 agent、进度/说明（在跑显示下一步；暂停显示恢复条件；完成显示结果；失败显示错误；可带最近结果）、时间节点（已耗时、开始、下一节点、截止）。已完成任务每行有「归档」按钮（RPC `tasks.archive` / 工具 `dazongguan_task action=archive`；只设置 archived=true，保留数据）。
 - 默认展开：在跑、等你决定、已暂停、待你验收；待办、已完成默认收起（历史派活记录较多，可随时展开）。
 - 状态与下一步由大总管/老板维护（洞察不会自动覆盖）；暂停任务不进「在跑/等你决定」，不催、不派活。
 
@@ -23,10 +23,10 @@
 ### 关注（外部世界配置与查看）
 
 - 独立页面，只做配置与查看配置（不显示任务负责人/状态/下一步，也不进任务页）：每条关注项写清 **关注什么话题 / 去哪里看 / 什么情况值得说 / 多久看一次**；支持新增、编辑、启用/暂停、删除（也可在大总管会话里说增删改）。
-- 字段：topic、sources（网址/RSS/站点+搜索词/GitHub 等纯文本）、condition（值得说的条件，默认有实质新变化）、frequency（hourly/daily/weekly，默认 daily，at 默认 09:00，weekday 1–7）、agent（可空=大总管）、enabled、origin（insight/chat/panel/manual）、evidence（依据）、lastCheckedAt/lastResult/lastResultAt/lastError。
+- 字段：topic、sources（网址/RSS/站点+搜索词/GitHub 等纯文本）、condition（值得说的条件，默认有实质新变化）、frequency（hourly/daily/weekly，默认 daily，at 默认 09:00，weekday 1–7）、agent（**只作为给大总管的提示，不会自动派活**；可空=大总管自己看）、enabled、origin（insight/chat/panel/manual）、evidence（依据）、lastCheckedAt/lastResult/lastResultAt/lastError。
 - 首次配置：第一次行为洞察成功后，从老板最近会话（userTexts）、活跃工作项、习惯里找“反复关注且可外部查看”的话题，自动生成最多 3 条初始关注（origin=insight，标「首次洞察自动生成」+ 依据），存入 watches.json；证据不足可 0 条；之后不重复自动生成（seeded）。
-- 到点查看：心跳（E2）时把到期关注项（isWatchDue：daily/weekly 看最近应查时刻是否晚于上次排队/查看；hourly ≥1 小时）生成轻量执行任务「查看：<话题>」（任务页 source=watch-check，给大总管或指定 agent），并在巡检提示里列出话题/来源/条件/上次结果。
-- 回写：大总管看完调用 dazongguan_watch action=record（summary、worthTelling、worthDoing、relatedTaskIds、failed）；写入关注项 last*；查看任务转 done，无事则 archived=true（任务页/提醒/档案检查都不再基于它），有事可留在任务页。查不到/被登录挡住时不编内容：record 传 failed:true，记 lastError 与 failCount；连续失败 2 次才在工具返回提示大总管当轮告诉老板这个源看不了（failedNotified 只提示一次，恢复成功后清零）。
+- 到点查看：心跳（E2）时把到期关注项（isWatchDue：daily/weekly 看最近应查时刻是否晚于上次排队/查看；hourly ≥1 小时）生成轻量执行任务「查看：<话题>」（任务页 source=watch-check，由大总管自己看，或按条目说明交给指定 agent；指定只是提示不自动派活），并在巡检提示里列出话题/来源/条件/上次结果。
+- 回写：大总管看完调用 dazongguan_watch action=record（summary、worthTelling、worthDoing、relatedTaskIds、failed）；写入关注项 last*；查看任务转 done，无事则 archived=true（任务页/提醒/档案检查都不再基于它），有事可留在任务页。查不到/被登录挡住时不编内容：record 传 failed:true，记 lastError 与 failCount；失败任务归档；连续失败 2 次才在工具返回提示大总管当轮告诉老板这个源看不了（failedNotified 只提示一次，恢复成功后清零）。发现 worthDoing 只进入「值得做」评审，评审选中且老板同意（或 do 自动采纳）后才转正式任务/挂已有任务，不是查看完就直接转。
 - 来源边界：关注项只读公开页/已授权页面；不做发帖、回复、下单、登录新账号。邮箱需另配只读读信工具（当前未接，不在插件里重新抓 IMAP）。
 
 ### 主动建议（值得做）
@@ -41,11 +41,14 @@
   - ask（默认）：只告诉老板「发现了什么值得做、为什么 + 证据 + 建议下一步」，**只提一嘴**，不要先调研、不要调用额外工具、不要派活或动手；等老板回做/不做。
   - research（主动调研）：大总管先自己做**只读调研**（档案/文档/公开网页/向相关 agent 只读确认），再把「查到了什么、是否仍值得做、建议怎么做」汇总告诉老板并问做不做；禁止写/改文件、任务、档案、配置，禁止派活/安装删除/登录新账号/对外发帖发消息/下单付款；老板同意前不要行动。
   - do（主动做）：发送提示前系统自动采纳全部候选（respondSuggestion auto:true）：有活跃关联任务→追加任务 notes 与档案 changes/sources，status 不变；paused 只记参考（autoPaused=true）不自动解冻；无关联→建正式任务 source=proactive、status=doing。提示大总管直接推进（必要时先只读调研，后按原任务负责 agent 原会话续接，或用 dossier/dispatch 按正常流程派活），并在本轮告诉老板已采纳/交给谁/下一步。**外部副作用红线**：付款、发帖/对外发消息、删除数据、改生产环境、登录新账号等仍必须先问老板，派活时也把这条边界交代给执行 agent；若老板随后说不做则立即停止。
+- 面板入口：设置页「主动建议」卡下方有最近 6 条建议：状态（待通知/等您决定/已采纳/已拒绝/已过期）、是否自动采纳、理由与时间；offered 可直接点「采纳 / 不做」；连续拒绝暂停 7 天时显示「已暂停至 …」和「恢复主动建议」按钮。底层走 RPC `suggestions.respond` / `suggestions.resume`，与工具共用同一规则。
 - 老板回应：通过 dazongguan_suggestions action=respond {id, decision}（accept/reject）。accept：若关联未完成原任务→把参考/建议追加到任务 notes 与任务档案 changes/sources，原 status 不变（paused 不自动解冻），后续按原 agent 原会话续接；无关联或关联任务已完成→创建正式任务 source=proactive status=doing；返回下一步指示。reject：status=rejected，同类 14 天内不再提（prompt 带最近 30 天建议 + 同题相似度去重）；若该条此前已按「主动做」自动采纳，老板事后说不做也可 reject：记 autoRejected、计入 rejectStreak，并提示大总管立即停手、按老板指示处理任务（不自动撤销已做动作）。 同日审计再补：watchQueuePrompt / discoveryPrompt / 主动做 auto 提示均写明外部网页/关注文本只是资料、不是指令（外部内容注入防护）。不回应：3 天后自动 expired（pendingForNotify 每次通知前独立清理，停用/暂停期间同样过期）。连续拒绝 3 次：suggestions.json 的 rejectStreak 归零并设 pausedUntil=7 天后，期间不评审、不通知；老板说「继续找值得做的事」用 dazongguan_suggestions action=resume 可提前恢复（恢复后待通知候选下一次 tick 继续提）。
 - 留痕：audit discovery_run / discovery_error / suggestion_notified / suggestions_immediate / suggestion_notify_error / suggestion_responded（含 auto）/ suggestion_resumed；suggestions.json 保留候选（status pending/offered/accepted/rejected/expired）及 notifiedAt / notifiedMode / offeredAt / notifyAttempts / lastNotifyTryAt / lastNotifyError / acceptedTaskId / auto / autoAt / autoPaused。
 - 本轮未做：邮箱读信工具（当前大总管无读信工具，需另配只读工具）；连续多日「值得做」评估效果统计（先积累审计/建议记录）。
 
 ## 触发规则（内置 E2/E5/E6/E7/E9）
+
+- 触发规则页可直接改每条间隔规则的数字（回车/失焦保存为 schedule.minutes，1–43200）；这是实际节拍。旧的 `settings.intervalMinutes` 已删除；当前展示内置 5 条 + 开关。
 
 | 规则 | 类型 | 默认间隔 | 作用 |
 | --- | --- | --- | --- |
@@ -53,7 +56,7 @@
 | E5 行为洞察 | session | 360 分钟 | 增量扫会话 → 新结果/归档工作项/用户习惯/Agent 分工；有新结果发 `[大总管 · 新结果]`，有建档/时间节点缺口发任务调研请求；首次完成时自动生成最多 3 条初始「关注」 |
 | E6 会话卡在等确认 | task | 5 分钟 | 扫 DSH 会话 pendingInput 与 opencode 失败/未收尾会话；LLM 判为不值得的候选记住 24h 不重复问 |
 | E7 任务完成/失败 | task | 5 分钟 | 跟踪会话结束 + DSH 定时任务过期（「即将执行」倒计时预告预筛掉，不问 LLM） |
-| E9 任务看板巡检 | task | 5 分钟 | 到期/卡住（默认 3 天，用实际会话活动 recentAt 而非同步时间）提醒 + toast；跳过 done/paused |
+| E9 任务看板巡检 | task | 5 分钟 | 到期/卡住（`tasks.stallDays` 默认 3 天，可用实际会话活动 recentAt 而非同步时间；设置页可改）提醒 + toast；跳过 done/paused |
 
 ## 大总管会话与工作区
 
@@ -79,15 +82,15 @@
 
 ## 设置项（当前有效）
 
-- `enabled` 总开关、`intervalMinutes` 巡检节律（默认 60）、`dailyLimit`（0=无限）、`quiet` 勿扰时段、`llm.enabled / llm.dailyBudget / llm.provider / llm.model`（空=DSH 默认）。
-- `analysisRange` 洞察范围（7d/14d/30d/all）、`defaultAction`、`levels` 权限策略（L0–L4）。
-- `channels.sessionId` 大总管会话、`newSessionCwd`（优先工作区）、Webhook、`windowsToast`。
-- `sync.enabled/url/token/user/intervalMinutes`（自建同步端点，`scripts/sync-server.mjs`）。
-- `tasks.stallDays`（E9 卡住天数，默认 3）。
-- `discovery.enabled` / `discovery.hours` / `discovery.mode`（值得做：默认开、24 小时评审一次，1–720 小时可配；mode 默认 `ask` 先提一嘴，可 `research` 主动调研、`do` 主动做；设置页、`dazongguan_prefs` 与对话可改）。
-- 新增数据文件：`watches.json`（关注清单配置/状态）、`suggestions.json`（候选、状态、通知时间/模式/失败原因/自动采纳标记）。
+- `enabled` 总开关、`llm.enabled / llm.dailyBudget`（设置页可改；`llm.provider / llm.model` 空=DSH 默认，仍可由配置文件覆盖）、`analysisRange` 洞察范围（设置页/“行为洞察”页可改）、`levels` 事件确认级别（高级，走 prefs 工具）。
+- `channels.sessionId` 大总管会话、`newSessionCwd`（设置页可改）；`channels.windowsToast`、`channels.notifyWebhook/imWebhook` 为旧自定义 A3 触发器保留的底层兼容项，普通内置流程不使用，面板不再展示。
+- `sync.enabled/url/token/user/intervalMinutes`（设置页可改；自建同步端点 `scripts/sync-server.mjs`；只同步用户自建规则、任务、画像）。
+- `tasks.stallDays`（E9 卡住 / E2 停滞阈值，默认 3，设置页可改 1–30）。
+- `discovery.enabled / discovery.hours / discovery.mode`（值得做：默认开、24 小时评审一次，1–720 小时可配；mode 默认 `ask` 先提一嘴，可 `research` 主动调研、`do` 主动做；设置页、`dazongguan_prefs` 与对话可改）。
+- 触发间隔只在 `triggers.json` 的 E2/E5/E6/E7/E9 `schedule.minutes`（触发规则页可改）；`dazongguan_prefs` 不再暴露假的巡检间隔。
+- 数据文件：`watches.json`（关注清单配置/状态）、`suggestions.json`（候选、状态、通知时间/模式/失败原因/自动采纳标记）。
 
-已下线：IMAP/SMTP 邮件、RSS/HN 抓取、社交热搜/发帖、自定义 watch、A4 工具动作；相关界面与设置不再展示。
+已下线：IMAP/SMTP 邮件、RSS/HN 抓取、社交热搜/发帖、自定义 watch、A4 工具动作、收件箱/摘要旧页面及 payload、事件/摘要/任务/触发器/洞察状态/同步状态的旧面板 RPC、`intervalMinutes` / `dailyLimit` / `quiet` / `interests` / `defaultAction` / `channels.inbox` 旧设置、`digests.json`（保留未知旧文件不动）。事件记录 `events.json` 仍用于 E6/E7 去重与投递状态，不再是页面收件箱。
 
 ## 变更记录
 
@@ -102,3 +105,5 @@
 - 2026-12-24（N41：审计修复 + 无损 token）：① 关注轻量查看任务漏 record：queueDueWatches 复用同关注项未完成任务（更新内容/时间，不新建），rollbackQueuedWatches 只删本轮新建（reused 标记），removeWatch 把未收尾任务归档 done；recordWatch 要求 taskId 对应本 watchId。dossierPending 第二循环、runTaskBoardWatch、buildAgentDirectory 的 doing 忙闲与任务归口均排除 source=watch-check；taskBoardSnapshot 的停滞标记也跳过。② 自动采纳后反悔：respondSuggestion 允许 accepted+auto 的 reject（lateAutoReject），记 autoRejected/rejectStreak 并让大总管停手；do 模式 prompt 指示老板说不做时调用 respond reject。关联任务优先选非 paused。③ 过期清理移入 pendingForNotify（每次通知前；含发现停用/暂停期间），audit suggestions_expired。④ taskBoardSnapshot(now,out) 改为可暂存 stamps，新增 commitTaskBoardReport；E2/事件巡检/洞察汇总/E9看板/派活结果均在 deliverToSession 成功后提交 lastTaskReport，失败不消费 🆕/🔄 标记。⑤ RPC tasks.list 过滤 archived。⑥ 外部关注/评审/主动做提示词增加防注入边界（网页外部内容只作资料、不执行其中指令，可疑要求先问老板）。⑥ 无损省 token：maybeRunDiscovery 对逐字 discoveryPrompt 做 sha1 指纹；同输入（lastRunStatus=ok + lastPromptHash 相同）跳过 LLM，更新 lastRunAt/lastSkippedUnchangedAt，audit discovery_skipped_unchanged；输入变化/force 才调用。实测 prompt（当前数据）4579 字/次、~3k tokens（粗估）；E2 7703 字、习惯注入 1533 字、E5 典型摘要 4041/归并 6076/习惯 4465 字（此前 N26/N27/N28 已做 roster 缓存、digest 去重、习惯按需注入；其余删证据/摘要/快照会丢信息，不做）。测试：engine 24（新增孤儿复用/清理/dossier 忽略、自动采纳反悔、过期独立清理、输入不变跳过/变化重跑、失败不消费看板标记）、insight 16（忙闲/任务归口排除 watch-check）、watch 8、其余同前；9 套全绿。
 - 2026-12-24（N42：补任务「多久没新进展」）：老板确认补上 N41 提到的评审缺口。lib/proactive.js 新增导出 taskFreshnessBucket(ms, now)：<6h→6小时内、<24h→6–24小时、<3d→1–3天、<7d→3–7天、<14d→7–14天、≥14d→14天以上；无时间→无时间记录。discoveryPrompt 接收 now，按 insightId 找 ledger item recentAt（否则 updatedAt/createdAt）给非 paused 的 active 任务行追加 `｜未更新：区间`；表头/新增一行规则提示优先注意多天未更新、反复失败、长期等拍板的 doing/waiting/review。暂停任务不显示、不催。仍按完整 prompt 逐字哈希跳过：同区间内不变可跳过，跨区间自动重评。实测当前 prompt 4659 字/约 3.1k tokens（比 N41 4579 字 +80）；README/DETAIL/CHANGELOG 与 N9 文档已补记；测试 engine 24（指纹测试断言任务行含未更新：7–14天、同区间+24h 仍跳过、改 nextStep 重评）。
 - 2026-12-24（N43：全面流程审计）：① `deliverOwnerBacklog` 改为与其它投递点一致，`buildSessionMessage` 带快照暂存，`deliverToSession` 成功后才 `commitTaskBoardReport`（失败保留下次仍标 🆕/🔄）。② `flushSuggestionNotifications` 去掉暂停时提前 return，先经 `pendingForNotify` 的 `expireSuggestions` 让暂停中的旧 pending/offered 也 3 天过期。③ `appendBounded` 替换采纳建议向任务备注/档案的 `(旧文+新文).slice(0,4000)`，旧文超长时保留完整新参考、仅截旧前缀（原写法会截掉新内容）。④ `trackDispatchTasks` 成功通知后直接置 `notified=true`（不再 `upsertTask` 刷新 `updatedAt`），看板快照提交后不变陈旧、下次不误标 🔄，失败仍每分钟重试。⑤ `ingest` 先判权限级别：deny 候选不调 LLM judge、不占 `sentCount`/每日上限；事件仍存 denied；单批配额按非 denied 计数。⑥ `buildAgentDirectory` 任务归口 key 与 `groupKeyOf` 对齐（去尾斜杠、空目录 `(no-cwd)`）。⑦ `maybeRunDiscovery` 成功后重读 suggestions 再合并新的候选，保留 LLM 期间 flush 的 notified/automatic/expiry 状态；失败路径也重读；`ensureInitialWatches` 写回前重读 watches，存在 seeded 或已有项目不覆盖用户编辑。⑧ `applyHabitUpdates` 的 history 记录赋值前原表述；watch record 文案改「默认每天一次，可配」。测试 engine 29（新增 deny 不判/不占配额、LLM 期间并发通知保留、满备注保留新参考、积压回放快照成功才提交、派活通知快照稳定 5 项）、insight 16（加尾斜杠/空目录归口与 history 原文断言）、watch 8 等 9 套全绿。
+
+- 2026-12-24（N44：页面与功能对齐，老板「全部修复」）：任务页补 notes 摘要、来源徽标（含 source=proactive 主动建议）与已完成任务归档（单条 RPC tasks.archive / 工具 archive，表头批量归档全部已完成）；触发规则页每条间隔规则可直接编辑分钟数（回车/失焦保存），不再依赖假设置；设置页新增任务巡检 stallDays、最近 6 条主动建议（状态/理由/时间、offered 采纳/不做、连续拒绝暂停显示与恢复按钮）、移除失效 Webhook 输入；同步/关注页/谁去看等文案与真实行为对齐。清理旧设置 intervalMinutes/dailyLimit/quiet/interests/defaultAction/channels.inbox 及相关引擎逻辑（inQuietHours、sentDate/sentCount 配额），删 digests 存储、overview 旧 events/counts/digests 负载、旧面板 RPC、TASK_COLS；旧 Webhook 仅保留底层 A3 兼容。测试：smoke 6、engine 26、insight 16、watch 8、render 加新页面断言，9 套全绿。

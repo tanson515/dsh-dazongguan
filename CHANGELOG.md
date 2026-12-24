@@ -89,6 +89,14 @@
 - 长的 LLM 调用写回改为与最新文件合并：主动建议评审完成后重读 `suggestions.json`，保留期间即时通知/过期/自动采纳的状态；首次关注生成完成后重读 `watches.json`，不再覆盖老板期间新增/编辑的关注项。失败路径同样按最新版本记录。
 - 习惯更新历史 `history` 记录改前原表述（原来在赋值后记录，实际记到新表述）；`dazongguan_watch record` 里过时的「每天一次评审」文案改为「默认每天一次，可配」。测试：engine 29 项（新增 5 项回归）、insight 16 项（增归口规范化与历史断言）、watch 8 项等 9 套全绿。
 
+### 页面与功能对齐清理（N44，老板「全部修复」）
+- 任务页：显示任务 `notes`（备注/来源依据，最多 320 字）；`source=proactive` 主动建议任务加「主动建议」徽标；已完成任务每条有「归档」按钮，表头有「归档全部已完成（N）」；归档走新 RPC `tasks.archive` / `dazongguan_task action=archive`，只隐藏并保留数据。
+- 触发规则页：每条间隔规则改为可直接编辑的分钟数（回车或失焦保存，1–43200）；E2/E5/E6/E7/E9 的真实节拍在 `triggers.json`，不再需要改失效的 `settings.intervalMinutes`。
+- 设置页：新增「任务巡检」卡配置 `tasks.stallDays`（E9 卡住/E2 停滞阈值，1–30）；「主动建议」卡新增最近 6 条建议列表（状态/原因/时间，offered 可「采纳/不做」，暂停 7 天时可「恢复主动建议」），新增 RPC `suggestions.respond` / `suggestions.resume`；移除已失效的「通知 Webhook / IM Webhook」输入框。
+- 文案对齐：关注页「谁去看」明确为“只提示大总管，不会自动派活”；关注页“值得做”改为先进入「值得做」评审、选中并同意（或 do 自动采纳）后才转任务；同步说明改为「同步用户自己创建的规则、任务和画像；内置规则、设置/凭据、关注项、档案、建议和事件记录不同步」。
+- 旧功能清理：从默认设置、清洗、prefs 工具、onboarding 与文档移除 `intervalMinutes`、`dailyLimit`、`quiet`、`interests`、`defaultAction`、`channels.inbox`；`ingest` 不再做静默/每日配额/兴趣词打分（`inQuietHours` 与 `sentDate/sentCount` 一并移除）；旧 Webhook 仅在底层保留兼容旧自定义 A3 触发器，面板不再展示。删除 `digests` 存储/加载、overview 的 `events/counts/digests` 旧负载、`events.*`/`digest.latest`/`tasks.list|save|remove`/`triggers.list|remove`/`insight.setStatus`/`sync.status` 等面板不用的旧 RPC，及客户端未用的 `TASK_COLS` 常量。
+- 测试：smoke 6（旧字段确认被丢弃、stallDays 上限）、engine 26（去掉已下线 quiet/dailyLimit 的 3 项，保留 deny 不调 LLM）、insight 16、watch 8、sync/client-smoke/mesh/render 全绿；render 增加备注、主动建议徽标、归档/批量归档、可编辑间隔、最近建议/采纳拒绝/暂停恢复、stallDays、Webhook 已移除与同步文案断言。
+
 ## 0.2.0 早期（2026-12-22，大部分已被 v3/v4 取代）
 - 事件引擎 Trigger/Event/Action/审计、A0–A4 动作、权限 L0–L4、Windows toast/Webhook、任务看板、跨设备同步（保留）。
 - 早期邮件/社交/自定义 watch/RSS 能力已下线，不再列出。

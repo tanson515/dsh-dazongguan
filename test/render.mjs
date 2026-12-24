@@ -32,8 +32,8 @@ function overview(onboardingDone = false) {
     settings: {
       enabled: true,
       llm: { enabled: true, dailyBudget: 0, provider: '', model: '' },
-      channels: { sessionId: 'session-x', notifyWebhook: '', imWebhook: '', newSessionCwd: '' },
-      onboardingDone, analysisRange: '7d', defaultAction: 'A1',
+      channels: { sessionId: 'session-x', newSessionCwd: '' },
+      onboardingDone, analysisRange: '7d', tasks: { stallDays: 5 },
       sync: { enabled: false, url: '', token: '', user: '', intervalMinutes: 5 },
       discovery: { enabled: true, hours: 24, mode: 'ask' },
     },
@@ -44,11 +44,12 @@ function overview(onboardingDone = false) {
       { id: 'E5', name: '行为洞察', kind: 'session', schedule: { type: 'interval', minutes: 360 }, action: 'A1', level: 'L1', enabled: true, builtin: true },
     ],
     tasks: onboardingDone ? [
-      { id: 'task-1', title: '测试任务', status: 'doing', nextStep: '下一步', source: 'insight', agent: 'opencode', insightId: 'wi:1' },
+      { id: 'task-1', title: '测试任务', status: 'doing', nextStep: '下一步', notes: '大总管备注：测试备注内容', source: 'insight', agent: 'opencode', insightId: 'wi:1' },
       { id: 'task-mesh-t_x', title: '派活任务', status: 'waiting', nextStep: '正在执行（opencode）', source: 'dispatch', agent: 'opencode', meshTaskId: 't_x', resultSummary: '派活结果摘要' },
       { id: 'task-2', title: '待验收任务', status: 'review', nextStep: '', source: 'insight', agent: 'hermes', insightId: 'wi:2' },
       { id: 'task-3', title: '暂停任务', status: 'paused', resumeWhen: '等摄像头到货', nextStep: '到货前不推进', source: 'insight', agent: 'opencode', insightId: 'wi:3' },
       { id: 'task-watch-check-1', title: '查看：测试关注', status: 'done', archived: true, source: 'watch-check', agent: '大总管', resultSummary: '无新变化' },
+      { id: 'task-proactive-1', title: '主动建议任务', status: 'done', source: 'proactive', agent: '大总管', notes: '来自主动建议：补一份验证说明', resultSummary: '已采纳处理' },
     ] : [],
     dossiers: onboardingDone ? {
       'task-1': {
@@ -66,7 +67,10 @@ function overview(onboardingDone = false) {
     ] } : undefined,
     habits: onboardingDone ? { updatedAt: Date.now(), habits: [{ id: 'h:1', kind: 'agent-role', statement: '习惯用 opencode 做编程', evidence: '依据', confidence: 'high', status: 'active' }] } : undefined,
     watches: onboardingDone ? { version: 1, seeded: true, items: [{ id: 'w:price', topic: '16GB 内存 / 1TB SSD 价格', sources: '京东 / 淘宝 / 闲鱼 搜索', condition: '低于 600 元或明显变动才说', frequency: 'daily', at: '09:00', weekday: 1, agent: '', enabled: true, origin: 'insight', evidence: '多次查内存和 SSD 价格', lastResult: '今天价格没变', lastResultAt: Date.now(), lastWorthTelling: false, lastWorthDoing: false, lastError: '' }] } : { version: 1, seeded: false, items: [] },
-    suggestions: { version: 1, items: [] },
+    suggestions: { version: 1, pausedUntil: Date.now() + 3600000, items: [
+      { id: 'sg:render-1', title: '给联机 devtunnel 做存活复核', why: '最近没有看到验证记录', evidence: '任务下一步', status: 'offered', createdAt: Date.now() - 60000, offeredAt: Date.now() - 30000, notifiedAt: Date.now() - 30000 },
+      { id: 'sg:render-2', title: '补一条自动采纳任务', why: '示例', evidence: '测试', status: 'accepted', auto: true, createdAt: Date.now() - 120000, autoAt: Date.now() - 100000 },
+    ] },
   }
 }
 
@@ -101,6 +105,7 @@ assert.ok(text.includes('测试任务'), 'insight task rendered')
 assert.ok(text.includes('洞察'), 'insight badge rendered')
 assert.ok(text.includes('派活'), 'dispatch badge rendered')
 assert.ok(text.includes('派活结果摘要'), 'dispatch result rendered')
+assert.ok(text.includes('大总管备注：测试备注内容'), 'task notes rendered on the task board')
 assert.ok(!text.includes('查看：测试关注'), 'archived routine watch-check task hidden from task page')
 assert.ok(text.includes('任务档案'), 'dossier summary rendered')
 assert.ok(text.includes('【初衷】老板要做测试任务'), 'dossier origin rendered')
@@ -123,6 +128,9 @@ await act(async () => { openAll.click() })
 await new Promise((r) => setTimeout(r, 30))
 text = document.getElementById('root').textContent
 assert.ok(text.includes('进度 / 说明'), 'tables shown after expand all')
+assert.ok(text.includes('主动建议任务') && text.includes('主动建议'), 'proactive-source task badge rendered')
+assert.ok([...document.querySelectorAll('button')].some((b) => b.textContent.trim() === '归档'), 'done task has an archive button')
+assert.ok([...document.querySelectorAll('button')].some((b) => b.textContent.includes('归档全部已完成')), 'bulk archive control for completed tasks rendered')
 console.log('render ok (tasks):', text.slice(0, 90).replace(/\s+/g, ' '))
 
 // 3) insight tab
@@ -168,6 +176,7 @@ await act(async () => { addWatchBtn.click() })
 await new Promise((r) => setTimeout(r, 30))
 text = document.getElementById('root').textContent
 assert.ok(text.includes('保存关注') && text.includes('去哪里看'), 'watch add form rendered')
+assert.ok(text.includes('建议谁去看（只提示大总管，不会自动派活）'), 'watch checker field clearly labeled as hint only')
 console.log('render ok (watches):', text.slice(0, 90).replace(/\s+/g, ' '))
 
 // 4) triggers tab (no custom watch/social form anymore)
@@ -177,7 +186,7 @@ await act(async () => { trigBtn.click() })
 await new Promise((r) => setTimeout(r, 40))
 text = document.getElementById('root').textContent
 assert.ok(text.includes('心跳巡检'), 'E2 heartbeat rendered')
-assert.ok(text.includes('每 60 分钟'), 'trigger cadence rendered')
+assert.ok([...document.querySelectorAll('input[type="number"]')].some((i) => i.value === '60'), 'trigger cadence editable and rendered')
 assert.ok(!text.includes('添加自定义事件'), 'legacy custom watch/social form removed')
 console.log('render ok (triggers):', text.slice(0, 90).replace(/\s+/g, ' '))
 
@@ -202,6 +211,12 @@ assert.ok(text.includes('多久找一次（小时，24=每天）'), 'discovery f
 assert.ok(text.includes('发现后怎么处理'), 'discovery mode select rendered')
 assert.ok(text.includes('先提一嘴（默认，不调研不动手）') && text.includes('主动调研（先只读查清再汇报）') && text.includes('主动做（直接调研并推进；外部副作用仍先问）'), 'three discovery modes rendered')
 assert.ok(text.includes('发现几条合格的就立即全部提，不限条数，不再等心跳'), 'no daily cap + immediate hint rendered')
+assert.ok(text.includes('任务巡检') && text.includes('多久没进展算卡住（天，1–30）'), 'stalled threshold setting rendered')
+assert.ok(text.includes('最近建议') && text.includes('给联机 devtunnel 做存活复核') && text.includes('等您决定'), 'recent suggestions rendered')
+assert.ok(text.includes('已暂停至') && text.includes('恢复主动建议'), 'suggestion pause state and resume button rendered')
+assert.ok(text.includes('采纳') && text.includes('不做'), 'offered suggestion has accept/reject controls')
+assert.ok(text.includes('同步用户自己创建的规则、任务和画像'), 'sync description matches actual synced scope')
+assert.ok(!text.includes('通知 Webhook') && !text.includes('IM Webhook'), 'legacy webhook fields removed from settings UI')
 assert.ok(text.includes('大总管会话 Session ID'), 'session card rendered')
 assert.ok(text.includes('跨设备同步'), 'sync card rendered (advanced)')
 assert.ok(text.includes('保存设置'), 'save button rendered')
