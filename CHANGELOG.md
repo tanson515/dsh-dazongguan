@@ -2,6 +2,19 @@
 
 ## 未发版（2026-12-25）
 
+### N15 审计修复：运行时状态、回执与提示的 8 处隐患
+
+- **依据**：老板要求「检查bug和逻辑是否有问题或者隐患」。逐段检查 N15 的 runtime/store/engine/resume/task 工具并补边界用例，发现并修复：
+  1. **内部探针污染任务时间/变化标记**：`upsertTask` 每次都刷新 `updatedAt`，而报表 `taskReportStamp` 含它，导致暂停任务每查一次探针就在下次报表被标「🔄有变化」。新增 `store.patchTask`（默认不改 updatedAt，状态真实转换才 `touch:true`）；runtime 探针/验收/回执全部改走；测试断言 not_met/error 保持原 updatedAt、met 转换写入新时间。
+  2. **续派失败阻塞回执未处理任务**：resume 工作单 `outcome=blocked` 原只关闭工作单，任务可能仍 doing 假在跑；若模型先改 paused，探针 met 且 `resumeNextCheckAt=0` 还会下一 tick 立刻复发。现 receipt 自动把 doing 退回 paused（若已 paused 则保留其文案）、清 activeWorkId、写续派受阻/实测，并把下次检查延后到 5–60 分钟，审计 `runtime_resume_reverted`；测试覆盖两种路径。
+  3. **未回执重投固定10分钟会长期高频**：改指数退避（10m/20m/40m…，最长6小时），初次仍立即投递；测试验证第二次等待20分钟。
+  4. **manual 不能作为 doneProbe**：`doneProbe=manual` 永 unknown，会反复把 done 重开。`dazongguan_task add/update` 拒绝，schema/错误文案同步；runtime 对遗留 manual doneProbe 直接忽略；人工验收走 `status=review`。
+  5. **结构化暂停任务与 N14 提示冲突**：N14 原仍要求模型给每个 paused 的实测结论，但结构化任务不应由模型重查，也没给它探针结果。现提示给 `resumeCheckState` 中文标签 + 最近 `resumeCheckNote`，明确只按运行时记录汇总、尚未检查就写等待自动检查、不编造/不重复手查。
+  6. **Python 子模块探针可能执行父包导入**：`pythonModules` 只接受 `[A-Za-z_][A-Za-z0-9_]*` 顶层模块名，拒绝带点名称（find_spec 子模块会导入父包，不再纯只读）。
+  7. **E2 停用后 runtime 仍把手动状态改 doing**：停用 E2 就没有唤醒执行工作单的人。现在 tick 仅在启用 E2 时跑 sweep，否则整个运行时停，避免假在跑。
+  8. **活动观测与回归遗漏**：有效活动时写 `runtime_tick`（试跑发现的统计变量未使用）；清理不再排队的工作单只裁最旧终态项，不丢 queued；新增 blocked 回退、退避、updatedAt、manual 验收、结构化提示等回归。
+- **验证**：`test/task-runtime.mjs` 由6增至7项，engine34、smoke11，`npm test` **11 套全绿**；隔离 `createStore` 真实 file 探针→resume 工作单→回执闭合复验；现网任务/备份/凭据未动，热重载未重启 DSH。
+
 ### N15：确定性任务运行时——结构化探针、工作单、完成验收
 
 - **动机与确认**：老板追问「怎么从架构上彻底解决这样的问题」，确认方向：任务台账结构化 → 到期调度器探针 → 工作队列 → 原 agent 原会话执行 → 验收器 → 回写/通知；随后回复「执行」。目标是把“何时复查、该不该动、什么算完成”从模型自由判断改成代码确定性执行，模型只执行工作单；旧无探针任务保持 N14 兜底。

@@ -331,7 +331,7 @@ export function apply(ctx, config = {}) {
     {
       name: 'dazongguan_task',
       description: '管理大总管的任务看板（任务总账）：add/list/update/archive/remove。状态 todo/doing/waiting/review/paused/done。paused=已暂停（条件未达/等硬件/等外部结果/老板让冻结）：恢复条件写 resumeWhen；暂停期间不进「在跑/等你决定」、不催、不派活，等条件满足或老板说恢复再改回。每次心跳都要实测暂停任务的恢复条件并用 update 带 resumeCheckNote 记下结果；满足时同时把 status 改 doing，再回原 agent 原会话续跑。能自动检查的暂停条件请写 resumeProbe（白名单：pythonModules/http/tcp/file/manual）+ resumeEveryMinutes，由任务运行时确定性调度；done 任务可用 doneProbe 自动验收。archive=把已完成/不再展示的任务隐藏归档（保留数据）。状态与下一步由大总管/老板维护，洞察不会自动覆盖。title/nextStep/notes 会直接显示给老板，必须说人话：标题说清在做什么；nextStep 说清谁等谁、要不要老板做什么；notes 第一句先给结果/影响，别堆代码名、PID、原始日志或内部任务 id。',
-      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['add', 'list', 'update', 'archive', 'remove'] }, id: { type: 'string' }, title: { type: 'string' }, status: { type: 'string', enum: ['todo', 'doing', 'waiting', 'review', 'paused', 'done'] }, nextStep: { type: 'string' }, due: { type: 'string', description: '截止/计划完成时间' }, nextAt: { type: 'string', description: '下一节点时间' }, nextNode: { type: 'string', description: '下一节点做什么' }, startedAt: { type: 'string', description: '开始时间' }, resumeWhen: { type: 'string', description: '暂停时的恢复条件（如：等朋友复测结果 / 等摄像头到货 / 等老板指示）' }, resumeCheckNote: { type: 'string', description: '心跳复查暂停任务后的实测事实（说人话，≤200字）：满足写已核实并恢复；未满足写还缺什么/等谁。update 传了会自动记复查时间；paused→doing 自动记恢复时间' }, resumeProbe: { type: 'object', description: '结构化恢复探针（可选）。{kind:"pythonModules",modules:[...]} 检查 Python 模块可导入；{kind:"http",url:"http://127.0.0.1:..."} 只允许本机；{kind:"tcp",host:"127.0.0.1",port:1234}；{kind:"file",path:"D:/..."}；{kind:"manual",question:"..."} 到点生成人工核查工作单。设 resumeEveryMinutes 周期（默认60）。运行时会自动判 met→doing，不靠模型猜；null 清除' }, resumeEveryMinutes: { type: 'number', description: '结构化探针检查周期（分钟，5–10080，默认60）' }, resumeNextStep: { type: 'string', description: '探针命中恢复为 doing 后写入的下一步（说清谁做什么）' }, doneProbe: { type: 'object', description: '结构化完成验收探针（可选，格式同 resumeProbe）。任务标 done 后运行时自动验收；不通过自动重开 doing 并派回原会话修复；null 清除' }, agent: { type: 'string' }, notes: { type: 'string' } }, required: ['action'], additionalProperties: false },
+      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['add', 'list', 'update', 'archive', 'remove'] }, id: { type: 'string' }, title: { type: 'string' }, status: { type: 'string', enum: ['todo', 'doing', 'waiting', 'review', 'paused', 'done'] }, nextStep: { type: 'string' }, due: { type: 'string', description: '截止/计划完成时间' }, nextAt: { type: 'string', description: '下一节点时间' }, nextNode: { type: 'string', description: '下一节点做什么' }, startedAt: { type: 'string', description: '开始时间' }, resumeWhen: { type: 'string', description: '暂停时的恢复条件（如：等朋友复测结果 / 等摄像头到货 / 等老板指示）' }, resumeCheckNote: { type: 'string', description: '心跳复查暂停任务后的实测事实（说人话，≤200字）：满足写已核实并恢复；未满足写还缺什么/等谁。update 传了会自动记复查时间；paused→doing 自动记恢复时间' }, resumeProbe: { type: 'object', description: '结构化恢复探针（可选）。{kind:"pythonModules",modules:[...]} 检查 Python 模块可导入；{kind:"http",url:"http://127.0.0.1:..."} 只允许本机；{kind:"tcp",host:"127.0.0.1",port:1234}；{kind:"file",path:"D:/..."}；{kind:"manual",question:"..."} 到点生成人工核查工作单。设 resumeEveryMinutes 周期（默认60）。运行时会自动判 met→doing，不靠模型猜；null 清除' }, resumeEveryMinutes: { type: 'number', description: '结构化探针检查周期（分钟，5–10080，默认60）' }, resumeNextStep: { type: 'string', description: '探针命中恢复为 doing 后写入的下一步（说清谁做什么）' }, doneProbe: { type: 'object', description: '结构化完成验收探针（可选，机器可判：pythonModules/http/tcp/file，不接受 manual；人工验收请用 status=review）。任务标 done 后运行时自动验收；不通过自动重开 doing 并派回原会话修复；null 清除' }, agent: { type: 'string' }, notes: { type: 'string' } }, required: ['action'], additionalProperties: false },
       output: textOut, timeoutMs: 5000, isConcurrencySafe: () => false,
       async execute(args = {}) {
         if (args.action === 'list') {
@@ -351,7 +351,8 @@ export function apply(ctx, config = {}) {
           }
           if (args.doneProbe !== undefined && args.doneProbe !== null) {
             const p = sanitizeProbe(args.doneProbe)
-            if (!p) return { text: 'doneProbe 不合法：只支持 pythonModules/http/tcp/file/manual。' }
+            if (!p) return { text: 'doneProbe 不合法：只支持机器可判的 pythonModules/http/tcp/file（不接受 manual）。' }
+            if (p.kind === 'manual') return { text: 'doneProbe 必须是机器可判的自动验收探针（pythonModules/http/tcp/file）；需要老板人工验收请把 status 设为 review，不要用 manual 做 doneProbe。' }
             add.doneProbe = p
           }
           if (args.resumeEveryMinutes !== undefined) {
@@ -383,7 +384,8 @@ export function apply(ctx, config = {}) {
             if (args.doneProbe === null) patch.doneProbe = null
             else {
               const p = sanitizeProbe(args.doneProbe)
-              if (!p) return { text: 'doneProbe 不合法：格式同 resumeProbe（pythonModules/http/tcp/file/manual）。' }
+              if (!p) return { text: 'doneProbe 不合法：只支持机器可判的 pythonModules/http/tcp/file（不接受 manual）。' }
+              if (p.kind === 'manual') return { text: 'doneProbe 不能是 manual（人工验收请用 status=review）；自动验收只支持 pythonModules/http/tcp/file。' }
               patch.doneProbe = p
             }
             probeChanged = true
