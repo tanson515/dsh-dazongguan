@@ -12,7 +12,7 @@ import { dispatchBoardCopy } from './lib/plain.js'
 import { createBackupService } from './lib/backup.js'
 import { buildTaskUpdate, buildDispatchLink } from './lib/resume.js'
 import { sanitizeProbe, probeLabel, receiptWorkItem, listOpenWorkItems, reconcileRuntimeWorkItems } from './lib/task-runtime.js'
-import { finishNightlyReconcile, markNightlyReview, clearNightlyReview, requestNightlyReconcile, decideMissingCandidate, pendingMissingReviews } from './lib/nightly-reconcile.js'
+import { finishNightlyReconcile, markNightlyReview, clearNightlyReview, requestNightlyReconcile, decideMissingCandidate, pendingMissingReviews, matchesNightlyRun } from './lib/nightly-reconcile.js'
 
 export const name = 'dazongguan'
 
@@ -448,8 +448,8 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_reconcile',
-      description: '每晚 03:00 任务状态盘点专用：status 看当前盘点；trigger 在老板要求时立即发起一轮（下一调度节拍投递，不受03点窗口限制）；mark_review 把证据冲突/无法核实的一项标为「待老板核对」（不改任务状态）；clear_review 核实无问题后清标记；missing_added / missing_ignore / missing_review 处理「台账/档案有登记但看板无对应任务」的漏项候选（已补回任务留痕、确实无需补、留待老板核对）；finish 结束盘点并解除自动动作与备份冻结。收到【每晚状态盘点】后，全部任务和漏项核对完必须调用 action=finish summary，否则盘点会冻结到15分钟超时。',
-      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['status', 'trigger', 'mark_review', 'clear_review', 'missing_added', 'missing_ignore', 'missing_review', 'finish'] }, taskId: { type: 'string', description: 'mark_review / clear_review 的任务 id' }, candidateId: { type: 'string', description: 'missing_added / missing_ignore / missing_review 的漏项候选 candidateId' }, note: { type: 'string', description: '待核对原因/忽略依据/补回证据/核实说明（说人话，≤300字）' }, summary: { type: 'string', description: 'finish 时必填：共核对几条、纠正几条、待核对几条、漏项候选怎么处理、其余无变化' } }, required: ['action'], additionalProperties: false },
+      description: '每晚 03:00 任务状态盘点专用：status 看当前盘点；trigger 在老板要求时立即发起一轮（下一调度节拍投递，不受03点窗口限制）；mark_review 把证据冲突/无法核实的一项标为「待老板核对」（不改任务状态）；clear_review 核实无问题后清标记；missing_added / missing_ignore / missing_review 处理「台账/档案有登记但看板无对应任务」的漏项候选（已补回任务留痕、确实无需补、留待老板核对）；finish 结束盘点并解除自动动作与备份冻结。收到【每晚状态盘点】后，全部任务和漏项核对完必须调用 action=finish runId=<本轮id> summary，否则盘点会冻结到15分钟超时。除 status/trigger 及盘后补记 missing_added 外，写动作必须带提示里的本轮 runId，防超时旧轮误操作新一轮。',
+      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['status', 'trigger', 'mark_review', 'clear_review', 'missing_added', 'missing_ignore', 'missing_review', 'finish'] }, runId: { type: 'string', description: '本轮盘点提示中的 runId（mark_review/clear_review/missing_*/finish 必需；盘后补记 missing_added 可免）' }, taskId: { type: 'string', description: 'mark_review / clear_review 的任务 id；missing_added 必填刚补回的任务 id（需未归档且存在）' }, candidateId: { type: 'string', description: 'missing_added / missing_ignore / missing_review 的漏项候选 candidateId' }, note: { type: 'string', description: '待核对原因/忽略依据/补回证据/核实说明（说人话，≤300字）' }, summary: { type: 'string', description: 'finish 时必填：共核对几条、纠正几条、待核对几条、漏项候选怎么处理、其余无变化' } }, required: ['action'], additionalProperties: false },
       output: textOut, timeoutMs: 5000, isConcurrencySafe: () => false,
       async execute(args = {}) {
         if (args.action === 'status') {
@@ -465,26 +465,37 @@ export function apply(ctx, config = {}) {
           return { text: '已请求立即进行一轮任务状态盘点：下一个调度节拍（约30秒内）会发给大总管并短暂冻结自动动作，结束后自动解冻。' }
         }
         if (args.action === 'mark_review') {
-          const nr = store.loadState().nightlyReconcile
+          const st = store.loadState(); const nr = st.nightlyReconcile
           if (!nr || nr.status !== 'running') return { text: '当前没有进行中的每晚盘点，不能标记待核对。' }
+          if (!matchesNightlyRun(st, args.runId)) return { text: 'runId 缺失或不属于当前盘点轮（这可能是已超时旧轮的迟到操作）；请用本轮提示里的 runId，状态未改。' }
           const r = markNightlyReview(store, args.taskId, args.note)
           if (!r.ok) return { text: r.error }
           return { text: `已标为待老板核对：${args.taskId}（未改任务状态）。` }
         }
         if (args.action === 'clear_review') {
+          const st = store.loadState(); const nr = st.nightlyReconcile
+          if (!nr || nr.status !== 'running') return { text: '当前没有进行中的每晚盘点，不能用 clear_review；平时核实可走 dazongguan_task update 自动清标记。' }
+          if (!matchesNightlyRun(st, args.runId)) return { text: 'runId 缺失或不属于当前盘点轮；状态未改。' }
           const r = clearNightlyReview(store, args.taskId, args.note)
           if (!r.ok) return { text: r.error }
           return { text: `已清除待核对标记：${args.taskId}。` }
         }
         if (args.action === 'missing_added' || args.action === 'missing_ignore' || args.action === 'missing_review') {
-          const nr = store.loadState().nightlyReconcile
-          if (!nr || nr.status !== 'running') return { text: '当前没有进行中的每晚盘点，不能处理漏项候选。' }
+          const st = store.loadState(); const nr = st.nightlyReconcile
+          const lateAdded = args.action === 'missing_added' && (!nr || nr.status !== 'running')
+          if (!lateAdded) {
+            if (!nr || nr.status !== 'running') return { text: '当前没有进行中的每晚盘点，不能处理漏项候选。' }
+            if (!matchesNightlyRun(st, args.runId)) return { text: 'runId 缺失或不属于当前盘点轮（这可能是已超时旧轮的迟到操作）；漏项状态未改。' }
+          }
           const decision = args.action === 'missing_ignore' ? 'ignore' : (args.action === 'missing_added' ? 'added' : 'need_boss')
-          const r = decideMissingCandidate(store, args.candidateId, decision, args.note, Date.now())
+          const r = decideMissingCandidate(store, args.candidateId, decision, args.note, Date.now(), args.taskId)
           if (!r.ok) return { text: r.error }
-          return { text: decision === 'ignore' ? `已记录漏项候选不是有效任务：${args.candidateId}（同线索资料未更新时不再反复列出）。` : (decision === 'added' ? `已记录漏项线索补回任务：${args.candidateId}。` : `已标为疑似看板漏项待老板核对：${args.candidateId}（未新建任务、未改看板）。`) }
+          return { text: decision === 'ignore' ? `已记录漏项候选不是有效任务：${args.candidateId}（同线索资料未更新时不再反复列出）。` : (decision === 'added' ? `已记录漏项线索补回任务：${args.candidateId} → ${args.taskId}（该任务还在看板时不再重复列；任务再丢会重冒）。` : `已标为疑似看板漏项待老板核对：${args.candidateId}（未新建任务、未改看板）。`) }
         }
         if (args.action === 'finish') {
+          const st = store.loadState(); const nr = st.nightlyReconcile
+          if (!nr || nr.status !== 'running') return { text: '当前没有进行中的每晚盘点（可能已结束或已超时），不能再次 finish。' }
+          if (!matchesNightlyRun(st, args.runId)) return { text: 'runId 缺失或不属于当前盘点轮（这可能是已超时旧轮的迟到 finish）；本轮冻结保持，请本轮用正确 runId。' }
           const r = finishNightlyReconcile(store, args.summary, Date.now())
           if (!r.ok) return { text: r.error }
           return { text: `每晚任务盘点已结束并解除冻结；下一 tick 自动恢复巡检与备份。${r.rec.summary ? '记录：' + r.rec.summary : ''}` }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { inspectNightlyReconcile, beginNightlyReconcile, failNightlyReconcile, timeoutNightlyReconcile, finishNightlyReconcile, markNightlyReview, clearNightlyReview, requestNightlyReconcile, buildNightlyReconcilePrompt, collectMissingTaskCandidates, pendingMissingReviews, decideMissingCandidate, writeRestoreReconcileMarker, peekRestoreReconcileMarker, markRestoreReconcileMarkerConsumed, restoreReconcileMarkerPath, NIGHTLY_DEADLINE_MS } from '../lib/nightly-reconcile.js'
+import { inspectNightlyReconcile, beginNightlyReconcile, failNightlyReconcile, timeoutNightlyReconcile, finishNightlyReconcile, markNightlyReview, clearNightlyReview, requestNightlyReconcile, buildNightlyReconcilePrompt, collectMissingTaskCandidates, pendingMissingReviews, decideMissingCandidate, writeRestoreReconcileMarker, peekRestoreReconcileMarker, markRestoreReconcileMarkerConsumed, restoreReconcileMarkerPath, matchesNightlyRun, NIGHTLY_DEADLINE_MS } from '../lib/nightly-reconcile.js'
 import { buildResumeReviewBlock } from '../lib/resume.js'
 
 let passed = 0
@@ -41,12 +41,14 @@ await ok('N16 nightly schedule is due only 03:00–03:59 once per local date; ac
   const requested = { nightlyReconcile: { date: '2026-12-26', status: 'requested', requestedAt: at(14) } }
   assert.equal(inspectNightlyReconcile(requested, at(14, 5)).phase, 'due', 'manual request runs immediately outside 03 window')
   assert.equal(inspectNightlyReconcile(requested, at(14, 5)).manual, true)
+  assert.equal(inspectNightlyReconcile({ nightlyReconcile: { ...requested.nightlyReconcile, requestedBy: 'backup_restore' } }, at(14, 5)).manual, false, 'restore-driven request is never labelled manual')
 })
 
 await ok('N16 nightly lifecycle marks review without touching updatedAt, clears it, finish audit/release, timeout/fail leave recoverable state', () => {
   const s = mem([{ id: 'nt1', title: '待盘点任务', status: 'doing', updatedAt: 123 }])
   const b = beginNightlyReconcile(s, at(3), '2026-12-26')
   assert.equal(b.status, 'running'); assert.equal(b.deadlineAt, at(3) + NIGHTLY_DEADLINE_MS)
+  assert.match(b.runId, /^nr-/); assert.equal(matchesNightlyRun(s.loadState(), b.runId), true); assert.equal(matchesNightlyRun(s.loadState(), 'nr-old-dead-run'), false)
   assert.equal(inspectNightlyReconcile(s.loadState(), at(3, 5)).phase, 'active')
   assert.equal(markNightlyReview(s, 'nt1', '看板 doing，但原会话说已暂停', at(3, 1)).ok, true)
   assert.equal(s.loadTasks()[0].reviewNeeded, true); assert.equal(s.loadTasks()[0].updatedAt, 123, 'flagging must not fake task progress')
@@ -55,6 +57,7 @@ await ok('N16 nightly lifecycle marks review without touching updatedAt, clears 
   assert.equal(s.loadTasks()[0].reviewNeeded, false); assert.equal(s.loadTasks()[0].updatedAt, 123)
   assert.equal(finishNightlyReconcile(s, '共核对1条，纠正0，待核对0', at(3, 3)).ok, true)
   assert.equal(s.loadState().nightlyReconcile.status, 'done')
+  assert.equal(matchesNightlyRun(s.loadState(), b.runId), false, 'finished run id cannot authorize late calls')
   assert.equal(finishNightlyReconcile(s, '重复', at(3, 4)).ok, false)
   assert.equal(requestNightlyReconcile(s, at(19, 10)).ok, true, 'manual trigger allowed even after today completed')
   assert.equal(inspectNightlyReconcile(s.loadState(), at(19, 10)).phase, 'due')
@@ -73,6 +76,10 @@ await ok('N16 nightly lifecycle marks review without touching updatedAt, clears 
   const s3 = mem([]); beginNightlyReconcile(s3, at(3), '2026-12-26')
   assert.equal(failNightlyReconcile(s3, at(3, 1), 'session unavailable').status, 'failed')
   assert.equal(inspectNightlyReconcile(s3.loadState(), at(3, 2)).phase, 'none', 'failed delivery does not retry every 30s in same day')
+  const sExpired = mem([]); beginNightlyReconcile(sExpired, at(3), '2026-12-26')
+  assert.equal(requestNightlyReconcile(sExpired, at(3, 15)).ok, true, 'manual trigger after 15min deadline first times out the stale run instead of being rejected')
+  assert.equal(sExpired.loadState().nightlyReconcile.status, 'requested')
+  assert.ok(sExpired.d.audit.some((a) => a.type === 'nightly_reconcile_timeout') && sExpired.d.audit.some((a) => a.type === 'nightly_reconcile_requested'))
 })
 
 await ok('N16 nightly prompt enumerates non-archived tasks/flags, requires real evidence and finish receipt; no task becomes opt-out by archived flag', () => {
@@ -112,6 +119,8 @@ await ok('N16 missing-board candidates come only from unlinked ledger/dossiers; 
   const prompt = buildNightlyReconcilePrompt(tasks, at(3), { missingCandidates: cs })
   assert.ok(prompt.includes('疑似看板漏项') && prompt.includes('candidateId=task-insight-lost') && prompt.includes('candidateId=task-insight-only'))
   assert.ok(prompt.includes('只是台账/档案里的线索，不是事实') && prompt.includes('不得只凭旧台账/档案文字直接新建') && prompt.includes('missing_added') && prompt.includes('missing_ignore') && prompt.includes('missing_review'))
+  const runPrompt = buildNightlyReconcilePrompt(tasks, at(3), { missingCandidates: [], runId: 'nr-test-run' })
+  assert.ok(runPrompt.includes('runId=nr-test-run') && runPrompt.includes('action=finish runId="nr-test-run"') && runPrompt.includes('不带或带错会被拒绝'))
   const normal = buildNightlyReconcilePrompt(tasks, at(3))
   assert.ok(normal.includes('没有发现「有登记但看板无对应任务」'))
 
@@ -133,15 +142,29 @@ await ok('N16 missing-board candidates come only from unlinked ledger/dossiers; 
   s.d.dossiers['task-insight-only'].updatedAt = 4000
   cs = collectMissingTaskCandidates(s.loadTasks(), s.loadLedger(), s.loadDossiers(), s.loadState().reconcileMissing)
   assert.ok(cs.some((c) => c.candidateId === 'task-insight-only'), 'new dossier activity brings an ignored candidate back')
-  s.d.tasks.push({ id: 'task-insight-lost', status: 'doing', title: '已核实补回' })
+  assert.equal(decideMissingCandidate(s, 'task-insight-only', 'need_boss', '新资料仍不够，等老板定').ok, true)
+  delete s.d.dossiers['task-insight-only']
+  pending = pendingMissingReviews(s.loadTasks(), s.loadLedger(), s.loadDossiers(), s.loadState().reconcileMissing)
+  assert.ok(pending.some((c) => c.candidateId === 'task-insight-only' && c.reviewNote.includes('来源资料已不在')), 'need_boss snapshot survives removal/rollback of its source dossier')
+  assert.equal(decideMissingCandidate(s, 'task-insight-only', 'ignore', '老板确认不再恢复').ok, true, 'stored snapshot can still be resolved after its source disappears')
+  pending = pendingMissingReviews(s.loadTasks(), s.loadLedger(), s.loadDossiers(), s.loadState().reconcileMissing)
+  assert.ok(!pending.some((c) => c.candidateId === 'task-insight-only'))
+  s.d.tasks.push({ id: 'task-recovered-random', status: 'doing', title: '已核实补回' })
+  cs = collectMissingTaskCandidates(s.loadTasks(), s.loadLedger(), s.loadDossiers(), s.loadState().reconcileMissing)
+  assert.ok(cs.some((c) => c.candidateId === 'task-insight-lost'), 'random task id does not yet suppress the old lead before missing_added is recorded')
+  assert.equal(decideMissingCandidate(s, 'task-insight-lost', 'added', '已补建 task-recovered-random，依据是三条生效日程和今日实际交付', Date.now(), '').ok, false, 'missing_added requires the newly added task id')
+  assert.equal(decideMissingCandidate(s, 'task-insight-lost', 'added', '已补建 task-recovered-random，依据是三条生效日程和今日实际交付', Date.now(), 'no-such-task').ok, false)
+  assert.equal(decideMissingCandidate(s, 'task-insight-lost', 'added', '已补建 task-recovered-random，依据是三条生效日程和今日实际交付', Date.now(), 'task-recovered-random').ok, true, 'missing_added can still be recorded after the task exists to close the lead honestly')
+  assert.equal(s.loadState().reconcileMissing['task-insight-lost'].decision, 'added')
+  assert.equal(s.loadState().reconcileMissing['task-insight-lost'].addedTaskId, 'task-recovered-random')
+  assert.equal(decideMissingCandidate(s, 'task-insight-lost', 'added', '', Date.now(), 'task-recovered-random').ok, false)
   pending = pendingMissingReviews(s.loadTasks(), s.loadLedger(), s.loadDossiers(), s.loadState().reconcileMissing)
   assert.ok(!pending.some((c) => c.candidateId === 'task-insight-lost') && !pending.some((c) => c.candidateId === 'task-insight-only'))
-  assert.equal(decideMissingCandidate(s, 'task-insight-lost', 'added', '已补建 task-insight-lost，依据是三条生效日程和今日实际交付').ok, true, 'missing_added can still be recorded after the task exists to close the lead honestly')
-  assert.equal(s.loadState().reconcileMissing['task-insight-lost'].decision, 'added')
-  assert.equal(decideMissingCandidate(s, 'task-insight-lost', 'added', '').ok, false)
-  s.d.tasks = s.d.tasks.filter((t) => t.id !== 'task-insight-lost')
   cs = collectMissingTaskCandidates(s.loadTasks(), s.loadLedger(), s.loadDossiers(), s.loadState().reconcileMissing)
-  assert.ok(cs.some((c) => c.candidateId === 'task-insight-lost'), 'an added lead resurfaces if that recovered task is later lost again; unlike ignore it is not permanently suppressed')
+  assert.ok(!cs.some((c) => c.candidateId === 'task-insight-lost'), 'added lead is hidden while its linked recovered task exists even when its id differs')
+  s.d.tasks = s.d.tasks.filter((t) => t.id !== 'task-recovered-random')
+  cs = collectMissingTaskCandidates(s.loadTasks(), s.loadLedger(), s.loadDossiers(), s.loadState().reconcileMissing)
+  assert.ok(cs.some((c) => c.candidateId === 'task-insight-lost'), 'an added lead resurfaces if its recovered task is later lost again; unlike ignore it is not permanently suppressed')
 })
 
 await ok('N16 restore marker is written atomically enough for worker→restart handoff, ignores consumed marker and a new restore re-arms it', () => {
@@ -158,6 +181,7 @@ await ok('N16 restore marker is written atomically enough for worker→restart h
     writeRestoreReconcileMarker(root, { jobId: 'job-2', snapshotId: 'snap-2', categories: ['dsh'], restoredFiles: 7 }, 789)
     m = peekRestoreReconcileMarker(root)
     assert.equal(m.jobId, 'job-2'); assert.equal(m.consumedAt, undefined, 'later restore must request a fresh inventory')
+    assert.deepEqual(fs.readdirSync(root).filter((x) => x.endsWith('.tmp')), [], 'atomic marker writes leave no temp files')
   } finally {
     if (root.startsWith(os.tmpdir()) && path.basename(root).startsWith('dzg-n16-restore-')) fs.rmSync(root, { recursive: true, force: true })
   }

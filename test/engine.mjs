@@ -944,6 +944,8 @@ await ok('N16 nightly reconcile freeze: 03:00 starts once, blocks backup/E2 duri
     assert.ok(prompt.includes('[大总管 · 每晚任务状态盘点]') && prompt.includes('id=task-n16-night') && prompt.includes('dazongguan_reconcile action=finish'))
     assert.ok(prompt.includes('疑似看板漏项') && prompt.includes('candidateId=task-insight-n16-orphan') && prompt.includes('missing_ignore'), 'nightly prompt includes unlinked ledger/dossier candidate as a lead only')
     assert.equal(store.loadState().nightlyReconcile.status, 'running'); assert.equal(store.loadState().nightlyReconcile.date, '2026-12-26')
+    const runId = store.loadState().nightlyReconcile.runId
+    assert.match(runId, /^nr-/); assert.ok(prompt.includes(`runId="${runId}"`) && prompt.includes('action=finish runId='), 'prompt carries the current run id for mutating reconcile tool calls')
     assert.equal(backupCalls.length, 0, '03:00 backup must not overlap the inventory')
     const r2 = await eng.tick()
     assert.equal(r2.skipped, 'nightly-reconcile'); assert.equal(calls.prompt.length, before + 1, 'no duplicate prompt while frozen'); assert.equal(backupCalls.length, 0)
@@ -982,6 +984,32 @@ await ok('N16 nightly reconcile freeze: 03:00 starts once, blocks backup/E2 duri
   } finally {
     Date.now = origNow
     store.saveTasks(prevTasks); store.saveState(prevState); store.saveSettings(prevSettings); store.saveTriggers(prevTriggers); store.saveLedger(prevLedger); store.saveDossiers(prevDossiers)
+  }
+})
+
+await ok('N16 ready-stage backup scheduling stays independent of nonessential owner workspace calls unless an inventory is actually due', async () => {
+  const prevSettings = store.loadSettings()
+  const prevState = store.loadState()
+  const prevTriggers = store.loadTriggers()
+  const origNow = Date.now
+  try {
+    const events = []
+    const backup = { kick() { events.push('backup'); return { started: false } } }
+    const hookCtx = { get(name) { if (name === 'workspaceRegistry') return { list() { events.push('owner-workspace'); return [] } }; return ctx.get(name) } }
+    const eng = createEngine({ ctx: hookCtx, store, backup })
+    store.saveTriggers([])
+    store.saveSettings({ ...prevSettings, enabled: true, onboardingDone: true, onboardingStage: 'ready', channels: { ...prevSettings.channels, sessionId: 'session-bound' } })
+    const clean = { ...prevState }; delete clean.nightlyReconcile; delete clean.reconcileMissing
+    store.saveState(clean)
+    const fixed = new Date(2026, 11, 26, 12, 0, 0).getTime()
+    Date.now = () => fixed
+    const r = await eng.tick()
+    assert.equal(r.skipped, undefined)
+    assert.ok(events.includes('backup') && events.includes('owner-workspace'))
+    assert.ok(events.indexOf('backup') < events.indexOf('owner-workspace'), 'backup.kick runs before owner workspace work on a normal ready tick')
+  } finally {
+    Date.now = origNow
+    store.saveSettings(prevSettings); store.saveState(prevState); store.saveTriggers(prevTriggers)
   }
 })
 

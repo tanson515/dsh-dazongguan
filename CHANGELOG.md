@@ -2,6 +2,16 @@
 
 ## 未发版（2026-12-25）
 
+### N16 循环审计：标记原子性、待核对快照、备份独立性、runId/taskId 防串轮
+
+- **依据**：老板要求「检查循环检查到没有bug或者逻辑漏洞」，对 N16 夜间盘点/漏项找回/还原自动触发/手动触发/引擎接入做循环审计；发现并修复以下确认问题，持续复查到无新问题。
+- **还原标记写入不是真原子**：`writeRestoreReconcileMarker`/`markRestoreReconcileMarkerConsumed` 原直接覆盖 JSON；若写到一半被终止，`peek` 读坏返回 null，重启后盘点请求会静默丢失。现 `writeFileAtomic` 同目录临时文件+rename，失败清理临时文件；测试断言重复写/消费无 `.tmp` 残留；manifest 仍只在成功还原写、失败回滚不覆盖。
+- **待核对漏项在来源消失后会静默丢提醒**：`state.reconcileMissing` 原不保存候选详情，`pendingMissingReviews` 依赖当前 ledger/dossier 重新收集；若疑点 need_boss 后档案/台账被删或还原回退，提醒永久消失。现记录候选 `snapshot`；来源不在时仍用快照继续 N14/状态提醒并注明「来源资料已不在，沿用上次线索快照」，仍可 `missing_ignore`/`missing_added` 核销；测试覆盖来源删除后仍提醒并可核销。
+- **正常 ready tick 的备份调度被 owner 工作拖后**：N16 把 `backup.kick` 移到 ensureOwnerSession/workspace attach/housekeeping 之后，正常无盘点 tick 也会被非必要 owner 工作影响。现在 stage ready 且非 due、非未消费还原标记时，在 owner 会话处理前就 `kickBackupOnce()`；到期盘点/还原标记仍延后到 finish/超时后的下一 tick。新增 engine 顺序回归：正常 ready tick `backup.kick` 先于 workspaceRegistry.list 等非必要调用；原冻结/备份测试仍过。
+- **旧轮迟到工具调用可能污染新一轮**：超时/超时后手动重触发会开新 runId，但旧模型若继续工作可调用 `finish` 结束新轮或 `mark_review/missing_*` 改新轮状态。现 `beginNightlyReconcile` 生成 `runId`，提示里带本轮 id，`finish/mark_review/clear_review/missing_*` 工具调用必须带当前 running 的 runId 才执行（盘后补记 `missing_added` 可免，避免漏记）；`matchesNightlyRun` 覆盖完成/错误 id 拒绝；`requestNightlyReconcile` 遇到已过 15min 的 running 会先超时再接受新请求，而不是拒绝；`inspectNightlyReconcile` 对 requested 的 `manual` 按 requestedBy 返回（还原后请求不再误标手动）。测试补 runId 生命周期/错误 id/超时后手动请求、engine 提示带当前 runId、finish 审计 runId。
+- **已补建线索会因旧任务 id 不同而反复冒头（实测发现）**：实践大总管补建的是随机 id 任务（`task-1798197992585-389`），不是旧档案推导的 `task-insight-*`；仅记 decision=added 仍会每晚把同一线索当漏项。现 `missing_added` 要求 `taskId`（必须未归档且存在）并存 `addedTaskId`；`collectMissingTaskCandidates` 在该关联任务仍存在时隐藏线索，任务再丢失会重新出现（不永久压制）；测试覆盖随机 id 隐藏/丢失重现/缺 taskId 拒绝。旧 live `ignore` 留痕用盘后 `missing_added` 更正为 `added+addedTaskId`；第4次实测模型按新提示带 `taskId` 成功关联，只读复核漏项候选与待核对均为0。`collectMissingTaskCandidates` 增上限参数防 pending 计算误把 top30 外候选当来源消失。
+- **验证与实测**：`test/nightly.mjs` 5项（新增 runId 匹配/超时后请求/原子写、need_boss 快照、addedTaskId 行为、manual 标志）；engine 增备份顺序回归1项→37；连续4次真实手动触发验证 runId 被大总管正确传回并 finish（第3/4次），最终 live 活跃11/总13（doing2 done9 paused1 todo1；旧记录 corrected）；未实际拿真实备份做还原，只隔离/集成测试。最终全量结果见下方交付记录；未动备份/凭据，热重载不重启DSH。
+
 ### N16：每晚 03:00 轻量任务状态盘点（冻结自动动作、证据核对、疑点待核对）
 
 - **起因与确认**：老板追问「不能用一次重新任务状态盘点来解决吗」「或者每晚上3点自动重新盘点一次？」。确认不做事件溯源/SQLite，采用轻量方案并选择「**自动纠正证据明确的，疑点待核对**」：每天03:00先盘点、结束后再做当日备份，不并行；盘点期间短暂冻结自动恢复/派活；有原会话结果/文件/探针证据才纠正，证据不足只标待核对。
