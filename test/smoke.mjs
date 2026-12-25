@@ -6,6 +6,7 @@ import { sanitizeSettings, sanitizeTrigger, defaultSettings, defaultTriggers, lo
 import { hashId } from '../lib/sources.js'
 import { clientLedgerView } from '../index.js'
 import { PLAIN_GUIDE, PLAIN_FIELD_GUIDE, PLAIN_ALL_GUIDE, dispatchBoardCopy, LEARNING_INTRO_TEXT, learningWaitReply, buildLearningReport } from '../lib/plain.js'
+import { buildResumeReviewBlock, buildTaskUpdate, buildDispatchLink } from '../lib/resume.js'
 
 let passed = 0
 function ok(name, fn) {
@@ -122,6 +123,57 @@ ok('N11 learning intro, wait reply and report are plain and contain progress/tab
   })
   assert.ok(report.includes('我已经完成「了解你」') && report.includes('| 事项 | 现在到哪一步 | 接下来我会做 |') && report.includes('报价机器人排查') && report.includes('汇报先说结论') && report.includes('DSH') && !report.includes('旧习惯'))
   assert.ok(!report.includes('undefined'))
+})
+
+ok('N14 heartbeat resume review: enumerates paused under exact ids, forbids skipping, keeps waiting/todo out of auto decisions', () => {
+  const now = 1798186200000
+  const tasks = [
+    { id: 'p1', title: '交易机器人', status: 'paused', agent: 'opencode', resumeWhen: '等共用 Python 组件的 requests、pip 恢复后再测重启', updatedAt: now },
+    { id: 'p2', title: '小说改真人剧集', status: 'paused', agent: 'hermes · default', resumeWhen: 'Hermes 环境恢复后从 5/43 续跑', resumeCheckedAt: now - 3600000, resumeCheckNote: '上次还没恢复' },
+    { id: 'p-arch', title: '已归档暂停', status: 'paused', archived: true, resumeWhen: '不应列' },
+    { id: 'w1', title: '摄像头项目', status: 'waiting', nextStep: '等老板拍板三件事' },
+    { id: 'r1', title: '待老板验收', status: 'review' },
+    { id: 't1', title: '三项自检', status: 'todo', nextStep: '等排期' },
+    { id: 'd1', title: '在跑工作', status: 'doing' },
+  ]
+  const b = buildResumeReviewBlock(tasks, now)
+  assert.equal(b.paused, 2); assert.equal(b.waiting, 2); assert.equal(b.todo, 1); assert.ok(b.hasWork)
+  assert.deepEqual(b.pausedIds, ['p1', 'p2'])
+  assert.ok(b.text.includes('【暂停任务复查 · 本轮必须执行，不是可选】'))
+  assert.ok(b.text.includes('不要照抄旧备注') && b.text.includes('不得跳过'), 'forces real verification before replying')
+  assert.ok(b.text.includes('必须加 resumeCheckNote') && b.text.includes('status 改 doing') && b.text.includes('existingTaskId=<本任务id>'), 'instructs resume + link dispatch to original task')
+  assert.ok(b.text.includes('id=p1') && b.text.includes('requests、pip 恢复后再测重启'))
+  assert.ok(b.text.includes('id=p2') && b.text.includes('上次复查 ') && b.text.includes('上次还没恢复'), 'shows prior check for reference')
+  assert.ok(!b.text.includes('p-arch'), 'archived paused tasks excluded')
+  assert.ok(b.text.includes('【只汇总、不要代选') && b.text.includes('id=w1') && b.text.includes('id=r1') && b.text.includes('id=t1'))
+  assert.ok(b.text.includes('不要替老板选方案') && b.text.includes('不要擅自排期'))
+  assert.ok(b.text.includes('最终回复不能只写「本轮无事」'))
+  const empty = buildResumeReviewBlock([{ id: 'done', status: 'done' }], now)
+  assert.equal(empty.paused, 0); assert.equal(empty.hasWork, false)
+  assert.ok(empty.text.includes('当前没有 paused') && empty.text.includes('才可简短回「本轮无事」'))
+  const waitOnly = buildResumeReviewBlock([{ id: 'w1', title: '等拍板', status: 'waiting', nextStep: '等老板' }], now)
+  assert.ok(waitOnly.text.includes('【只汇总、不要代选') && waitOnly.text.includes('最终回复不能只写「本轮无事」'))
+  assert.equal(buildResumeReviewBlock(tasks, now).text.includes('p-arch'), false, 'pure function does not mutate/read archived')
+})
+
+ok('N14 task update metadata & dispatch link pure helpers record resume check/audit and attach back to existing task', () => {
+  const now = 1798186200000
+  const paused = { id: 'tk1', title: '交易机器人', status: 'paused', agent: 'opencode', resumeWhen: '组件恢复' }
+  const ok = buildTaskUpdate(paused, { status: 'doing', resumeCheckNote: '实测 requests/binance 等都可导入' }, now)
+  assert.equal(ok.audit.type, 'task_resumed')
+  assert.equal(ok.patch.resumeCheckNote, '实测 requests/binance 等都可导入')
+  assert.equal(ok.patch.resumeCheckedAt, now); assert.equal(ok.patch.resumedAt, now)
+  const no = buildTaskUpdate(paused, { resumeCheckNote: '还缺 Hermes 网关' }, now)
+  assert.equal(no.audit.type, 'task_resume_checked')
+  assert.equal(no.patch.status, undefined, 'not-met check does not resume')
+  assert.equal(no.patch.resumedAt, undefined); assert.equal(no.patch.resumeCheckedAt, now)
+  assert.equal(buildTaskUpdate({ id: 'x', status: 'doing' }, { status: 'doing' }, now).audit, null, 'unrelated update has no resume audit')
+  const link = buildDispatchLink(paused, { agent: 'opencode', meshTaskId: 'mesh-9', session: 'ses_orig', nextStep: '先验一次机器人重启', now })
+  assert.equal(link.meshTaskId, 'mesh-9'); assert.equal(link.dispatchResumed, true); assert.equal(link.continued, true)
+  assert.equal(link.status, undefined, 'dispatch link never changes paused by itself; the update tool resumes')
+  const link2 = buildDispatchLink({ ...paused }, { agent: 'opencode', meshTaskId: 'mesh-10', session: 'ses_orig', now })
+  assert.equal(link2.status, undefined, 'paused task must be recorded as checked/doing through update before linking dispatch')
+  assert.equal(link2.meshStatus, 'queued')
 })
 
 console.log(`\n${passed} checks passed`)

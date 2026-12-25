@@ -819,6 +819,42 @@ await ok('tick offers scheduling to the independent backup service even while Da
   } finally { store.saveSettings(prev) }
 })
 
+await ok('N14 E2 heartbeat injects mandatory paused resume review + blocked-only list, and no unconditional no-op escape', async () => {
+  const prevTasks = store.loadTasks()
+  const prevState = store.loadState()
+  const prevSettings = store.loadSettings()
+  try {
+    store.saveSettings({ ...prevSettings, enabled: true, onboardingDone: true, onboardingStage: 'ready' })
+    store.saveTasks([
+      { id: 'task-n14-paused-a', title: '测试交易机器人恢复', status: 'paused', agent: 'opencode', resumeWhen: '等测试组件可导入后验证重启', startedAt: '2026-12-22', updatedAt: Date.now() - 60000 },
+      { id: 'task-n14-paused-b', title: '测试剧集续跑', status: 'paused', agent: 'hermes · default', resumeWhen: '等测试运行环境恢复后从 5/43 续跑', updatedAt: Date.now() - 60000 },
+      { id: 'task-n14-waiting', title: '测试等老板拍板', status: 'waiting', agent: 'opencode', nextStep: '等老板决定装不装 Redis' },
+      { id: 'task-n14-review', title: '测试待验收', status: 'review', nextStep: '待老板验收' },
+      { id: 'task-n14-todo', title: '测试待排期自检', status: 'todo', agent: 'dsh', nextStep: '按排期由 dsh 接续' },
+    ])
+    const e2 = store.loadTriggers().find((t) => t.id === 'E2')
+    const before = calls.prompt.length
+    const r = await engine.runTrigger(e2, { manual: true, now: Date.now() })
+    assert.match(r.summary, /已唤醒大总管/)
+    assert.equal(calls.prompt.length, before + 1)
+    const txt = calls.prompt[before].content[0].text
+    assert.ok(txt.includes('【暂停任务复查 · 本轮必须执行，不是可选】'), 'mandatory review block appended')
+    assert.ok(txt.includes('id=task-n14-paused-a') && txt.includes('等测试组件可导入后验证重启'), 'lists paused task id and resume condition')
+    assert.ok(txt.includes('id=task-n14-paused-b') && txt.includes('等测试运行环境恢复后从 5/43 续跑'))
+    assert.ok(txt.includes('resumeCheckNote') && txt.includes('status 改 doing') && txt.includes('existingTaskId=<本任务id>'), 'forces actual check, status update and link to original task')
+    assert.ok(txt.includes('【只汇总、不要代选') && txt.includes('id=task-n14-waiting') && txt.includes('id=task-n14-review') && txt.includes('id=task-n14-todo'), 'lists waiting/review/todo but forbids deciding for boss')
+    assert.ok(txt.includes('不要替老板选方案') && txt.includes('不要擅自排期'))
+    assert.ok(txt.includes('不得跳过检查直接回「本轮无事」') && !txt.includes('没有值得做的就简短回一句「本轮无事」'), 'removes original blanket no-op escape')
+    const audit = store.loadAudit(3000)
+    const ev = audit.find((a) => a.type === 'resume_review_dispatched' && Array.isArray(a.pausedIds) && a.pausedIds.includes('task-n14-paused-a'))
+    assert.ok(ev, 'resume review dispatch audited after delivery')
+    assert.equal(ev.paused, 2); assert.equal(ev.waiting, 2); assert.equal(ev.todo, 1)
+    assert.deepEqual(ev.pausedIds, ['task-n14-paused-a', 'task-n14-paused-b'])
+  } finally {
+    store.saveTasks(prevTasks); store.saveState(prevState); store.saveSettings(prevSettings)
+  }
+})
+
 globalThis.fetch = origFetch
 fs.rmSync(dir, { recursive: true, force: true })
 console.log(`\n${passed} engine checks passed`)

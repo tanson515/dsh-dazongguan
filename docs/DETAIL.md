@@ -31,7 +31,7 @@
   - **收起时**：分类名 + 数量 + 一行摘要（最多列 3 条任务的标题与当前下一步 / 暂停恢复条件，超出显示「等 N 项」）。
   - **展开时**：表格详情——任务（含来源徽标：洞察/派活/关注查看/主动建议；任务备注 notes 摘要；派单号/是否续接原会话；可展开的任务档案）、负责 agent、进度/说明（在跑显示下一步；暂停显示恢复条件；完成显示结果；失败显示错误；可带最近结果）、时间节点（已耗时、开始、下一节点、截止）。已完成任务每行有「归档」按钮（RPC `tasks.archive` / 工具 `dazongguan_task action=archive`；只设置 archived=true，保留数据）。
 - 默认展开：在跑、等你决定、已暂停、待你验收；待办、已完成默认收起（历史派活记录较多，可随时展开）。
-- 状态与下一步由大总管/老板维护（洞察不会自动覆盖）；暂停任务不进「在跑/等你决定」，不催、不派活。
+- 状态与下一步由大总管/老板维护（洞察不会自动覆盖）；暂停任务不进「在跑/等你决定」，不催、不派活。**N14：每轮 E2 心跳先逐项实测 `resumeWhen`**，满足才更新 `doing` 并回原 agent 原会话续跑；不满足保留 `paused` 并写清还缺什么；等待拍板/验收、待排期只汇总、不代选。任务的 `resumeCheckedAt`/`resumeCheckNote`/`resumedAt` 为内部复查记录，不影响原界面字段与状态枚举。
 
 ### 了解你
 
@@ -73,11 +73,20 @@
 
 | 规则 | 类型 | 默认间隔 | 作用 |
 | --- | --- | --- | --- |
-| E2 心跳巡检 | schedule | 60 分钟 | 唤醒大总管会话，由 agent 自己判断这一轮做点主动的事；附带到期的「关注」查看项（生成轻量查看任务）；「值得做」建议由发现后的后台流程立即另发大总管会话（不再挂在心跳末尾）；对 doing 超 6 小时无新会话的任务附「⏳ 停滞提醒」（节流 6h，由 `state.stallRemindedAt` 记录） |
+| E2 心跳巡检 | schedule | 60 分钟 | 唤醒大总管会话并**强制先做暂停任务复查（N14）**：见下节；附带到期的「关注」查看项（生成轻量查看任务）；「值得做」建议由发现后的后台流程立即另发大总管会话（不再挂在心跳末尾）；对 doing 超 6 小时无新会话的任务附「⏳ 停滞提醒」（节流 6h，由 `state.stallRemindedAt` 记录） |
 | E5 了解你 | session | 360 分钟 | 增量扫会话 → 新结果/归档工作项/用户习惯/Agent 分工；有新结果发 `[大总管 · 新结果]`，有建档/时间节点缺口发任务调研请求；首次完成时自动生成最多 3 条初始「关注」 |
 | E6 会话卡在等确认 | task | 5 分钟 | 扫 DSH 会话 pendingInput 与 opencode 失败/未收尾会话；LLM 判为不值得的候选记住 24h 不重复问 |
 | E7 任务完成/失败 | task | 5 分钟 | 跟踪会话结束 + DSH 定时任务过期（「即将执行」倒计时预告预筛掉，不问 LLM） |
 | E9 任务看板巡检 | task | 5 分钟 | 到期/卡住（`tasks.stallDays` 默认 3 天，可用实际会话活动 recentAt 而非同步时间；设置页可改）提醒 + toast；跳过 done/paused |
+
+### 心跳暂停任务复查（N14，2026-12-25）
+
+- **动机**：E2 原先只对 `doing` 做停滞提醒，从不检查 `paused` 的恢复条件；prompt 还有「没有值得做的就简短回本轮无事」出口。当天任务全部为 waiting/paused/todo/doing 0，模型直接回五个字，即使交易机器人所需 Python 包已恢复、Hermes 已恢复续跑也没人把暂停状态改回来。老板指出空转并选择「加自动复查并自动恢复」。
+- **引擎注入**：`lib/resume.js` 的 `buildResumeReviewBlock(tasks, now)` 生成结构化【暂停任务复查 · 本轮必须执行，不是可选】块，追加在 E2 投递消息末尾；逐条列非归档 paused 的 id、标题、负责、恢复条件、上次复查时间和结论、下一步，要求先用只读工具实测（进程/包/服务/文件/原会话等），不得照抄旧备注、不得凭印象或跳过。开场文案同步改为「本轮先做」并删除原来的无条件「本轮无事」出口；只有当前没有任何 paused、等待/验收、待排期或 doing 事项时才允许简短回无事。
+- **满足即恢复**：对每个 paused 核验后调用 `dazongguan_task action=update`，必须写 `resumeCheckNote` 实测事实；满足时同一调用写 `status=doing`、`nextStep`；工具自动补 `resumeCheckedAt`/`resumedAt` 并审计 `task_resumed`（只记录未满足则 `task_resume_checked`）。随后按派活铁律用 `dazongguan_dispatch action=agents` 查归口、`send` 带原 `session` 回原 agent 原会话，并带 `existingTaskId=<任务id>`，不另建卡。原会话已在推进时只核对并更新看板，不重复派。未满足保持 `paused` 并把「还缺什么/等谁」写清楚。
+- **只汇总不代选**：`waiting`/`review`（等老板拍板/验收）与 `todo`（待排期/待开工）列入【只汇总、不要代选】块，要求最终给核实后的阻塞清单；不得改状态、替老板选方案、擅自排期或标 doing。最终回复有恢复/推进或正式状态变化时仍走 `REPORT_GUIDE` 标准表格；即使全部阻塞也要报核实结果，不能只回无事。
+- **工具与跟踪**：`dazongguan_task update` 新增可选 `resumeCheckNote`；`resumeCheckedAt`/`resumedAt` 自动生成，`list` 显示上次复查；`dazongguan_dispatch send existingTaskId` 校验任务存在且未归档、若仍 paused 则拒绝发派（必须先 update 复查/恢复），成功后把 `meshTaskId` 挂回原任务、`dispatchResumed=true`，不新增看板卡；`trackDispatchTasks` 扩大到所有带 `meshTaskId` 的未归档任务，续派排队中的任务保持 `doing`（不打回 todo），完成后照常通知。审计新增 `resume_review_dispatched`（paused/waiting/todo 数与 id）、`task_resume_checked`、`task_resumed`、`dispatch_resumed`；相关提示块仅含白化验核要求与阻塞摘要。
+- **验证**：smoke 新增 2 项纯函数（复查块枚举/禁跳过/等待待办不代选/空看板；`buildTaskUpdate` 审计/字段与 `buildDispatchLink` 不擅自恢复）→ 11 项；engine 新增 E2 注入与审计断言 → 33 项；10 套全绿。热重载后 16:57:41 手动触发 E2 实机（17:00–17:01 出结果）：`resume_review_dispatched` 3 paused/2 waiting/1 todo；大总管逐个实测，小说剧集（Hermes 已恢复、16:34 已续跑第 4 镜）与交易机器人（包可导入、14:53 已重启并持续出数）从 paused→doing，成神游戏因无朋友反馈且联机服务连不上保持 paused；交易机器人续派回原 OpenCode 会话（`existingTaskId` 挂回原卡，未新增重复卡），17:01 返回只读复核一切正常（PID/端口/日志/$20.29 空仓模拟盘），任务随后按派活结果自动 done；另一项继续 doing。等待老板拍板的 2 项与 AI 硬件自检 1 项仅列清单未代选；最终回复含标准总览+分状态表格+三项复查结论。全流程未重启 DSH，未改备份/凭据。
 
 ## 大总管会话与工作区
 
@@ -88,7 +97,7 @@
 - `dazongguan_dispatch action=agents`：mesh 在线 agent + 了解你 Agent 一览 + 忙闲 + **任务归口**（每个进行中/等待/暂停任务的原 agent 与同组最近会话候选 id，续接前需核对标题/档案）+ 派活规则。
 - 规则最高优先：同一条任务回原负责 agent 原会话续接（`send` 带 `session`）；禁止因为开发类改派其他 agent；仅原会话过长/不可用才在原 agent 新建会话并附任务总结、目录、已有文档、验收。
 - `action=sessions` 仅 opencode 支持列表；dsh/hermes 用任务归口给的原会话候选 id。
-- 派单记录 `session`/`continued`；`trackDispatchTasks` 用 `upsertTask` 逐条更新（不覆盖并发改动）；完成/失败通知失败会保留 `notified=false` 下轮重试。
+- 派单记录 `session`/`continued`；N14 起续派已有任务传 `existingTaskId`，不另建重复卡，把 `meshTaskId/dispatchResumed/dispatchSession` 挂回原卡并记录 `dispatch_resumed`；原任务仍 paused 时拒绝续派，必须先写复查结果并恢复 doing。`trackDispatchTasks` 用 `upsertTask` 逐条更新（不覆盖并发改动），现覆盖所有带 `meshTaskId` 的非归档任务；续派排队/未运行状态不把 doing 降回 todo，完成/失败仍自动更新并通知，通知失败保留 `notified=false` 下轮重试。
 - **前置依赖**：派活依赖 `@tanson515/agent-mesh`（0.2.1 或更新版本）提供网关（默认 `http://127.0.0.1:4317`，health 需 `ipc:true`）。大总管自己的巡检/会话投递走宿主 `sessionController`，不依赖它。大总管已在 `package.json` 随包依赖 `@tanson515/agent-mesh@^0.2.1`，安装时一并装下。
 - **随包自动加载**：`index.js` 的 `ctx.effect` 调 `attachBundledAgentMesh`。`profileUsesStandaloneAgentMesh(profileDir)` 读取 profile 的 `package.json`：若 `dependencies/optionalDependencies` 声明了 agent-mesh 且 `dsh.profile.bundles` 已启用独立版 → 沿用、不加载随包副本；没有单独启用（false）→ 动态 `import('@tanson515/agent-mesh')` 后用 `ctx.plugin(mod, {})` 作为子插件加载随包依赖并启动网关；profile 清单读不到（null）→ 不自动加载，避免与未知状态的独立网关撞端口。卸载大总管或子插件加载完成前已 dispose 时不会残留网关；加载失败只记 `mesh_autoload_error` 审计/日志，不向宿主抛出。当前大总管链接到本地源码，独立版存在时沿用之，故另起干净 profile（隔离 DSH_HOME）仅装大总管的场景验证了自动加载分支。
 - **缺网关口径**：`agents` 仍显示大总管内部的静态分工与任务归口，但标明未连上网关；`send`/`tasks`/`sessions`/`status` 的失败统一为「agent-mesh 网关不可用（…）：大总管已随包依赖 @tanson515/agent-mesh@0.2.1+，但网关没有启动；请检查插件管理器，或单独安装并启用它后重试。原始错误：…」，不建派活任务、不当作成功；巡检里的派活跟踪同样只记 `mesh_track_error` 不拖垮其它规则。
@@ -155,3 +164,4 @@
 - 2026-12-25（随包 agent-mesh 0.2.1 + 自动加载，收尾）：package.json 增加 dependencies `@tanson515/agent-mesh@^0.2.1` 与 lockfile；lib/mesh.js 新增 `profileUsesStandaloneAgentMesh` / `attachBundledAgentMesh`（独立启用→沿用；未单独启用→动态加载随包作为子插件；profile 不可读→不自动加载；dispose 清理；加载失败审计不抛），并更新缺网关提示；index.js 在 apply 时通过 ctx.effect 挂载。test/mesh.mjs 增加真实依赖/清单解析/四分支/清理与失败审计断言；全量 9 套测试通过。隔离验证：临时 DSH_HOME 新建 web profile 只安装 dsh-dazongguan（package.json 无 agent-mesh 依赖），另用 DSH 安装自带的 0.3.0-rc.5 启动测试实例，127.0.0.1:14317/health 返回 ok=true/version=0.2.1/ipc=true，子进程命令确认网关来自 `dsh-dazongguan/node_modules/@tanson515/agent-mesh/gateway.mjs`；测试实例停止后现用网关(4317)仍为 0.2.1/ipc true。依据：老板确认「需要，并且是否可以做到装大总管的时候把这个工具也装了」，事故后要求收口；此前未提交草稿由本次收尾。
 - 2026-12-25（N12：Agent 数据备份 + 一键还原）：新增 lib/backup.js（默认关闭、核心数据范围/排除、本地链接插件、1MiB 块库+清单、SQLite VACUUM INTO 快照、仅当前用户 ACL、按类别恢复+安全快照/回滚）与 lib/backup-restore-worker.mjs（双层脱离 DSH 树、进程名校验、结束并重启）；settings.backup 默认/清洗/合并；engine.tick 注入独立调度；index overview/settings.save/backup.* RPC 与 dazongguan_backup 工具；client 设置卡片/进度/还原确认；README/DETAIL/CHANGELOG/内部确认单与实现计划更新。新增 test/backup.mjs 9 项；smoke 增默认关闭/清洗；engine 增 tick 调度注入（32 项）；render 增备份/还原控件断言；npm test 现为 10 套。没有对老板现网执行启用、备份或还原（默认仍关闭，旧数据未动）。依据：2026-12-25 事故后老板提出备份 agent 数据；两轮确认范围/位置/节奏/永不自动删/含凭证/按类别还原/自动结束重启。
 - 2026-12-25（N13：面板视觉优化）：老板说「大总管的面板有点不好看，你看看怎么优化一下」。先只读截图诊断（卡片平/无主次、设置复选框被拉宽错位、页签与按钮样式旧、任务表备注像后台表格、备份卡长说明+控件拥挤）。只改 client.js 与 render 测试：作用域 `.dzg-panel` + `PANEL_CSS`（主题 token surface/text/border，复选框复位与 dzg-switch 拨动开关、hover/focus/滚动条、折叠箭头），重写 S 视觉规范；顶部 heroCard、圆角分段 tabs、任务分组彩条/数量胶囊、圆角表头+行 hover+备注提示块、设置备份卡（标题开关/配置/折叠说明/状态条/还原胶囊+危险按钮/浅底保存栏，撤掉会遮挡的 sticky）、高度 72vh→calc(100vh - 88px)；主色由会导致对比不可控的 brand-primary 改回固定蓝色 #339CFF。真机热重载（不重启 DSH）逐页截图复核并修复两个实际观感问题；现网备份/设置数据未写入，未点保存/开关/还原；`npm test` 10 套全绿。依据：老板 N13 直接要求；截图 before/after 存内部 `N13-视觉改版-截图`。
+- 2026-12-25（N14：修复心跳空转——每轮复核实测暂停恢复条件、满足自动恢复并回原会话续跑）：老板指出「运行了好几轮了并没有任何任务有推进啊」并选择自动复查+自动恢复；根因是 E2 只对 doing 停滞提醒、不查 paused 的 `resumeWhen`，且存在「没有值得做的简短回本轮无事」出口，导致 0 doing 时模型不调工具直接五字回复（交易机器人组件已可导入、Hermes 已恢复并在 16:34 续跑第 4 镜也不恢复）。新增 `lib/resume.js`（`buildResumeReviewBlock`/`buildTaskUpdate`/`buildDispatchLink`）；E2 文末强制注入 3 paused/2 waiting/1 todo；工具支持 `resumeCheckNote` 自动记 `resumeCheckedAt`/`resumedAt`，`existingTaskId` 续派挂回原任务不另建卡，tracking 支持 linked 任务 queued 保持 doing；新增四项审计。smoke 11 / engine 33 等 10 套全绿；热重载后 16:57:41 触发一次真实 E2（17:00–17:01 出结果）：小说剧集恢复 doing（Hermes 已续跑）、交易机器人恢复并回原 OpenCode 会话复核（17:01 返回正常，自动 done）、成神保持 paused（无朋友反馈且服务未运行）；waiting2/todo1 只列清单未代选；最终回复为标准总览+表格+复查结果，未重启 DSH/未动备份。依据：老板 16:28 反馈、方案确认及 17:00 真机审计与任务结果。

@@ -2,6 +2,12 @@
 
 ## 未发版（2026-12-25）
 
+### N14：心跳不再空转——每轮实测暂停恢复条件，满足自动恢复并回原会话续跑
+
+- **问题与依据**：老板指出「但是你看我现在什么都没做它运行了好几轮了并没有任何任务有推进啊」，随后确认方案 A「加自动复查并自动恢复；E2 每轮必须先复查暂停任务的恢复条件；验证满足就改回在跑，并回原 agent 原会话续跑。等待您拍板/排期的项只汇总提醒、不代选；把『无事可做』改成核实后的阻塞清单，不再空转」。核对当天：12/25 04:08–16:09 的 E2 唤醒中 12 次成功、13:09 一次投递失败；0 个在跑，但交易机器人所需 Python 包已恢复、Hermes 15:58 已恢复且 16:34 已有 `prep_video.py ep1_seg1_shot4` 进程；16:09 那轮大总管没调用任何工具就回了五字「本轮无事」。根因是 E2 只给 doing 加停滞提醒、从不复查 paused 的 `resumeWhen`，旧 prompt 又明确允许「没有值得做的就简短回本轮无事」。
+- **改动**：新增 `lib/resume.js`。E2 投递前从当前看板生成【暂停任务复查 · 本轮必须执行】强制块，逐项列出非归档 paused 的 id/标题/负责/恢复条件/上次复查/下一步，要求先用只读工具实测，不得照抄旧备注或跳过；满足 → `dazongguan_task update` 带 `resumeCheckNote` 并把 `status=doing`、写 `nextStep`，随后用 `dazongguan_dispatch action=agents` 查任务归口、`send` 带原 session 及 `existingTaskId=<id>` 回原 agent 原会话续跑；未满足 → 保持 paused，记清缺什么/等谁；原会话已在推进只核对、不重复派。waiting/review/todo 列入【只汇总、不要代选】阻塞清单，不得替老板选方案/排期/改状态。去掉自动放行空转的旧文案，只有确实没有任何暂停/等待/待排期/在跑项时才可回「本轮无事」。工具 `dazongguan_task update` 支持可选 `resumeCheckNote`，自动记 `resumeCheckedAt`/`resumedAt` 并审计 `task_resume_checked`/`task_resumed`；`dazongguan_dispatch send` 新增 `existingTaskId`（paused 原卡拒绝续派，必须先写复查/恢复；成功挂回 `meshTaskId/dispatchResumed`，不建重复卡）；`trackDispatchTasks` 覆盖所有带 `meshTaskId` 的任务，续派 queued 保持 doing；投递成功审计 `resume_review_dispatched`。
+- **验证**：smoke 新增复查块/字段/派活链接纯函数回归 2 项（共 11），engine 新增 E2 prompt 注入、无空转出口、审计断言 1 项（共 33）；`npm test` 10 套全绿（backup 9/watch 12/insight 22/flow 5 等原回归均过）。热重载未重启 DSH，16:57:41 手动触发一次真实 E2（17:00–17:01 产出结果）：3 paused 全部实测——小说剧集恢复 doing（Hermes 已恢复、16:34 已续跑第 4 镜，不重复派）；交易机器人恢复并交原 OpenCode 会话复核（关联回原卡，17:01 结果正常，空仓模拟盘 $20.29，未动真钱，自动 done）；成神游戏无朋友反馈且联机服务当前未运行，保持 paused；2 个等待拍板与 1 个待排期仅列清单不代选。最终回复有开头白话结论 + 标准总览/分状态表 + 三项复查结果；未动备份/凭据/真实交易。
+
 ### N13：大总管面板视觉优化
 
 - **起因**：老板反馈「大总管的面板有点不好看，你看看怎么优化一下」。用真实 DSH 桌面窗口只读截图检查了任务页、设置页、备份卡与了解你页，确认问题：卡片/控件层级扁平、设置页「启用 LLM / 值得做 / Windows 通知」复选框被 flex 拉宽居中；页签与按钮像早期后台；任务表长备注挤成灰墙；备份范围长说明+状态+还原操作堆在一起；滚动只占 72vh，窗口底部留大块空白。

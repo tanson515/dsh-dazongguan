@@ -10,6 +10,7 @@ import { hashId } from './lib/sources.js'
 import { watchFrequencyLabel } from './lib/watch.js'
 import { dispatchBoardCopy } from './lib/plain.js'
 import { createBackupService } from './lib/backup.js'
+import { buildTaskUpdate, buildDispatchLink } from './lib/resume.js'
 
 export const name = 'dazongguan'
 
@@ -328,14 +329,14 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_task',
-      description: '管理大总管的任务看板（任务总账）：add/list/update/archive/remove。状态 todo/doing/waiting/review/paused/done。paused=已暂停（条件未达/等硬件/等外部结果/老板让冻结）：恢复条件写 resumeWhen；暂停期间不进「在跑/等你决定」、不催、不派活，等条件满足或老板说恢复再改回。archive=把已完成/不再展示的任务隐藏归档（保留数据）。状态与下一步由大总管/老板维护，洞察不会自动覆盖。title/nextStep/notes 会直接显示给老板，必须说人话：标题说清在做什么；nextStep 说清谁等谁、要不要老板做什么；notes 第一句先给结果/影响，别堆代码名、PID、原始日志或内部任务 id。',
-      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['add', 'list', 'update', 'archive', 'remove'] }, id: { type: 'string' }, title: { type: 'string' }, status: { type: 'string', enum: ['todo', 'doing', 'waiting', 'review', 'paused', 'done'] }, nextStep: { type: 'string' }, due: { type: 'string', description: '截止/计划完成时间' }, nextAt: { type: 'string', description: '下一节点时间' }, nextNode: { type: 'string', description: '下一节点做什么' }, startedAt: { type: 'string', description: '开始时间' }, resumeWhen: { type: 'string', description: '暂停时的恢复条件（如：等朋友复测结果 / 等摄像头到货 / 等老板指示）' }, agent: { type: 'string' }, notes: { type: 'string' } }, required: ['action'], additionalProperties: false },
+      description: '管理大总管的任务看板（任务总账）：add/list/update/archive/remove。状态 todo/doing/waiting/review/paused/done。paused=已暂停（条件未达/等硬件/等外部结果/老板让冻结）：恢复条件写 resumeWhen；暂停期间不进「在跑/等你决定」、不催、不派活，等条件满足或老板说恢复再改回。每次心跳都要实测暂停任务的恢复条件并用 update 带 resumeCheckNote 记下结果；满足时同时把 status 改 doing，再回原 agent 原会话续跑。archive=把已完成/不再展示的任务隐藏归档（保留数据）。状态与下一步由大总管/老板维护，洞察不会自动覆盖。title/nextStep/notes 会直接显示给老板，必须说人话：标题说清在做什么；nextStep 说清谁等谁、要不要老板做什么；notes 第一句先给结果/影响，别堆代码名、PID、原始日志或内部任务 id。',
+      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['add', 'list', 'update', 'archive', 'remove'] }, id: { type: 'string' }, title: { type: 'string' }, status: { type: 'string', enum: ['todo', 'doing', 'waiting', 'review', 'paused', 'done'] }, nextStep: { type: 'string' }, due: { type: 'string', description: '截止/计划完成时间' }, nextAt: { type: 'string', description: '下一节点时间' }, nextNode: { type: 'string', description: '下一节点做什么' }, startedAt: { type: 'string', description: '开始时间' }, resumeWhen: { type: 'string', description: '暂停时的恢复条件（如：等朋友复测结果 / 等摄像头到货 / 等老板指示）' }, resumeCheckNote: { type: 'string', description: '心跳复查暂停任务后的实测事实（说人话，≤200字）：满足写已核实并恢复；未满足写还缺什么/等谁。update 传了会自动记复查时间；paused→doing 自动记恢复时间' }, agent: { type: 'string' }, notes: { type: 'string' } }, required: ['action'], additionalProperties: false },
       output: textOut, timeoutMs: 5000, isConcurrencySafe: () => false,
       async execute(args = {}) {
         if (args.action === 'list') {
           const list = store.loadTasks().filter((t) => !t.archived)
           if (!list.length) return { text: '任务看板是空的。' }
-          return { text: list.map((t) => `${t.id} [${t.status}] ${t.title}${t.agent ? ` [${t.agent}]` : ''}${t.nextStep ? ` → ${t.nextStep}` : ''}${t.startedAt ? ` · 起 ${t.startedAt}` : ''}${t.nextAt ? ` · 节点 ${t.nextAt} ${t.nextNode || ''}` : ''}${t.due ? ` · 截止 ${t.due}` : ''}${t.resumeWhen ? ` · 恢复条件 ${t.resumeWhen}` : ''}`).join('\n') }
+          return { text: list.map((t) => `${t.id} [${t.status}] ${t.title}${t.agent ? ` [${t.agent}]` : ''}${t.nextStep ? ` → ${t.nextStep}` : ''}${t.startedAt ? ` · 起 ${t.startedAt}` : ''}${t.nextAt ? ` · 节点 ${t.nextAt} ${t.nextNode || ''}` : ''}${t.due ? ` · 截止 ${t.due}` : ''}${t.resumeWhen ? ` · 恢复条件 ${t.resumeWhen}` : ''}${t.resumeCheckedAt ? ` · 上次复查 ${new Date(Number(t.resumeCheckedAt)).toLocaleString('zh-CN', { hour12: false })}${t.resumeCheckNote ? `（${t.resumeCheckNote}）` : ''}` : ''}`).join('\n') }
         }
         const OK_ST = ['todo', 'doing', 'waiting', 'review', 'paused', 'done']
         if (args.status !== undefined && !OK_ST.includes(args.status)) return { text: 'status 只能是 ' + OK_ST.join(' / ') }
@@ -350,8 +351,14 @@ export function apply(ctx, config = {}) {
           if (!cur) return { text: '没有找到这个任务' }
           const patch = {}
           for (const k of ['title', 'status', 'nextStep', 'due', 'nextAt', 'nextNode', 'startedAt', 'resumeWhen', 'agent', 'notes']) if (args[k] !== undefined) patch[k] = args[k]
-          store.upsertTask({ ...cur, ...patch })
-          return { text: `已更新任务 ${args.id}` }
+          const rr = buildTaskUpdate(cur, args, Date.now())
+          Object.assign(patch, rr.patch)
+          const updated = store.upsertTask({ ...cur, ...patch })
+          if (rr.audit) store.appendAudit(rr.audit)
+          if (cur.status === 'paused' && updated.status === 'doing') {
+            return { text: `已更新任务 ${args.id}：已记复查并恢复为 doing。下一步按派活铁律回原 agent 原会话续跑（dazongguan_dispatch send 带 existingTaskId=${cur.id}）；若原会话已在推进就只核对，不重复派。` }
+          }
+          return { text: `已更新任务 ${args.id}${rr.audit ? '（已记复查）' : ''}` }
         }
         if (args.action === 'remove') {
           if (!args.id) return { text: 'remove 需要 id' }
@@ -405,7 +412,7 @@ export function apply(ctx, config = {}) {
     {
       name: 'dazongguan_dispatch',
       description: '把任务派给其他 agent（agent-mesh 任务总线），或让它继续之前的对话：action=send 发给 opencode / hermes / dsh（跨机写 d70/opencode；不带 session=新建会话，带 session=续接之前的对话）；sessions 列出该 agent 最近的会话（仅 opencode 支持；dsh/hermes 用 action=agents 的「任务归口」拿原会话候选 id）；status 查任务进度/结果；agents 看各 agent/子角色分工、当前忙闲与派活规则（派活前先查它）；tasks 看最近任务。大总管随包依赖 @tanson515/agent-mesh（0.2.1+），未单独启用它时会自动加载来派活；网关仍不可用会返回检查/安装提示，不要当成派活成功。续接优先：同一条任务/项目先回原负责 agent 的原会话（action=sessions 拿 session id → send 带 session），不得因开发类改派其他 agent；原会话过长才在原 agent 新建会话并附任务总结/目录/已有文档。老板的活该由别的 agent 做时用它，不要自己硬做。派活会在任务页自动建一条记录：send 时必须带 taskTitle（说人话，≤30字，写清让谁做什么）和 taskSummary（一两句大白话说明要做什么/做到哪一步）；message 是给执行 agent 的技术说明，不要把原始长指令、代码/路径/内部编号直接抄进 taskTitle/taskSummary，否则界面会看不懂。缺省时系统会用简短白话兜底，不把指令原文铺到看板。',
-      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['send', 'status', 'agents', 'tasks', 'sessions'] }, agent: { type: 'string', description: '目标 agent：opencode / hermes / dsh / d70/opencode' }, message: { type: 'string', description: '任务说明（含目录/文件/目标/验收）' }, taskTitle: { type: 'string', description: '要显示在任务页的标题（必须说人话：≤30字，写清做什么，不堆技术指令/代码/编号）' }, taskSummary: { type: 'string', description: '要显示在任务页的备注（一两句大白话：做什么/当前到哪一步/要不要老板做什么）' }, session: { type: 'string' }, cwd: { type: 'string' }, wait: { type: 'boolean', description: 'true = 等这一轮跑完再返回结果（长任务别用）' }, taskId: { type: 'string' } }, required: ['action'], additionalProperties: false },
+      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['send', 'status', 'agents', 'tasks', 'sessions'] }, agent: { type: 'string', description: '目标 agent：opencode / hermes / dsh / d70/opencode' }, message: { type: 'string', description: '任务说明（含目录/文件/目标/验收）' }, taskTitle: { type: 'string', description: '要显示在任务页的标题（必须说人话：≤30字，写清做什么，不堆技术指令/代码/编号）' }, taskSummary: { type: 'string', description: '要显示在任务页的备注（一两句大白话：做什么/当前到哪一步/要不要老板做什么）' }, session: { type: 'string' }, cwd: { type: 'string' }, wait: { type: 'boolean', description: 'true = 等这一轮跑完再返回结果（长任务别用）' }, taskId: { type: 'string' }, existingTaskId: { type: 'string', description: '续接/恢复已有看板任务时传该任务 id：不新建派活卡片，把 mesh 任务关联回原任务并保持 doing，结果自动跟踪' } }, required: ['action'], additionalProperties: false },
       output: textOut, timeoutMs: 60000, isConcurrencySafe: () => false,
       async execute(args = {}) {
         try {
@@ -438,6 +445,13 @@ export function apply(ctx, config = {}) {
             return { text: JSON.stringify({ id: t.id, agent: t.agent, status: t.status, createdAt: t.createdAt, startedAt: t.startedAt, finishedAt: t.finishedAt, durationMs: t.durationMs, result, error: t.error || null }, null, 1) }
           }
           if (!args.agent || !args.message) return { text: 'send 需要 agent 和 message' }
+          const existingId = String(args.existingTaskId || '').trim()
+          let existingTask = null
+          if (existingId) {
+            existingTask = store.loadTasks().find((t) => t.id === existingId && !t.archived)
+            if (!existingTask) return { text: `existingTaskId 找不到未归档任务 ${existingId}；未发出派活。请先 dazongguan_task action=list 核对 id。` }
+            if (existingTask.status === 'paused') return { text: `任务 ${existingId} 还是 paused；未发出派活。必须先实测恢复条件，并用 dazongguan_task action=update 写 status=doing + resumeCheckNote 记下结果，再带 existingTaskId 续派。` }
+          }
           const body = { agent: args.agent, message: args.message, from: 'dazongguan', waitTurn: args.wait === true }
           if (args.session) body.session = args.session
           if (args.cwd) body.cwd = args.cwd
@@ -446,25 +460,32 @@ export function apply(ctx, config = {}) {
           let taskNote = ''
           try {
             const now = Date.now()
-            const copy = dispatchBoardCopy({ agent: args.agent, message: args.message, taskTitle: args.taskTitle, taskSummary: args.taskSummary })
-            store.upsertTask({
-              id: 'task-mesh-' + d.taskId,
-              title: copy.title,
-              status: 'todo',
-              nextStep: copy.nextStep,
-              agent: args.agent,
-              notes: copy.notes,
-              source: 'dispatch',
-              meshTaskId: d.taskId,
-              session: String(args.session || ''),
-              continued: !!args.session,
-              meshStatus: 'queued',
-              createdAt: now,
-              updatedAt: now,
-            })
-            taskNote = '已加入任务看板。'
+            if (existingTask) {
+              const link = buildDispatchLink(existingTask, { agent: args.agent, meshTaskId: d.taskId, session: args.session, nextStep: '', now })
+              store.upsertTask({ ...existingTask, ...link })
+              store.appendAudit({ type: 'dispatch_resumed', taskId: existingTask.id, agent: args.agent, meshTaskId: d.taskId, session: args.session ? 'yes' : 'no' })
+              taskNote = `已关联回原任务 ${existingTask.id}，不另建卡。`
+            } else {
+              const copy = dispatchBoardCopy({ agent: args.agent, message: args.message, taskTitle: args.taskTitle, taskSummary: args.taskSummary })
+              store.upsertTask({
+                id: 'task-mesh-' + d.taskId,
+                title: copy.title,
+                status: 'todo',
+                nextStep: copy.nextStep,
+                agent: args.agent,
+                notes: copy.notes,
+                source: 'dispatch',
+                meshTaskId: d.taskId,
+                session: String(args.session || ''),
+                continued: !!args.session,
+                meshStatus: 'queued',
+                createdAt: now,
+                updatedAt: now,
+              })
+              taskNote = '已加入任务看板。'
+            }
           } catch (e) { store.appendAudit({ type: 'dispatch_task_error', error: String(e?.message || e).slice(0, 120) }) }
-          return { text: `已派给 ${args.agent}，taskId=${d.taskId}（status=${d.status}）。${taskNote}用 {action:"status", taskId:"${d.taskId}"} 查结果。` }
+          return { text: `已派给 ${args.agent}，taskId=${d.taskId}（status=${d.status}）。${taskNote}${existingTask ? '' : `用 {action:"status", taskId:"${d.taskId}"} 查结果。`}` }
         } catch (e) { return { text: '派活失败：' + String(e?.message || e) } }
       },
     },
