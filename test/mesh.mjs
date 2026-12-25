@@ -23,7 +23,7 @@ try {
   await assert.rejects(() => meshFetch('/agents', { timeoutMs: 3000 }), (error) => {
     assert.equal(error.code, 'MESH_UNAVAILABLE')
     assert.match(error.message, /agent-mesh 网关不可用/)
-    assert.match(error.message, /@tanson515\/agent-mesh@0\.2\.1/)
+    assert.match(error.message, /@tanson515\/agent-mesh@0\.2\.2/)
     assert.match(error.message, /随包依赖/)
     assert.match(error.message, /检查插件管理器/)
     assert.match(error.message, /原始错误/)
@@ -36,7 +36,7 @@ try {
 
 // 随包依赖必须真的写进清单，且可被 Node 解析；动态加载由 attachBundledAgentMesh 负责。
 const ownManifest = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
-assert.match(ownManifest.dependencies?.['@tanson515/agent-mesh'] || '', /0\.2\.1/)
+assert.match(ownManifest.dependencies?.['@tanson515/agent-mesh'] || '', /0\.2\.2/)
 const realMesh = await import('@tanson515/agent-mesh')
 assert.equal(typeof realMesh.apply, 'function')
 assert.ok(Array.isArray(realMesh.inject))

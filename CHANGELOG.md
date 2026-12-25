@@ -12,6 +12,12 @@
 - 按老板确认，把插件定位从“常驻管家/任务推进”改写为 **“把 DeepSeek Harness 变成贾维斯式自主代理的管家插件”**：在 DSH 上统一管理机器上的 DSH / opencode / Hermes 等 agent 和它们正在进行的任务，了解你的工作习惯、兴趣与每个 agent 的分工，按分工自动巡检、派活、续接、跟进并按证据验收；还能按你的做事风格和主动程度（先提一嘴 / 主动调研 / 主动做）推荐乃至自主开展新工作。README 顶部、GitHub 仓库简介与市场条目/详情文案同步此定位；未改功能代码。
 - 依据：老板指出“大总管可以扫描和管理机器上所有 agent 和各个 agent 正在进行的任务，可以在 DSH 上统一管理所有 agent、了解用户习惯和 agent 工作范围、自动检查推进任务、了解兴趣、按性格推荐甚至自主开展新工作，把 DSH 改造成自主推进工作的贾维斯式代理插件”是最重要的点。
 
+### Antigravity 派活目标放行（2026-12-26）
+
+- agent-mesh 0.2.2 新增 Antigravity 适配器：`antigravity`（CLI，`agy` headless）与 `antigravity-desktop`（桌面 App，sidecar 桥以 `--as-user` 用户身份投递）。`dazongguan_dispatch` 的说明与 `agent` 参数补上这两个目标、`sessions` 说明补 `antigravity-desktop`；依赖版本说明改为 0.2.2+。
+- runtime 本来没有 agent 名白名单，直接透传 agent 给 mesh；实际可用与否取决于 mesh 版本和本机是否安装了 agy / 启用了 agent-mesh bridge sidecar。依据：老板 2026-12-25 确认「桌面和 CLI 都要做」。
+- 随包依赖升到 `@tanson515/agent-mesh@^0.2.2`（lockfile 同步）；`lib/mesh.js` 缺网关提示改为 0.2.2+；`test/mesh.mjs` 的断言同步改为 0.2.2；README / DETAIL 的派活目标与依赖说明更新。验证：`npm test` 13 套全部通过。
+
 ### 文档清理：README 补丁残留与安装说明（2026-12-26）
 
 - 发现 README 能力表中间有提交 `d6309e0` 遗留的一行 `*** End Patch`，会打断 Markdown 表格；删除该行并核对仓库内无其他残留。

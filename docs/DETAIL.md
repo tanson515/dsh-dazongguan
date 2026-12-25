@@ -141,12 +141,13 @@
 ## 派活与任务归口
 
 - `dazongguan_dispatch action=agents`：mesh 在线 agent + 了解你 Agent 一览 + 忙闲 + **任务归口**（每个进行中/等待/暂停任务的原 agent 与同组最近会话候选 id，续接前需核对标题/档案）+ 派活规则。
+- 可派目标以 mesh `/agents` 在线列表为准；0.2.2 起另有 `antigravity`（Antigravity CLI，`agy` headless）与 `antigravity-desktop`（Antigravity 桌面 App，需要先启用 agent-mesh bridge sidecar，以 `--as-user` 用户身份发消息）。
 - 规则最高优先：同一条任务回原负责 agent 原会话续接（`send` 带 `session`）；禁止因为开发类改派其他 agent；仅原会话过长/不可用才在原 agent 新建会话并附任务总结、目录、已有文档、验收。
-- `action=sessions` 仅 opencode 支持列表；dsh/hermes 用任务归口给的原会话候选 id。
+- `action=sessions` 目前 opencode、antigravity-desktop 支持列表；dsh/hermes 用任务归口给的原会话候选 id。
 - 派单记录 `session`/`continued`；N14 起续派已有任务传 `existingTaskId`，不另建重复卡，把 `meshTaskId/dispatchResumed/dispatchSession` 挂回原卡并记录 `dispatch_resumed`；原任务仍 paused 时拒绝续派，必须先写复查结果并恢复 doing。`trackDispatchTasks` 用 `upsertTask` 逐条更新（不覆盖并发改动），现覆盖所有带 `meshTaskId` 的非归档任务；续派排队/未运行状态不把 doing 降回 todo，完成/失败仍自动更新并通知，通知失败保留 `notified=false` 下轮重试。
-- **前置依赖**：派活依赖 `@tanson515/agent-mesh`（0.2.1 或更新版本）提供网关（默认 `http://127.0.0.1:4317`，health 需 `ipc:true`）。大总管自己的巡检/会话投递走宿主 `sessionController`，不依赖它。大总管已在 `package.json` 随包依赖 `@tanson515/agent-mesh@^0.2.1`，安装时一并装下。
+- **前置依赖**：派活依赖 `@tanson515/agent-mesh`（0.2.2 或更新版本；Antigravity 适配器 0.2.2 才有）提供网关（默认 `http://127.0.0.1:4317`，health 需 `ipc:true`）。大总管自己的巡检/会话投递走宿主 `sessionController`，不依赖它。大总管已在 `package.json` 随包依赖 `@tanson515/agent-mesh@^0.2.2`，安装时一并装下。
 - **随包自动加载**：`index.js` 的 `ctx.effect` 调 `attachBundledAgentMesh`。`profileUsesStandaloneAgentMesh(profileDir)` 读取 profile 的 `package.json`：若 `dependencies/optionalDependencies` 声明了 agent-mesh 且 `dsh.profile.bundles` 已启用独立版 → 沿用、不加载随包副本；没有单独启用（false）→ 动态 `import('@tanson515/agent-mesh')` 后用 `ctx.plugin(mod, {})` 作为子插件加载随包依赖并启动网关；profile 清单读不到（null）→ 不自动加载，避免与未知状态的独立网关撞端口。卸载大总管或子插件加载完成前已 dispose 时不会残留网关；加载失败只记 `mesh_autoload_error` 审计/日志，不向宿主抛出。当前大总管链接到本地源码，独立版存在时沿用之，故另起干净 profile（隔离 DSH_HOME）仅装大总管的场景验证了自动加载分支。
-- **缺网关口径**：`agents` 仍显示大总管内部的静态分工与任务归口，但标明未连上网关；`send`/`tasks`/`sessions`/`status` 的失败统一为「agent-mesh 网关不可用（…）：大总管已随包依赖 @tanson515/agent-mesh@0.2.1+，但网关没有启动；请检查插件管理器，或单独安装并启用它后重试。原始错误：…」，不建派活任务、不当作成功；巡检里的派活跟踪同样只记 `mesh_track_error` 不拖垮其它规则。
+- **缺网关口径**：`agents` 仍显示大总管内部的静态分工与任务归口，但标明未连上网关；`send`/`tasks`/`sessions`/`status` 的失败统一为「agent-mesh 网关不可用（…）：大总管已随包依赖 @tanson515/agent-mesh@0.2.2+，但网关没有启动；请检查插件管理器，或单独安装并启用它后重试。原始错误：…」，不建派活任务、不当作成功；巡检里的派活跟踪同样只记 `mesh_track_error` 不拖垮其它规则。
 
 ## 了解你数据与安全边界
 
