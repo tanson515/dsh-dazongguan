@@ -2,6 +2,13 @@
 
 ## 未发版（2026-12-25）
 
+### N16：每晚 03:00 轻量任务状态盘点（冻结自动动作、证据核对、疑点待核对）
+
+- **起因与确认**：老板追问「不能用一次重新任务状态盘点来解决吗」「或者每晚上3点自动重新盘点一次？」。确认不做事件溯源/SQLite，采用轻量方案并选择「**自动纠正证据明确的，疑点待核对**」：每天03:00先盘点、结束后再做当日备份，不并行；盘点期间短暂冻结自动恢复/派活；有原会话结果/文件/探针证据才纠正，证据不足只标待核对。
+- **调度、冻结与备份串行（`lib/nightly-reconcile.js`、`lib/engine.js`）**：本地 03:00–03:59 当日首次 tick 触发，同日仅一次；04:00后/错过不补，次日可再触发。`state.nightlyReconcile={date,status,startedAt,deadlineAt}`运行15分钟自动超时解冻；投递失败标 failed 当日不每30秒重试；状态 done/timeout/failed 均留审计。`engine.tick` 最前检查 active（即使总开关在盘点期间变化）→冻结探针恢复、E2/E5/E6/E7/E9、自动派活、发现/同步及 `backup.kick`；finish/超时后的下一 tick 才 kick 当晚备份，避免与盘点并行读写。到点先 ensure owner、发提示并 begin，成功即 return；投递失败 fail 后照常继续并允许备份。
+- **盘点提示与标记**：`buildNightlyReconcilePrompt` 列全部非归档任务 id/状态/标题/下一步/暂停条件/旧待核对；要求用只读实际证据（任务档案、原负责 agent 原会话最近结果、文件/进程/端口/服务/探针）逐条核对，明确 `ledger.json`/E5是旧摘要不可单独作为纠错证据、对话记忆不是证据；不为盘点重启服务/杀进程/付款/新派活，不随意反转老板明确决定；明确不一致才 `dazongguan_task update`，无法核实/冲突用 `dazongguan_reconcile mark_review taskId note`，上次疑点核实后 clear_review；全部核对完必须 `finish summary`。新增工具 `dazongguan_reconcile status|mark_review|clear_review|finish`；任务可选 `reviewNeeded/reviewNote/reviewFlaggedAt`（`patchTask`不刷新 updatedAt），`dazongguan_task list` 与面板任务行显示「⚠ 待老板核对：疑点」，普通 task update 清标记并审计；N14 心跳列出待核对疑点且不代老板决定。finish 是模型声明，仍属执行信任边界。
+- **验证**：新增 `test/nightly.mjs` 3项（03:00–03:59/同日一次/active/15min过期/次日；生命周期+标记不改updatedAt+finish/timeout/fail审计；提示列非归档/排除归档/证据与工具要求）；engine 增集成1项（到点投一次、冻结期间不备份不跑E2、总开关关闭仍冻结、finish后下一tick备份恰好一次）→36项；runtime9/smoke11；`npm test` **12套全绿**。不碰老板真实任务/备份/凭据；热重载不重启DSH；当前时间不在03点窗口，未真实触发盘点，隔夜运行待实际观察。
+
 ### N15 循环审计第3轮：非法伪探针双跳过、悬空 activeWorkId
 
 - **非法 `resumeProbe` 会被两边跳过**：N14 的 `hasProbe` 只检查 kind 在白名单，没校验整个探针；若任务是外网 HTTP/相对路径等脏数据，N14 认为“结构化已交运行时”，运行时 `sanitizeProbe` 拒绝并跳过，任务永远静默暂停。修复：N14 复用 `sanitizeProbe` 完整校验，只有完全合法的才归运行时，非法回退 N14 人工复查；新增断言。

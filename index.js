@@ -12,6 +12,7 @@ import { dispatchBoardCopy } from './lib/plain.js'
 import { createBackupService } from './lib/backup.js'
 import { buildTaskUpdate, buildDispatchLink } from './lib/resume.js'
 import { sanitizeProbe, probeLabel, receiptWorkItem, listOpenWorkItems, reconcileRuntimeWorkItems } from './lib/task-runtime.js'
+import { finishNightlyReconcile, markNightlyReview, clearNightlyReview } from './lib/nightly-reconcile.js'
 
 export const name = 'dazongguan'
 
@@ -337,7 +338,7 @@ export function apply(ctx, config = {}) {
         if (args.action === 'list') {
           const list = store.loadTasks().filter((t) => !t.archived)
           if (!list.length) return { text: '任务看板是空的。' }
-          return { text: list.map((t) => `${t.id} [${t.status}] ${t.title}${t.agent ? ` [${t.agent}]` : ''}${t.nextStep ? ` → ${t.nextStep}` : ''}${t.startedAt ? ` · 起 ${t.startedAt}` : ''}${t.nextAt ? ` · 节点 ${t.nextAt} ${t.nextNode || ''}` : ''}${t.due ? ` · 截止 ${t.due}` : ''}${t.resumeWhen ? ` · 恢复条件 ${t.resumeWhen}` : ''}${t.resumeCheckedAt ? ` · 上次复查 ${new Date(Number(t.resumeCheckedAt)).toLocaleString('zh-CN', { hour12: false })}${t.resumeCheckNote ? `（${t.resumeCheckNote}）` : ''}` : ''}${t.resumeProbe ? ` · 自动探针：${probeLabel(t.resumeProbe)}（每 ${Number(t.resumeEveryMinutes) || 60} 分钟，上次 ${t.resumeCheckState || '未查'}）` : ''}${t.doneProbe ? ` · 完成验收探针：${probeLabel(t.doneProbe)}` : ''}`).join('\n') }
+          return { text: list.map((t) => `${t.id} [${t.status}] ${t.title}${t.agent ? ` [${t.agent}]` : ''}${t.nextStep ? ` → ${t.nextStep}` : ''}${t.startedAt ? ` · 起 ${t.startedAt}` : ''}${t.nextAt ? ` · 节点 ${t.nextAt} ${t.nextNode || ''}` : ''}${t.due ? ` · 截止 ${t.due}` : ''}${t.resumeWhen ? ` · 恢复条件 ${t.resumeWhen}` : ''}${t.resumeCheckedAt ? ` · 上次复查 ${new Date(Number(t.resumeCheckedAt)).toLocaleString('zh-CN', { hour12: false })}${t.resumeCheckNote ? `（${t.resumeCheckNote}）` : ''}` : ''}${t.resumeProbe ? ` · 自动探针：${probeLabel(t.resumeProbe)}（每 ${Number(t.resumeEveryMinutes) || 60} 分钟，上次 ${t.resumeCheckState || '未查'}）` : ''}${t.doneProbe ? ` · 完成验收探针：${probeLabel(t.doneProbe)}` : ''}${t.reviewNeeded ? ` · 【待老板核对：${t.reviewNote || '盘点疑点'}】` : ''}`).join('\n') }
         }
         const OK_ST = ['todo', 'doing', 'waiting', 'review', 'paused', 'done']
         if (args.status !== undefined && !OK_ST.includes(args.status)) return { text: 'status 只能是 ' + OK_ST.join(' / ') }
@@ -370,6 +371,7 @@ export function apply(ctx, config = {}) {
           if (!cur) return { text: '没有找到这个任务' }
           const patch = {}
           for (const k of ['title', 'status', 'nextStep', 'due', 'nextAt', 'nextNode', 'startedAt', 'resumeWhen', 'agent', 'notes']) if (args[k] !== undefined) patch[k] = args[k]
+          if (cur.reviewNeeded) Object.assign(patch, { reviewNeeded: false, reviewNote: '', reviewFlaggedAt: 0, reviewClearedAt: Date.now() })
           let probeChanged = false
           if (args.resumeProbe !== undefined) {
             if (args.resumeProbe === null) { patch.resumeProbe = null; patch.resumeNextCheckAt = 0; patch.resumeCheckState = '' }
@@ -400,6 +402,7 @@ export function apply(ctx, config = {}) {
           Object.assign(patch, rr.patch)
           const updated = store.upsertTask({ ...cur, ...patch })
           if (rr.audit) store.appendAudit(rr.audit)
+          if (cur.reviewNeeded) store.appendAudit({ type: 'task_review_cleared', taskId: cur.id, via: 'task_update' })
           if (probeChanged) store.appendAudit({ type: 'task_probe_set', taskId: cur.id, hasResumeProbe: !!updated.resumeProbe, hasDoneProbe: !!updated.doneProbe })
           if (cur.status === 'paused' && updated.status === 'doing') {
             return { text: `已更新任务 ${args.id}：已记复查并恢复为 doing。下一步按派活铁律回原 agent 原会话续跑（dazongguan_dispatch send 带 existingTaskId=${cur.id}）；若原会话已在推进就只核对，不重复派。` }
@@ -441,6 +444,37 @@ export function apply(ctx, config = {}) {
           return { text: `工作单 ${args.id} 已回执 ${args.outcome}。${args.outcome === 'blocked' ? '请确认已把任务改回 paused 并写清 resumeCheckNote/恢复条件。' : '结果已记录。'}` }
         }
         return { text: 'action 只能是 list 或 receipt' }
+      },
+    },
+    {
+      name: 'dazongguan_reconcile',
+      description: '每晚 03:00 任务状态盘点专用：status 看当前盘点；mark_review 把证据冲突/无法核实的一项标为「待老板核对」（不改任务状态）；clear_review 核实无问题后清标记；finish 结束盘点并解除自动动作与备份冻结。收到【每晚任务状态盘点】后，全部任务核对完必须调用 action=finish summary，否则盘点会冻结到15分钟超时。',
+      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['status', 'mark_review', 'clear_review', 'finish'] }, taskId: { type: 'string', description: 'mark_review / clear_review 的任务 id' }, note: { type: 'string', description: '待核对原因或核实说明（说人话，≤300字）' }, summary: { type: 'string', description: 'finish 时必填：共核对几条、纠正几条、待核对几条、其余无变化' } }, required: ['action'], additionalProperties: false },
+      output: textOut, timeoutMs: 5000, isConcurrencySafe: () => false,
+      async execute(args = {}) {
+        if (args.action === 'status') {
+          const r = store.loadState().nightlyReconcile
+          if (!r) return { text: '还没有每晚盘点记录。' }
+          return { text: `${r.date || ''}｜${r.status}｜开始 ${r.startedAt ? new Date(Number(r.startedAt)).toLocaleString('zh-CN', { hour12: false }) : '—'}${r.status === 'running' && r.deadlineAt ? `｜截止 ${new Date(Number(r.deadlineAt)).toLocaleString('zh-CN', { hour12: false })}` : ''}${r.summary ? `｜${r.summary}` : ''}` }
+        }
+        if (args.action === 'mark_review') {
+          const nr = store.loadState().nightlyReconcile
+          if (!nr || nr.status !== 'running') return { text: '当前没有进行中的每晚盘点，不能标记待核对。' }
+          const r = markNightlyReview(store, args.taskId, args.note)
+          if (!r.ok) return { text: r.error }
+          return { text: `已标为待老板核对：${args.taskId}（未改任务状态）。` }
+        }
+        if (args.action === 'clear_review') {
+          const r = clearNightlyReview(store, args.taskId, args.note)
+          if (!r.ok) return { text: r.error }
+          return { text: `已清除待核对标记：${args.taskId}。` }
+        }
+        if (args.action === 'finish') {
+          const r = finishNightlyReconcile(store, args.summary, Date.now())
+          if (!r.ok) return { text: r.error }
+          return { text: `每晚任务盘点已结束并解除冻结；下一 tick 自动恢复巡检与备份。${r.rec.summary ? '记录：' + r.rec.summary : ''}` }
+        }
+        return { text: 'action 只能是 status / mark_review / clear_review / finish' }
       },
     },
     {

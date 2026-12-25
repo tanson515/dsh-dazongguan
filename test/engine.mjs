@@ -7,6 +7,7 @@ import path from 'node:path'
 import { createStore, localDateString } from '../lib/store.js'
 import { createEngine, batchNewResults } from '../lib/engine.js'
 import { createLlm } from '../lib/llm.js'
+import { finishNightlyReconcile } from '../lib/nightly-reconcile.js'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-engine-'))
 const store = createStore(dir)
@@ -912,6 +913,50 @@ await ok('N15 post-delivery bookkeeping failure is logged without misreporting w
   } finally {
     store.saveState = origSaveState
     store.saveTasks(prevTasks); store.saveState(prevState); store.saveSettings(prevSettings); store.saveRuntime(prevRuntime)
+  }
+})
+
+await ok('N16 nightly reconcile freeze: 03:00 starts once, blocks backup/E2 during review, finish releases then backup runs on next tick', async () => {
+  const prevSettings = store.loadSettings()
+  const prevState = store.loadState()
+  const prevTasks = store.loadTasks()
+  const prevTriggers = store.loadTriggers()
+  const origNow = Date.now
+  const backupCalls = []
+  const backup = { kick(settings, now, opts) { backupCalls.push({ now, reason: opts?.reason }); return { started: false } } }
+  const eng = createEngine({ ctx, store, backup })
+  try {
+    store.saveTriggers(prevTriggers.map((t) => ({ ...t, enabled: false })))
+    store.saveSettings({ ...prevSettings, enabled: true, onboardingDone: true, onboardingStage: 'ready', channels: { ...prevSettings.channels, sessionId: 'session-bound' } })
+    store.saveTasks([{ id: 'task-n16-night', title: '夜间盘点样例任务', status: 'doing', agent: 'opencode', nextStep: '继续做', updatedAt: 1 }])
+    const cleanState = { ...prevState }; delete cleanState.nightlyReconcile; store.saveState(cleanState)
+    const fixed = new Date(2026, 11, 26, 3, 0, 0).getTime()
+    Date.now = () => fixed
+    const before = calls.prompt.length
+    const r1 = await eng.tick()
+    assert.equal(r1.skipped, 'nightly-reconcile-started')
+    assert.equal(calls.prompt.length, before + 1)
+    const prompt = calls.prompt[before].content[0].text
+    assert.ok(prompt.includes('[大总管 · 每晚任务状态盘点]') && prompt.includes('id=task-n16-night') && prompt.includes('dazongguan_reconcile action=finish'))
+    assert.equal(store.loadState().nightlyReconcile.status, 'running'); assert.equal(store.loadState().nightlyReconcile.date, '2026-12-26')
+    assert.equal(backupCalls.length, 0, '03:00 backup must not overlap the inventory')
+    const r2 = await eng.tick()
+    assert.equal(r2.skipped, 'nightly-reconcile'); assert.equal(calls.prompt.length, before + 1, 'no duplicate prompt while frozen'); assert.equal(backupCalls.length, 0)
+    store.saveSettings({ ...store.loadSettings(), enabled: false })
+    const r2b = await eng.tick()
+    assert.equal(r2b.skipped, 'nightly-reconcile', 'freeze survives coincidental master-switch change')
+    assert.equal(backupCalls.length, 0, 'backup remains deferred while inventory active')
+    store.saveSettings({ ...store.loadSettings(), enabled: true })
+    assert.equal(finishNightlyReconcile(store, '已核对1条，待核对0', fixed + 5 * 60000).ok, true)
+    Date.now = () => fixed + 6 * 60000
+    const r3 = await eng.tick()
+    assert.notEqual(r3.skipped, 'nightly-reconcile')
+    assert.equal(calls.prompt.length, before + 1, 'normal E2 disabled in this fixture: no prompt from release')
+    assert.equal(backupCalls.length, 1, 'deferred 03:00 backup is offered on first tick after finish')
+    assert.equal(backupCalls[0].reason, 'scheduled')
+  } finally {
+    Date.now = origNow
+    store.saveTasks(prevTasks); store.saveState(prevState); store.saveSettings(prevSettings); store.saveTriggers(prevTriggers)
   }
 })
 

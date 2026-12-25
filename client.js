@@ -403,10 +403,11 @@ window.__ModuleLoader__.load({
       const tdStyle = { padding: '11px 10px', borderTop: '1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2))', verticalAlign: 'top', fontSize: 12.5, lineHeight: 1.65 }
       const thStyle = { padding: '8px 10px', textAlign: 'left', fontWeight: 600, fontSize: 11, color: 'var(--dsw-alias-label-tertiary)', whiteSpace: 'nowrap', letterSpacing: '.02em' }
       const goCell = (tk) => {
-        if (tk.status === 'paused') return h('div', null, h('div', { style: { color: '#8a6d00', fontWeight: 600 } }, `⏸ ${tk.resumeWhen || '恢复条件待大总管补'}`), tk.nextStep ? h('div', { style: S.meta }, `下一步建议：${tk.nextStep}`) : null)
-        if (tk.error) return h('div', { style: { ...S.err, whiteSpace: 'pre-wrap' } }, `失败：${tk.error}`)
-        if (tk.status === 'done') return h('div', null, tk.resultSummary ? h('div', { style: { whiteSpace: 'pre-wrap' } }, String(tk.resultSummary).slice(0, 400)) : h('div', { style: S.hint }, '无结果摘要'), tk.nextStep ? h('div', { style: S.meta }, tk.nextStep) : null)
-        return h('div', null, h('div', { style: { whiteSpace: 'pre-wrap' } }, tk.nextStep || '—'), tk.resultSummary ? h('div', { style: S.meta }, `最近结果：${String(tk.resultSummary).slice(0, 160)}`) : null)
+        const review = tk.reviewNeeded ? h('div', { style: { ...S.meta, color: '#B45309', fontWeight: 600, marginBottom: 3 } }, `⚠ ${T('待老板核对', 'Needs review')}：${String(tk.reviewNote || '').slice(0, 180) || T('昨晚盘点发现疑点', 'Nightly inventory doubt')}`) : null
+        if (tk.status === 'paused') return h('div', null, review, h('div', { style: { color: '#8a6d00', fontWeight: 600 } }, `⏸ ${tk.resumeWhen || '恢复条件待大总管补'}`), tk.nextStep ? h('div', { style: S.meta }, `下一步建议：${tk.nextStep}`) : null)
+        if (tk.error) return h('div', null, review, h('div', { style: { ...S.err, whiteSpace: 'pre-wrap' } }, `失败：${tk.error}`))
+        if (tk.status === 'done') return h('div', null, review, tk.resultSummary ? h('div', { style: { whiteSpace: 'pre-wrap' } }, String(tk.resultSummary).slice(0, 400)) : h('div', { style: S.hint }, '无结果摘要'), tk.nextStep ? h('div', { style: S.meta }, tk.nextStep) : null)
+        return h('div', null, review, h('div', { style: { whiteSpace: 'pre-wrap' } }, tk.nextStep || '—'), tk.resultSummary ? h('div', { style: S.meta }, `最近结果：${String(tk.resultSummary).slice(0, 160)}`) : null)
       }
       const timeCell = (tk) => h('div', null,
         h('div', null, elapsedOf(tk) ? `⏱ ${tk.status === 'done' ? '共 ' : '已 '}${elapsedOf(tk)}` : '⏱ —'),
