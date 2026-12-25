@@ -30,6 +30,12 @@ const makeDb = (file, rows) => {
   } finally { db.close() }
 }
 const rowsOf = (file) => { const db = new DatabaseSync(file, { readOnly: true }); try { return db.prepare('select body from notes order by rowid').all().map((r) => r.body) } finally { db.close() } }
+const countObjectFiles = () => {
+  let n = 0
+  const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (e.isDirectory()) walk(path.join(d, e.name)); else n += 1 } }
+  if (fs.existsSync(path.join(backupDir, 'objects'))) walk(path.join(backupDir, 'objects'))
+  return n
+}
 
 put(path.join(dshHome, 'sessions', 'ws', 's1', 'session.v4.jsonl'), '{"type":"session"}\n')
 put(path.join(dshHome, 'skills', 'demo', 'SKILL.md'), 'skill-original')
@@ -137,16 +143,19 @@ try {
     const firstMeta = JSON.parse(fs.readFileSync(path.join(backupDir, 'snapshots', first.snapshot.id + '.meta.json'), 'utf8'))
     assert.equal(firstMeta.newBytes, first.newBytes); assert.equal(firstMeta.newChunks, first.newChunks)
     assert.ok(backupSnapshotSizeLabel(st.snapshots[0]).includes('本次新增') && backupSnapshotSizeLabel(st.snapshots[0]).includes('可还原总计'))
-    assert.ok(backupSnapshotSizeLabel({ totalBytes: 100 }).includes('旧记录未记录本次新增'), 'old meta without newBytes must not be mislabeled as an incremental amount')
+    assert.ok(backupSnapshotSizeLabel({ totalBytes: 100 }).includes('旧备份摘要未保存本次新增细节'), 'old meta without newBytes must not be mislabeled as an incremental amount')
   })
 
   let firstId = ''
   await ok('incremental backup stores only changes, keeps old snapshots, omits deleted files; old baseline unchanged', async () => {
     firstId = svc.getStatus(settings).snapshots[0].id
     const beforeBytes = svc.getStatus(settings).objectBytes
+    const beforeObjects = countObjectFiles()
     put(path.join(dshHome, 'skills', 'demo', 'SKILL.md'), 'skill-updated')
     put(path.join(ocRoot, 'snapshot', 'abc', 'new-blob'), 'snapshot-new')
     put(path.join(home, '.mnemon', 'documents', 'active', 'new-note.md'), 'new-note')
+    put(path.join(home, '.mnemon', 'documents', 'active', 'dup-a.md'), 'identical-new-chunk-' + 'z'.repeat(4096))
+    put(path.join(home, '.mnemon', 'documents', 'active', 'dup-b.md'), 'identical-new-chunk-' + 'z'.repeat(4096))
     fs.rmSync(path.join(home, '.mnemon', 'documents', 'active', 'cred.md'))
     makeDb(path.join(hermesRoot, 'state.db'), ['hermes-two'])
     const second = await svc.runNow('scheduled', { settings })
@@ -168,8 +177,10 @@ try {
     assert.ok(!map.has('mnemon:mnemon:documents/active/cred.md'))
     assert.ok(second.newBytes < second.manifest.files.reduce((n, f) => n + f.size, 0), 'incremental should reuse unchanged chunks')
     const afterBytes = svc.getStatus(settings).objectBytes
+    const afterObjects = countObjectFiles()
     assert.ok(afterBytes > beforeBytes)
     assert.equal(afterBytes - beforeBytes, second.newBytes, 'incremental only adds its new objects; displayed totalBytes is restorable content total')
+    assert.equal(afterObjects - beforeObjects, second.newChunks, 'newChunks counts unique newly stored objects, not per-file duplicate chunk references')
     const old = JSON.parse(fs.readFileSync(path.join(backupDir, 'snapshots', firstId + '.json'), 'utf8'))
     assert.ok(old.files.some((f) => f.rel === 'documents/active/cred.md' && f.cat === 'mnemon'))
     assert.ok(old.files.some((f) => f.rel === 'skills/demo/SKILL.md' && f.cat === 'dsh'))

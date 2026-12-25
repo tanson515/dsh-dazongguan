@@ -2,6 +2,13 @@
 
 ## 未发版（2026-12-25）
 
+### 第五轮：备份 newChunks 唯一计数 + 旧备份文案修正（2026-12-25 23:49–23:52）
+
+- **问题**：上一轮新增的“新块数”`newChunks` 按每个文件相对其旧版本的新块引用累加，同一内容出现在多个文件或同轮重复出现会被重复计数；真实全量审计 `newChunks=16,448` 大于最终唯一对象数 `15,849`（还是第二次备份之后），证明口径错误。`newBytes` 由对象库不存在时才写入的 payload 长度累计，仍准确。旧备份兜底“旧记录未记录本次新增”也不严谨：旧 meta 摘要没存，但审计里有 `newBytes/newChunks`。
+- **唯一计数**：`lib/backup.js` 的 `storeObject` 增加 `created: true|false`（对象库已存在→false，新写→true）；`chunkToStore` 增加并返回 `newChunks`，仅 `created` 时 +1（同一对象本轮后续出现都走 exists→false）；`runNow` 的 SQLite、普通文件、读取重试分支全部改为累加 `ch.newChunks`，删掉按 `prevEntry.chunks`/文件旧版本过滤的重复计数逻辑。字段名不变，manifest/meta/summary/result/audit 的 `newChunks` 现在都是唯一新增对象块数；`newBytes`、`totalBytes`、`objectBytes` 口径不变。
+- **旧备份文案**：`backupSnapshotSizeLabel` 与 `client.js` 的 `bkSnapSizeLabel` 将缺失新字段的提示改为“可还原总计 X（旧备份摘要未保存本次新增细节）”（英文对应）；不修改/回填真实旧备份。
+- **测试**：`test/backup.mjs` 增量用例新增两个内容完全相同的文件，并计算 objects 唯一文件数增量，断言 `afterObjects - beforeObjects === second.newChunks`（旧实现会因两文件同块而多计）；旧文案断言更新；backup9、session-rollover6、engine51 全过，全量13套全绿、diff check0。未真实跑备份/还原、未动真实旧备份/凭据；热重载/只读核对后回填：已热重载（未重启DSH）并只读核对：真实旧备份显示“可还原总计 2.17GB/2.26GB（旧备份摘要未保存本次新增细节）”，未改真实备份；owner 仍 session-fd116b63…、ownerLifecycleVersion=1，无 activation/rotation/失败记录/巡检残留、无相关错误，备份上次成功、网关0.2.1正常。
+
 ### 第四轮：备份增量显示修正 + owner 状态边界收尾（2026-12-25 23:38–23:44）
 
 - **背景**：老板发现第二次“增量”显示比“全量”还大，怀疑又做了全量。只读核实：全量 `totalBytes=2,335,366,020`（2.17GB）/`newBytes=1,938,289,103`（1.81GB）；第二次增量 `totalBytes=2,425,114,758`（2.26GB）/`newBytes=519,776,567`（495.7MB）、`newChunks=1820`；`objectBytes=2,458,065,670` 正好等于两次 `newBytes` 之和，且 objects 目录占用 2,344MiB 与之相符——**块级增量真实生效，只新增约 496MB 对象**。根因是 meta/summary 只存累计可还原总计 `totalBytes`，`newBytes/newChunks` 只进审计，界面/工具把 `totalBytes` 直接贴在“全量/增量”后面。

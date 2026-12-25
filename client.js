@@ -119,7 +119,7 @@ window.__ModuleLoader__.load({
     function bkSnapSizeLabel(x) {
       const total = fmtBytes(x.totalBytes || 0)
       const hasNew = x && typeof x.newBytes === 'number' && Number.isFinite(x.newBytes)
-      if (!hasNew) return T(`可还原总计 ${total}（旧记录未记录本次新增）`, `Restorable total ${total} (legacy record did not store new bytes)`)
+      if (!hasNew) return T(`可还原总计 ${total}（旧备份摘要未保存本次新增细节）`, `Restorable total ${total} (legacy summary did not store new-byte details)`)
       const chunks = Number.isFinite(Number(x.newChunks)) ? T(`（${Number(x.newChunks)} 个新块）`, ` (${Number(x.newChunks)} new chunks)`) : ''
       return T(`本次新增 ${fmtBytes(x.newBytes)}${chunks}；可还原总计 ${total}`, `New ${fmtBytes(x.newBytes)}${chunks}; restorable total ${total}`)
     }
