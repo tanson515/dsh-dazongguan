@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict'
-import { inspectNightlyReconcile, beginNightlyReconcile, failNightlyReconcile, timeoutNightlyReconcile, finishNightlyReconcile, markNightlyReview, clearNightlyReview, requestNightlyReconcile, buildNightlyReconcilePrompt, NIGHTLY_DEADLINE_MS } from '../lib/nightly-reconcile.js'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { inspectNightlyReconcile, beginNightlyReconcile, failNightlyReconcile, timeoutNightlyReconcile, finishNightlyReconcile, markNightlyReview, clearNightlyReview, requestNightlyReconcile, buildNightlyReconcilePrompt, collectMissingTaskCandidates, pendingMissingReviews, decideMissingCandidate, writeRestoreReconcileMarker, peekRestoreReconcileMarker, markRestoreReconcileMarkerConsumed, restoreReconcileMarkerPath, NIGHTLY_DEADLINE_MS } from '../lib/nightly-reconcile.js'
+import { buildResumeReviewBlock } from '../lib/resume.js'
 
 let passed = 0
 async function ok(name, fn) {
@@ -9,11 +13,12 @@ async function ok(name, fn) {
 const at = (h, m = 0, d = 26) => new Date(2026, 11, d, h, m, 0, 0).getTime()
 
 function mem(tasks = []) {
-  const d = { state: {}, tasks: structuredClone(tasks), audit: [] }
+  const d = { state: {}, tasks: structuredClone(tasks), audit: [], ledger: { items: [] }, dossiers: {} }
   return {
     d,
     loadState: () => structuredClone(d.state), saveState(s) { d.state = structuredClone(s) },
     loadTasks: () => structuredClone(d.tasks),
+    loadLedger: () => structuredClone(d.ledger), loadDossiers: () => structuredClone(d.dossiers),
     patchTask(id, patch, opts = {}) { const t = d.tasks.find((x) => x.id === id); if (!t) return null; Object.assign(t, structuredClone(patch)); if (opts.touch === true) t.updatedAt = Number(opts.at) || Date.now(); return structuredClone(t) },
     appendAudit(e) { d.audit.push({ ts: Date.now(), ...e }) },
   }
@@ -83,6 +88,79 @@ await ok('N16 nightly prompt enumerates non-archived tasks/flags, requires real 
   assert.ok(txt.includes('旧台账摘要') && txt.includes('不能单独作为纠错证据') && txt.includes('你的对话记忆也不是证据'))
   assert.ok(txt.includes('mark_review') && txt.includes('clear_review') && txt.includes('不要改任务状态'))
   assert.ok(buildNightlyReconcilePrompt([], at(3)).includes('dazongguan_reconcile action=finish'))
+})
+
+await ok('N16 missing-board candidates come only from unlinked ledger/dossiers; ignore persists, need_boss stays visible, freshly updated evidence resurfaces', () => {
+  const tasks = [
+    { id: 'task-insight-a', insightId: 'wi:a', title: '已有任务', status: 'doing', updatedAt: 1 },
+    { id: 'task-arch', title: '已归档任务', status: 'done', archived: true, updatedAt: 1 },
+  ]
+  const ledger = { items: [
+    { id: 'wi:a', title: '已关联台账项', status: 'continue' },
+    { id: 'wi:lost', title: '丢失的台账任务', status: 'continue', summary: '旧摘要说在推进', nextSteps: ['补齐实测'], agents: ['opencode'], recentAt: 1000 },
+  ] }
+  const dossiers = {
+    'task-insight-a': { title: '已有任务', updatedAt: 1 },
+    'task-insight-lost': { taskId: 'task-insight-lost', title: '丢失的台账任务', changes: '档案说本地还在做', updatedAt: 2000 },
+    'task-insight-only': { title: '只有档案的漏项', nextNode: '问老板是否恢复', updatedAt: 3000 },
+    'task-arch': { title: '已归档任务', updatedAt: 1 },
+  }
+  let cs = collectMissingTaskCandidates(tasks, ledger, dossiers, {})
+  assert.deepEqual(cs.map((c) => c.candidateId).sort(), ['task-insight-lost', 'task-insight-only'])
+  const lost = cs.find((c) => c.candidateId === 'task-insight-lost')
+  assert.equal(lost.sources, 'ledger+dossier'); assert.equal(lost.stamp, 2000); assert.ok(lost.summary.includes('旧摘要'))
+  const prompt = buildNightlyReconcilePrompt(tasks, at(3), { missingCandidates: cs })
+  assert.ok(prompt.includes('疑似看板漏项') && prompt.includes('candidateId=task-insight-lost') && prompt.includes('candidateId=task-insight-only'))
+  assert.ok(prompt.includes('只是台账/档案里的线索，不是事实') && prompt.includes('不得只凭旧台账/档案文字直接新建') && prompt.includes('missing_added') && prompt.includes('missing_ignore') && prompt.includes('missing_review'))
+  const normal = buildNightlyReconcilePrompt(tasks, at(3))
+  assert.ok(normal.includes('没有发现「有登记但看板无对应任务」'))
+
+  const s = mem(tasks); s.d.ledger = structuredClone(ledger); s.d.dossiers = structuredClone(dossiers)
+  assert.equal(decideMissingCandidate(s, 'task-insight-lost', 'need_boss', '').ok, false)
+  assert.equal(decideMissingCandidate(s, 'task-insight-only', 'need_boss', '档案有，但看板无；要老板定是否恢复').ok, true)
+  let pending = pendingMissingReviews(s.loadTasks(), s.loadLedger(), s.loadDossiers(), s.loadState().reconcileMissing)
+  assert.equal(pending.length, 1); assert.ok(pending[0].reviewNote.includes('要老板定'))
+  const rb = buildResumeReviewBlock(s.loadTasks(), at(3), pending)
+  assert.equal(rb.missingReviewFlagged, 1); assert.equal(rb.hasWork, true)
+  assert.ok(rb.text.includes('疑似看板漏项') && rb.text.includes('candidateId=task-insight-only') && rb.text.includes('要老板定') && rb.text.includes('线索不是事实'))
+  assert.ok(buildNightlyReconcilePrompt(s.loadTasks(), at(3), { missingCandidates: collectMissingTaskCandidates(s.loadTasks(), s.loadLedger(), s.loadDossiers(), s.loadState().reconcileMissing) }).includes('上次待核对'))
+  assert.equal(decideMissingCandidate(s, 'task-insight-only', 'ignore', '已被现有两条关注任务覆盖').ok, true)
+  cs = collectMissingTaskCandidates(s.loadTasks(), s.loadLedger(), s.loadDossiers(), s.loadState().reconcileMissing)
+  assert.ok(!cs.some((c) => c.candidateId === 'task-insight-only'), 'ignored unchanged candidate suppressed')
+  pending = pendingMissingReviews(s.loadTasks(), s.loadLedger(), s.loadDossiers(), s.loadState().reconcileMissing)
+  assert.ok(!pending.some((c) => c.candidateId === 'task-insight-only'))
+  assert.equal(decideMissingCandidate(s, 'no-such', 'ignore', 'x').ok, false)
+  s.d.dossiers['task-insight-only'].updatedAt = 4000
+  cs = collectMissingTaskCandidates(s.loadTasks(), s.loadLedger(), s.loadDossiers(), s.loadState().reconcileMissing)
+  assert.ok(cs.some((c) => c.candidateId === 'task-insight-only'), 'new dossier activity brings an ignored candidate back')
+  s.d.tasks.push({ id: 'task-insight-lost', status: 'doing', title: '已核实补回' })
+  pending = pendingMissingReviews(s.loadTasks(), s.loadLedger(), s.loadDossiers(), s.loadState().reconcileMissing)
+  assert.ok(!pending.some((c) => c.candidateId === 'task-insight-lost') && !pending.some((c) => c.candidateId === 'task-insight-only'))
+  assert.equal(decideMissingCandidate(s, 'task-insight-lost', 'added', '已补建 task-insight-lost，依据是三条生效日程和今日实际交付').ok, true, 'missing_added can still be recorded after the task exists to close the lead honestly')
+  assert.equal(s.loadState().reconcileMissing['task-insight-lost'].decision, 'added')
+  assert.equal(decideMissingCandidate(s, 'task-insight-lost', 'added', '').ok, false)
+  s.d.tasks = s.d.tasks.filter((t) => t.id !== 'task-insight-lost')
+  cs = collectMissingTaskCandidates(s.loadTasks(), s.loadLedger(), s.loadDossiers(), s.loadState().reconcileMissing)
+  assert.ok(cs.some((c) => c.candidateId === 'task-insight-lost'), 'an added lead resurfaces if that recovered task is later lost again; unlike ignore it is not permanently suppressed')
+})
+
+await ok('N16 restore marker is written atomically enough for worker→restart handoff, ignores consumed marker and a new restore re-arms it', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dzg-n16-restore-'))
+  try {
+    assert.equal(peekRestoreReconcileMarker(root), null)
+    const p = writeRestoreReconcileMarker(root, { jobId: 'job-1', snapshotId: 'snap-1', categories: ['dazongguan', 'hermes'], restoredFiles: 42 }, 123)
+    assert.equal(p, restoreReconcileMarkerPath(root)); assert.ok(p.startsWith(root))
+    let m = peekRestoreReconcileMarker(root)
+    assert.equal(m.jobId, 'job-1'); assert.equal(m.restoredFiles, 42); assert.equal(m.createdAt, 123); assert.equal(m.consumedAt, undefined)
+    markRestoreReconcileMarkerConsumed(root, 456, { consumedBy: 'nightly-reconcile' })
+    m = peekRestoreReconcileMarker(root)
+    assert.equal(m.consumedAt, 456); assert.equal(m.consumedBy, 'nightly-reconcile')
+    writeRestoreReconcileMarker(root, { jobId: 'job-2', snapshotId: 'snap-2', categories: ['dsh'], restoredFiles: 7 }, 789)
+    m = peekRestoreReconcileMarker(root)
+    assert.equal(m.jobId, 'job-2'); assert.equal(m.consumedAt, undefined, 'later restore must request a fresh inventory')
+  } finally {
+    if (root.startsWith(os.tmpdir()) && path.basename(root).startsWith('dzg-n16-restore-')) fs.rmSync(root, { recursive: true, force: true })
+  }
 })
 
 console.log(`\n${passed} nightly reconcile checks passed`)

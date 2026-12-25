@@ -7,7 +7,7 @@ import path from 'node:path'
 import { createStore, localDateString } from '../lib/store.js'
 import { createEngine, batchNewResults } from '../lib/engine.js'
 import { createLlm } from '../lib/llm.js'
-import { finishNightlyReconcile, requestNightlyReconcile } from '../lib/nightly-reconcile.js'
+import { finishNightlyReconcile, requestNightlyReconcile, writeRestoreReconcileMarker, peekRestoreReconcileMarker } from '../lib/nightly-reconcile.js'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-engine-'))
 const store = createStore(dir)
@@ -921,6 +921,8 @@ await ok('N16 nightly reconcile freeze: 03:00 starts once, blocks backup/E2 duri
   const prevState = store.loadState()
   const prevTasks = store.loadTasks()
   const prevTriggers = store.loadTriggers()
+  const prevLedger = store.loadLedger()
+  const prevDossiers = store.loadDossiers()
   const origNow = Date.now
   const backupCalls = []
   const backup = { kick(settings, now, opts) { backupCalls.push({ now, reason: opts?.reason }); return { started: false } } }
@@ -929,6 +931,8 @@ await ok('N16 nightly reconcile freeze: 03:00 starts once, blocks backup/E2 duri
     store.saveTriggers(prevTriggers.map((t) => ({ ...t, enabled: false })))
     store.saveSettings({ ...prevSettings, enabled: true, onboardingDone: true, onboardingStage: 'ready', channels: { ...prevSettings.channels, sessionId: 'session-bound' } })
     store.saveTasks([{ id: 'task-n16-night', title: '夜间盘点样例任务', status: 'doing', agent: 'opencode', nextStep: '继续做', updatedAt: 1 }])
+    store.saveLedger({ ...prevLedger, items: [...(prevLedger.items || []), { id: 'wi:n16-orphan', title: '疑似漏项：旧台账有、看板无', status: 'continue', summary: '需要回原会话核实', recentAt: 222 }] })
+    store.saveDossiers({ ...prevDossiers, 'task-insight-n16-orphan': { title: '疑似漏项：旧台账有、看板无', taskId: 'task-insight-n16-orphan', changes: '档案也在', updatedAt: 333 } })
     const cleanState = { ...prevState }; delete cleanState.nightlyReconcile; store.saveState(cleanState)
     const fixed = new Date(2026, 11, 26, 3, 0, 0).getTime()
     Date.now = () => fixed
@@ -938,6 +942,7 @@ await ok('N16 nightly reconcile freeze: 03:00 starts once, blocks backup/E2 duri
     assert.equal(calls.prompt.length, before + 1)
     const prompt = calls.prompt[before].content[0].text
     assert.ok(prompt.includes('[大总管 · 每晚任务状态盘点]') && prompt.includes('id=task-n16-night') && prompt.includes('dazongguan_reconcile action=finish'))
+    assert.ok(prompt.includes('疑似看板漏项') && prompt.includes('candidateId=task-insight-n16-orphan') && prompt.includes('missing_ignore'), 'nightly prompt includes unlinked ledger/dossier candidate as a lead only')
     assert.equal(store.loadState().nightlyReconcile.status, 'running'); assert.equal(store.loadState().nightlyReconcile.date, '2026-12-26')
     assert.equal(backupCalls.length, 0, '03:00 backup must not overlap the inventory')
     const r2 = await eng.tick()
@@ -962,9 +967,21 @@ await ok('N16 nightly reconcile freeze: 03:00 starts once, blocks backup/E2 duri
     assert.equal(calls.prompt.length, before + 2)
     assert.equal(store.loadState().nightlyReconcile.manual, true)
     assert.equal(backupCalls.length, 1, 'manual midday run also freezes backup while active')
+    // 还原 worker 留标记：重启后无需手动/等到03点，下一 ready tick 立即请求同一盘点并消费标记。
+    assert.equal(finishNightlyReconcile(store, '手动轮完成', fixed + 7 * 60000 + 500).ok, true)
+    writeRestoreReconcileMarker(store.dataDir, { jobId: 'job-n16', snapshotId: 'snap-n16', categories: ['dazongguan'], restoredFiles: 9 }, fixed + 8 * 60000)
+    Date.now = () => fixed + 8 * 60000 + 1000
+    const r5 = await eng.tick()
+    assert.equal(r5.skipped, 'nightly-reconcile-started')
+    assert.equal(calls.prompt.length, before + 3)
+    assert.equal(store.loadState().nightlyReconcile.status, 'running')
+    assert.equal(store.loadState().nightlyReconcile.requestedBy, 'backup_restore')
+    assert.equal(store.loadState().nightlyReconcile.manual, false)
+    assert.ok(peekRestoreReconcileMarker(store.dataDir).consumedAt > 0, 'restore marker consumed once after the request starts')
+    assert.ok(store.loadAudit(20).some((a) => a.type === 'nightly_reconcile_requested_from_restore' && a.jobId === 'job-n16'))
   } finally {
     Date.now = origNow
-    store.saveTasks(prevTasks); store.saveState(prevState); store.saveSettings(prevSettings); store.saveTriggers(prevTriggers)
+    store.saveTasks(prevTasks); store.saveState(prevState); store.saveSettings(prevSettings); store.saveTriggers(prevTriggers); store.saveLedger(prevLedger); store.saveDossiers(prevDossiers)
   }
 })
 

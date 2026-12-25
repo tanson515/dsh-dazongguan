@@ -211,6 +211,10 @@ try {
     assert.equal(res.ok, true, JSON.stringify(res))
     assert.deepEqual(hooksCalled, ['stop', 'start'])
     assert.ok(res.safetySnapshotId)
+    const reconcileMarker = path.join(dataDir, 'reconcile-after-restore.json')
+    assert.ok(fs.existsSync(reconcileMarker), 'successful restore writes one-shot reconcile-after-restore marker')
+    const markerAfterOk = JSON.parse(fs.readFileSync(reconcileMarker, 'utf8'))
+    assert.equal(markerAfterOk.jobId, job.jobId); assert.equal(markerAfterOk.snapshotId, firstId); assert.equal(markerAfterOk.consumedAt, undefined)
     assert.equal(fs.readFileSync(path.join(home, '.mnemon', 'documents', 'active', 'cred.md'), 'utf8'), 'mnemon-secret')
     assert.ok(fs.existsSync(path.join(backupDir, 'restore-result.json')))
     assert.equal(svc.getStatus(settings).snapshots.length >= 3, true)
@@ -230,6 +234,7 @@ try {
     const saved = JSON.parse(fs.readFileSync(path.join(backupDir, 'restore-result.json'), 'utf8'))
     assert.equal(saved.ok, false)
     assert.equal(saved.rollback.ok, true)
+    assert.equal(JSON.parse(fs.readFileSync(reconcileMarker, 'utf8')).jobId, job.jobId, 'failed restore must not overwrite the marker from last successful restore')
   })
 
   await ok('schedule: first launch is due, next run waits until configured daily time after latest success', async () => {
