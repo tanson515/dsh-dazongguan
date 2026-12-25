@@ -73,6 +73,12 @@ window.__ModuleLoader__.load({
       const d = new Date(ms); const p = (n) => String(n).padStart(2, '0')
       return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
     }
+    function fmtBytes(n) {
+      const x = Number(n) || 0
+      if (x < 1024 ** 2) return (x / 1024).toFixed(1) + ' KB'
+      if (x < 1024 ** 3) return (x / 1024 ** 2).toFixed(1) + ' MB'
+      return (x / 1024 ** 3).toFixed(2) + ' GB'
+    }
     function parseStartMs(s) {
       const m = String(s || '').match(/(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[ T](\d{1,2}):(\d{2}))?/)
       if (!m) return 0
@@ -121,6 +127,8 @@ window.__ModuleLoader__.load({
       const [audit, setAudit] = useState(null)
       const [taskFold, setTaskFold] = useState({})
       const [watchEdit, setWatchEdit] = useState(null)
+      const [backupSnap, setBackupSnap] = useState('')
+      const [backupCats, setBackupCats] = useState(null)
 
       const getConn = () => { try { return ctxRef.get('connection') } catch { return undefined } }
       const rpc = async (endpoint, payload) => {
@@ -140,6 +148,7 @@ window.__ModuleLoader__.load({
         tasksStallDays: (s.tasks && s.tasks.stallDays) || 3,
         discoveryEnabled: !s.discovery || s.discovery.enabled !== false, discoveryHours: (s.discovery && s.discovery.hours) || 24,
         discoveryMode: (s.discovery && s.discovery.mode) || 'ask',
+        backupEnabled: !!(s.backup && s.backup.enabled === true), backupDir: (s.backup && s.backup.dir) || '', backupDailyAt: (s.backup && s.backup.dailyAt) || '03:00',
       })
       const applyData = (v) => {
         setData(v)
@@ -158,11 +167,12 @@ window.__ModuleLoader__.load({
       useEffect(() => { void load() }, [load])
       const stageNow = data ? onboardingStageOfClient(data.settings) : 'welcome'
       const jobStatus = data && data.ledger && data.ledger.job ? data.ledger.job.status : ''
+      const backupRunning = !!(data && data.backup && data.backup.running)
       useEffect(() => {
-        if (jobStatus !== 'running' && stageNow !== 'learning') return undefined
-        const t = setInterval(() => { void load() }, 3000)
+        if (jobStatus !== 'running' && stageNow !== 'learning' && !backupRunning) return undefined
+        const t = setInterval(() => { void load() }, backupRunning ? 2000 : 3000)
         return () => clearInterval(t)
-      }, [jobStatus, stageNow, load])
+      }, [jobStatus, stageNow, backupRunning, load])
       const loadAudit = async () => { setNotice(''); try { const a = await rpc('audit.list', { limit: 80 }); setAudit(a.items) } catch (e) { setAudit(null); setNotice(String(e && e.message ? e.message : e)) } }
       useEffect(() => { if (tab === 'logs' && !audit) { void loadAudit() } }, [tab])
 
@@ -218,6 +228,25 @@ window.__ModuleLoader__.load({
         try { await rpc('suggestions.resume'); await load(); setNotice(T('已恢复主动建议', 'Proactive suggestions resumed')) }
         catch (e) { setNotice(String(e && e.message ? e.message : e)) } finally { setBusy(false) }
       }
+      const runBackupNow = async () => {
+        setBusy(true); setNotice('')
+        try {
+          const b = await rpc('backup.run')
+          setData((prev) => prev ? { ...prev, backup: b } : prev)
+          setNotice(T('已开始备份：可以在下面看进度，完成后会自动刷新。', 'Backup started; progress is shown below.'))
+        } catch (e) { setNotice(String(e && e.message ? e.message : e)) } finally { setBusy(false) }
+      }
+      const restoreBackup = async (snapshotId, categories, snapshot) => {
+        if (!snapshotId || !categories.length) { setNotice(T('请选择备份时间点和至少一个类别', 'Pick a backup point and at least one category')); return }
+        let ok = true
+        try { ok = window.confirm(`确认把所选类别还原到 ${fmtTime(snapshot && snapshot.createdAt)} 的备份？\n\n会先自动备份当前数据，再结束 DSH、写回备份并重启。当前会话会中断；写回失败会自动回滚。`) } catch { ok = true }
+        if (!ok) return
+        setBusy(true); setNotice(T('已安排还原：正在启动独立还原助手……', 'Restore scheduled; starting the independent helper…'))
+        try {
+          await rpc('backup.restore', { snapshotId, categories })
+          setNotice(T('正在还原并重启 DSH，请稍等片刻；完成后回来自动看到结果。', 'Restoring and restarting DSH; this window will reconnect shortly.'))
+        } catch (e) { setBusy(false); setNotice(String(e && e.message ? e.message : e)) }
+      }
 
       const save = async () => {
         if (!form) return
@@ -230,10 +259,11 @@ window.__ModuleLoader__.load({
             sync: { enabled: !!form.syncEnabled, url: form.syncUrl || '', user: form.syncUser || '', intervalMinutes: Number(form.syncInterval) || 5 },
             tasks: { stallDays: Math.min(30, Math.max(1, Number(form.tasksStallDays) || 3)) },
             discovery: { enabled: !!form.discoveryEnabled, hours: Number(form.discoveryHours) || 24, mode: form.discoveryMode || 'ask' },
+            backup: { enabled: !!form.backupEnabled, dir: form.backupDir || '', dailyAt: form.backupDailyAt || '03:00' },
           }
           if (form.syncToken) patch.sync.token = form.syncToken
           const v = await rpc('settings.save', { patch })
-          setData((prev) => prev ? { ...prev, settings: v.settings } : prev)
+          setData((prev) => prev ? { ...prev, settings: v.settings, backup: v.backup || prev.backup } : prev)
           setForm(formFromSettings(v.settings))
           setNotice(T('设置已保存', 'Settings saved'))
         } catch (e) { setNotice(String(e && e.message ? e.message : e)) } finally { setBusy(false) }
@@ -583,6 +613,22 @@ window.__ModuleLoader__.load({
       const sgState = data.suggestions || {}
       const sgRecent = [...(sgState.items || [])].reverse().slice(0, 6)
       const sgPaused = Number(sgState.pausedUntil || 0) > Date.now()
+      const bk = data.backup || {}
+      const bkSnaps = Array.isArray(bk.snapshots) ? bk.snapshots : []
+      const bkCats = Array.isArray(bk.categories) ? bk.categories : []
+      const bkSelSnap = bkSnaps.some((x) => x.id === backupSnap) ? backupSnap : (bkSnaps[0] ? bkSnaps[0].id : '')
+      const bkSelectedSnapshot = bkSnaps.find((x) => x.id === bkSelSnap) || null
+      const bkSelCats = bkCats.filter((c) => !backupCats || backupCats[c.id] !== false).map((c) => c.id)
+      const bkProg = bk.progress || {}
+      const bkPct = bkProg.totalBytes ? Math.min(99, Math.round((Number(bkProg.bytesDone) || 0) / bkProg.totalBytes * 100)) : 0
+      const bkStatusText = bk.running && bk.progress
+        ? T(`正在备份：${bkProg.phase || '处理中'}，已处理 ${bkProg.done || 0}/${bkProg.totalFiles || 0} 个文件（${bkPct}%，${fmtBytes(bkProg.bytesDone || 0)} / ${fmtBytes(bkProg.totalBytes || 0)}）`, `Backing up: ${bkProg.done || 0}/${bkProg.totalFiles || 0} files (${bkPct}%)`)
+        : bk.lastAttemptAt
+          ? T(`上次备份 ${fmtTime(bk.lastAttemptAt)}：${bk.lastAttemptOk ? '成功' : '失败'}${bk.lastError ? '（' + bk.lastError + '）' : ''}`, `Last backup ${fmtTime(bk.lastAttemptAt)}: ${bk.lastAttemptOk ? 'ok' : 'failed'}`)
+          : T('还没有备份过（开关默认关闭）', 'No backup yet (off by default)')
+      const bkRestoreText = bk.lastRestore
+        ? T(`上次还原 ${fmtTime(bk.lastRestore.finishedAt || bk.lastRestore.startedAt)}：${bk.lastRestore.ok ? '成功' : '失败'}${bk.lastRestore.restart && bk.lastRestore.restart.ok === false ? '（自动重启失败：' + bk.lastRestore.restart.error + '）' : ''}${bk.lastRestore.error ? '（' + bk.lastRestore.error + '）' : ''}${bk.lastRestore.rollback ? (bk.lastRestore.rollback.ok ? '；已回滚到还原前' : '；回滚失败，请查看备份日志') : ''}`, `Last restore: ${bk.lastRestore.ok ? 'ok' : 'failed'}`)
+        : ''
       const settingsTab = form ? h('div', null,
         h('div', { style: S.card },
           h('div', { style: S.h2 }, T('大总管', 'Dazongguan')),
@@ -634,6 +680,33 @@ window.__ModuleLoader__.load({
             field(T('新建会话工作目录', 'New session cwd'), input(form.newSessionCwd, (v) => set('newSessionCwd', v), { placeholder: 'D:\\DSH Workspace' })),
             field(T('Windows 通知弹窗', 'Windows toast notifications'), h('input', { type: 'checkbox', checked: form.windowsToast !== false, onChange: (e) => set('windowsToast', e.target.checked) }))),
           h('div', { style: { ...S.hint, marginTop: 4 } }, T('大总管的汇报、提醒、任务调研都投递到它的专属会话；会话不存在时会在首次引导完成时自动新建。', 'Reports, reminders and task-research requests go to its owner session.'))),
+        h('div', { style: S.card },
+          h('div', { style: S.h2 }, T('Agent 数据备份', 'Agent data backup')),
+          h('label', { style: { ...S.row, gap: 6, cursor: 'pointer' } },
+            h('input', { type: 'checkbox', checked: !!form.backupEnabled, onChange: (e) => set('backupEnabled', e.target.checked) }),
+            h('span', null, T('启用 Agent 数据备份（默认关闭）', 'Enable Agent data backup (off by default)'))),
+          h('div', { style: S.grid },
+            field(T('备份存放目录', 'Backup folder'), input(form.backupDir, (v) => set('backupDir', v), { placeholder: 'D:\\DSH Workspace\\dsh-dazongguan-backups' })),
+            field(T('每天几点做增量', 'Daily incremental time'), input(form.backupDailyAt, (v) => set('backupDailyAt', v), { type: 'time' }))),
+          h('div', { style: { ...S.hint, marginTop: 4 } }, T('默认关闭；打开并保存后立即做首次全量，之后每天在设定时间做增量（错过则下次运行时补做）。范围=核心用户数据：配置、凭证、会话、记忆、任务/档案、技能、数据库与 Hermes 状态等；排除可重装的运行时、依赖、工具包、临时缓存和日志。凭证只放在本地备份目录并限制为当前 Windows 用户可读，不会写进日志或会话。旧备份永不自动删除，只提示占用/磁盘不足。', 'Off by default. Turning it on saves an initial full backup, then a daily incremental backup. Core user data only; reinstallable runtimes/caches are excluded. Credentials stay in the owner-only backup folder and are never logged. Old backups are never deleted automatically.')),
+          h('div', { style: { ...S.row, marginTop: 6 } },
+            h('span', { style: S.badge }, bk.running ? T('备份中', 'Running') : (bk.enabled ? T('已开启', 'On') : T('默认关闭', 'Off'))),
+            h('span', { style: S.hint }, bkStatusText),
+            bk.enabled && !bk.running ? h('span', { style: S.hint }, bk.due ? T('已到点，马上执行', 'Due now') : (bk.nextDueAt ? T(`下次自动：${fmtTime(bk.nextDueAt)}`, `Next: ${fmtTime(bk.nextDueAt)}`) : '')) : null),
+          h('div', { style: { ...S.hint, marginTop: 2 } }, `已用备份空间约 ${fmtBytes(bk.objectBytes || 0)} · ${bk.totalSnapshots || 0} 个备份时间点；旧备份永不自动删` + (bkRestoreText ? ` · ${bkRestoreText}` : '')),
+          h('div', { style: { ...S.row, marginTop: 6 } },
+            h('button', { type: 'button', style: S.btnGhost, disabled: busy || bk.running || !bk.enabled, onClick: () => { void runBackupNow() } }, bk.running ? T('正在备份…', 'Backing up…') : T('立即备份', 'Back up now')),
+            h('span', { style: S.hint }, T('首次全量、之后只存变化；改开关/目录/时间请点页面最下方「保存设置」。', 'First run is full, later runs are incremental. Save settings at the bottom after editing.'))),
+          bkSnaps.length ? h('div', { style: { borderTop: '1px solid var(--dsw-alias-border-l2)', marginTop: 8, paddingTop: 6 } },
+            h('div', { style: { ...S.hint, marginBottom: 4 } }, T('一键还原（按类别勾选）：选一个备份时间点和要恢复的类别。会先自动备份现网数据，再结束 DSH、写回并自动重启 DSH；失败自动回滚到还原前。仅桌面版可用，当前会话会中断。', 'Restore by category: pick a backup point and categories. Current data is backed up first, then DSH is stopped, restored and restarted automatically.')),
+            h('div', { style: S.grid },
+              field(T('备份时间点', 'Backup point'), h('select', { style: S.input, value: bkSelSnap, onChange: (e) => setBackupSnap(e.target.value) },
+                bkSnaps.map((x) => h('option', { key: x.id, value: x.id }, `${fmtTime(x.createdAt)} · ${x.type === 'full' ? T('全量', 'Full') : T('增量', 'Incremental')} · ${x.fileCount} 个文件 · ${fmtBytes(x.totalBytes)}`)))),
+              h('div', { style: { display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', paddingBottom: 4 } },
+                bkCats.map((c) => h('label', { key: c.id, style: { display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, cursor: 'pointer' } },
+                  h('input', { type: 'checkbox', checked: !backupCats || backupCats[c.id] !== false, onChange: () => setBackupCats((prev) => { const cur = prev || {}; return { ...cur, [c.id]: cur[c.id] === false ? true : false } }) }),
+                  c.label || c.id))),
+              h('button', { type: 'button', style: { ...S.btnGhost, borderColor: '#d9534f', color: '#d9534f' }, disabled: busy || !bkSelSnap || !bkSelCats.length, onClick: () => { void restoreBackup(bkSelSnap, bkSelCats, bkSelectedSnapshot) } }, T('还原所选类别并重启 DSH', 'Restore selected & restart DSH')))) : h('div', { style: { ...S.hint, marginTop: 6 } }, T('完成至少一次备份后，这里会出现可勾选类别的还原入口。', 'After the first backup, restore options appear here.'))),
         h('details', { style: S.card }, h('summary', { style: { ...S.h2, cursor: 'pointer' } }, T('高级（可选）', 'Advanced')),
           h('div', { style: { ...S.h2, marginTop: 8 } }, T('跨设备同步（可选）', 'Cross-device sync')),
           h('div', { style: S.grid },

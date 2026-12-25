@@ -37,6 +37,7 @@ function overview(onboardingDone = false, onboardingStage) {
       onboardingDone, onboardingStage: stage, analysisRange: '7d', tasks: { stallDays: 5 },
       sync: { enabled: false, url: '', token: '', user: '', intervalMinutes: 5 },
       discovery: { enabled: true, hours: 24, mode: 'ask' },
+      backup: { enabled: onboardingDone, dir: 'D:\\DSH Workspace\\dsh-dazongguan-backups', dailyAt: '03:00' },
     },
     state: { lastRunAt: Date.now(), lastRunSummary: '已唤醒大总管（心跳巡检）', llmTokensToday: 10, triggerLastRun: { E2: Date.now() } },
     events: [],
@@ -72,6 +73,9 @@ function overview(onboardingDone = false, onboardingStage) {
       { id: 'sg:render-1', title: '给联机 devtunnel 做存活复核', why: '最近没有看到验证记录', evidence: '任务下一步', status: 'offered', createdAt: Date.now() - 60000, offeredAt: Date.now() - 30000, notifiedAt: Date.now() - 30000 },
       { id: 'sg:render-2', title: '补一条自动采纳任务', why: '示例', evidence: '测试', status: 'accepted', auto: true, createdAt: Date.now() - 120000, autoAt: Date.now() - 100000 },
     ] },
+    backup: { enabled: onboardingDone, dir: 'D:\\DSH Workspace\\dsh-dazongguan-backups', dailyAt: '03:00', categories: [
+      { id: 'dazongguan', label: '大总管数据' }, { id: 'dsh', label: 'DSH 数据' }, { id: 'opencode', label: 'opencode 数据' }, { id: 'hermes', label: 'Hermes 数据' }, { id: 'mnemon', label: 'Mnemon 数据' },
+    ], snapshots: onboardingDone ? [{ id: '20261225T070000000Z', createdAt: Date.now() - 3600000, type: 'full', fileCount: 42, totalBytes: 1024 * 1024 }] : [], totalSnapshots: onboardingDone ? 1 : 0, objectBytes: 524288, running: false, progress: null, lastAttemptAt: onboardingDone ? Date.now() - 3500000 : 0, lastAttemptOk: true, lastError: '', nextDueAt: Date.now() + 86400000, due: false, lastRestore: null, autoRestartSupported: true },
   }
 }
 
@@ -239,6 +243,12 @@ assert.ok(text.includes('大总管会话 Session ID'), 'session card rendered')
 assert.ok(text.includes('Windows 通知弹窗'), 'active Windows toast setting surfaced in the panel')
 assert.ok(text.includes('跨设备同步'), 'sync card rendered (advanced)')
 assert.ok(text.includes('保存设置'), 'save button rendered')
+assert.ok(text.includes('Agent 数据备份') && text.includes('启用 Agent 数据备份（默认关闭）'), 'backup card and default-off switch rendered')
+assert.ok(text.includes('备份存放目录') && text.includes('每天几点做增量'), 'backup folder and daily time fields rendered')
+assert.ok(text.includes('旧备份永不自动删') && text.includes('当前 Windows 用户可读'), 'owner-only credential + never-delete hints rendered')
+assert.ok(text.includes('立即备份'), 'manual backup button rendered')
+assert.ok(text.includes('一键还原（按类别勾选）') && text.includes('还原所选类别并重启 DSH'), 'category restore controls rendered')
+assert.ok(text.includes('大总管数据') && text.includes('DSH 数据') && text.includes('opencode 数据') && text.includes('Hermes 数据') && text.includes('Mnemon 数据'), 'all five restore categories rendered')
 assert.ok(!text.includes('巡检节律'), 'legacy rhythm card removed')
 assert.ok(!text.includes('A4 工具动作'), 'legacy A4 action removed')
 console.log('render ok (settings):', text.slice(0, 90).replace(/\s+/g, ' '))

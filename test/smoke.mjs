@@ -28,6 +28,9 @@ ok('defaults match PRD (Q9/Q30)', () => {
   assert.equal(s.tasks.stallDays, 3)
   assert.equal(s.onboardingStage, 'welcome')
   assert.equal(s.onboardingDone, false)
+  assert.equal(s.backup.enabled, false)
+  assert.equal(s.backup.dailyAt, '03:00')
+  assert.ok(pathIsAbsolute(s.backup.dir))
 })
 
 ok('settings sanitize + defaults (legacy keys dropped)', () => {
@@ -45,7 +48,13 @@ ok('settings sanitize + defaults (legacy keys dropped)', () => {
   assert.equal(s.onboardingStage, 'welcome')
   assert.equal(sanitizeSettings({ onboardingDone: true }).onboardingStage, 'ready', 'old installs are treated as ready')
   assert.equal(sanitizeSettings({ onboardingDone: true, onboardingStage: 'learning' }).onboardingStage, 'learning')
+  const bk = sanitizeSettings({ backup: { enabled: true, dir: 'relative-dir', dailyAt: '99:99' } }).backup
+  assert.equal(bk.enabled, true)
+  assert.equal(bk.dailyAt, '03:00')
+  assert.ok(pathIsAbsolute(bk.dir))
 })
+
+function pathIsAbsolute(p) { return /^[A-Za-z]:[\\/]/.test(String(p || '')) || String(p || '').startsWith('/') }
 
 ok('default triggers v3: E2 patrol, E5 insight, E6/E7/E9 task (E1 removed)', () => {
   const t = defaultTriggers()

@@ -22,6 +22,8 @@
 | 派活（agent-mesh） | `dazongguan_dispatch`：`agents` 看分工、忙闲、**任务归口（原 agent + 原会话候选）**与派活规则；`send` 派给 opencode/hermes/dsh（带 `session` 续接原会话）；`status`/`tasks`/`sessions` 查进度与会话（sessions 列表仅 opencode 支持）。依赖 `@tanson515/agent-mesh@^0.2.1` **随包附带**：未单独启用时自动加载并启动网关，单独启用时沿用那一份 |
 | 关注/建议工具 | `dazongguan_watch`（list/add/update/remove/record 关注项与回写查看结果）、`dazongguan_suggestions`（list/respond 老板同意或拒绝主动建议）；`dazongguan_prefs` 可改 `discoveryEnabled/discoveryHours/discoveryMode（ask/research/do）` |
 | 用户习惯 | 从会话提炼的长期习惯（分工、流程、身份安排、工作内容），常驻注入「大总管」会话；洞察页按 1/2/3 编号列清每条是什么、类别、依据与置信度 |
+| Agent 数据备份 + 按类别还原（N12） | 设置页独立开关**默认关闭**；打开并保存后立即做首次全量，之后每天在设定时间（默认约 03:00）做增量，错过后 DSH 下次运行补做。只备不可再生的核心数据，排除可重装运行时/依赖/工具包/缓存/日志；备份放在可配置目录（默认 `D:\DSH Workspace\dsh-dazongguan-backups`）。增量按 1MiB 内容块去重，SQLite 用 `VACUUM INTO` 做一致快照；旧备份**永不自动删除**，只显示总占用/空间不足。凭证随备份保存，目录 ACL 仅当前 Windows 用户可读；内容不写日志/会话、不上传、不调用 LLM。可按「大总管数据 / DSH / opencode / Hermes / Mnemon」勾选**一键还原**：先自动做现网安全备份，再由独立助手结束 DSH 进程树、写回校验并重启；失败自动回滚。仅桌面版支持自动重启 |
+| 备份工具 | `dazongguan_backup`：`status` 看开关/上次结果/占用/下次时间，`list` 列备份时间点，`run` 立即做一次（首次全量、之后增量；开关没开不执行）；一键还原只在设置页确认，工具不自动触发 |
 
 ## 派活铁律（最高优先）
 
@@ -36,16 +38,33 @@
 - 缺网关时（例如随包文件加载失败或单独安装的版本没启动），大总管仍能正常巡检和工作；`dazongguan_dispatch action=agents` 只显示大总管内部记的静态分工/任务归口，并明确提示未连上网关；`send`、`tasks`、`sessions`、`status` 会返回「agent-mesh 网关不可用（…）：大总管已随包依赖 `@tanson515/agent-mesh@0.2.1+`，但网关没有启动；请检查插件管理器，或单独安装并启用它后重试。原始错误：…」，不会假装派活成功。
 - 不要另起旧的外部 `gateway` 占用 4317；否则 DSH 插件无法通过 IPC 续接桌面会话。可派活的助手本身还需在 agent-mesh 配置里登记（opencode 需启动其 HTTP 服务；Hermes/Codex 走各自 CLI 登录态）。
 
+## Agent 数据备份与一键还原（N12）
+
+- **范围（核心用户数据）**：所有类别分别是「大总管数据 / DSH / opencode / Hermes / Mnemon」。
+  - 大总管：`%DSH_HOME%\dazongguan\`（设置、触发、任务、档案、习惯、关注、建议、审计等）。
+  - DSH：`%DSH_HOME%` 下会话、附件、存储、技能、agent-mesh 配置/数据、配置与凭证、profile 配置；以及 profile `package.json` 中 `link:` / `file:` 声明的本地自定义插件源码与数据（排除其 `node_modules/.git`）。
+  - opencode：`~/.local/share/opencode`（数据库、快照、shell 历史等，排除 `log/` 与 SQLite sidecar）和 `~/.config/opencode`。
+  - Hermes：`%LOCALAPPDATA%\hermes` 的 `state.db`、附件、skills、认证/配置、插件与状态快照等；排除 `hermes-agent/`、`tools/`、`installs/`、`runtime/`、旧 `backups/`、缓存/日志和可重装文件。
+  - Mnemon：`~/.mnemon` 文档、运行时与 skills。
+  - 明确排除：可重装运行时（`dsh-runtimes`、`dsh-ops`、`dsh-windows-mcp`）、`node_modules`、`cache`、`logs`、market 缓存等。当前实际核心数据约 2.5GB（其中 opencode snapshot 约 1GB）。
+- **开关与节奏**：`settings.backup = { enabled, dir, dailyAt }`；默认 `enabled:false`，关闭时**不建目录、不写任何备份**。在设置页「Agent 数据备份」改开关/路径/时间并保存；从关到开时立即全量一次（不等 03:00）。之后每天在 `dailyAt`（HH:MM，本地时间）做一次增量；如果到点时 DSH 没运行，下次启动后的第一次 tick 补做。备份调度独立于大总管总开关/首次了解你阶段，不阻塞巡检，不调用大模型。无“自动清理/保留天数”：旧备份与旧对象永不自动删；界面显示已用空间，磁盘不足/写入失败时记录上次错误与审计。
+- **文件格式与一致性**：备份目录下有 `snapshots/<时间>.json` 完整清单 + `.meta.json` 摘要、`objects/<hash前缀>/<sha256>` 内容块（zlib 按块压缩，块内容哈希校验）、`status.json`、`restore-result.json`。文件按 1MiB 分块寻址；后续增量只写新增内容的块，未变文件按大小/修改时间直接复用。SQLite 数据库（`opencode.db`、Hermes `state.db`）用只读连接 `VACUUM INTO` 做一致快照再分块；还原后清掉旧的 `-wal/-shm/-journal`，不会把半截写入的数据库当备份。会话等正在被追加的文件若读取中变化最多重试 3 次，仍不稳定则记录警告（下次会重读），不会静默。清单同时记录 `roots`（含本地链接插件根路径），恢复旧快照时即使当前已解除链接也能找回原插件目录。
+- **凭证与权限**：`.credentials.yaml`、agent-mesh 的 token、Hermes `auth.json`、含密钥的 Mnemon 文档等作为普通核心文件备份；不会读取/输出内容到日志、审计、会话、UI。Windows 上首次创建备份目录时用 `icacls` 去掉继承并只授予当前用户 SID 完全控制（`(OI)(CI)F`），子文件继承；测试确认 `icacls` 只剩当前用户 ACE。备份只在本地，不上传云端、不调用 LLM。
+- **一键还原（按类别）**：设置页选备份时间点、勾选五类中的任意组合 → 确认弹窗 → RPC `backup.restore` 写任务 `restore/job-*.json` 并启动独立助手（两层进程先脱离 DSH 进程树）。助手等待约 1.8 秒→检查目标进程确为 `DeepSeek Harness.exe` 后用 `taskkill /PID <root> /T /F` 结束 DSH 进程树→先对**当前现网**做一份全量/增量安全备份（复用已有块）→按所选类别写回：先校验清单/块存在，目标类别内当前多余的文件删除（排除目录/依赖/运行时不动），逐块校验哈希写回、删除旧 SQLite sidecar、保留排除项→成功则写 `restore-result.json` 并重新启动 DSH；任一步失败则用刚做的安全快照回滚所选类别，记录回滚结果，然后仍尝试重启 DSH。还原前不会自动删任何旧备份；安全备份也会作为新的时间点保留。仅 Windows DSH 桌面版（`DSH_PROFILE=desktop` + DSH 可执行文件）支持自动结束/重启；其它运行方式 RPC 会明确拒绝。
+- **审计/可见性**：新增审计事件 `backup_done` / `backup_failed` / `backup_manual_requested` / `backup_restore_requested` / `backup_restore_done` / `backup_restore_failed` / `backup_restore_launch_failed` / `backup_schedule_error`；设置页显示开关状态、上次备份时间/成败/错误、当前进度（每 2 秒刷新）、下次时间、占用/时间点数、上次还原结果；一键还原按钮下方会明确提示当前会话将中断。`overview` 新增 `backup` 字段，`backup.status`/`backup.run`/`backup.restore` RPC 与 `dazongguan_backup` 工具共用同一服务；旧备份列表只给摘要，不返回文件内容/密钥。
+- **测试**：新增 `test/backup.mjs`（9 项）：默认关闭不写盘、全量/排除范围/凭证不进日志、增量复用/旧快照保留、按类别恢复互不影响、SQLite 一致快照与 sidecar 清理、本地链接插件恢复、还原助手的先备份/失败自动回滚、调度到期启动、非法/不支持场景拒绝。smoke 增设置默认值/清洗断言，engine 增 tick 向备份服务调度注入断言（32 项），render 增设置页备份/还原控件断言。全量 10 套通过。
+
 ## 安装与开发
 
 ```powershell
 # 本仓库通过 DSH 插件 manager / profile link 加载（D:\DSH Workspace\dsh-dazongguan）
 pnpm install        # 开发依赖：jsdom / react / react-dom（渲染测试）
-npm test            # 9 套：smoke / engine / session-flow / insight / watch / sync / client-smoke / mesh / render
+npm test            # 10 套：smoke / engine / session-flow / insight / watch / sync / client-smoke / mesh / render / backup
 ```
 
 - 运行环境：DSH 0.3.0-rc.5（`engines.dsh >=0.3.0-rc.1 <0.4.0`）；Node ≥ 22.15；无运行时第三方依赖（仅内置模块 + 宿主服务）。
 - 数据：`%DSH_HOME%\dazongguan\`（默认 `C:\Users\<你>\.dsh\dazongguan`）：`settings.json` `triggers.json` `events.json` `tasks.json` `ledger.json` `habits.json` `dossiers.json` `dossiers/*.md` `watches.json` `suggestions.json` `state.json` `audit.jsonl`；关键数据写盘为原子替换，损坏 JSON 会先留 `.corrupt-<ts>` 备份。
+- 备份：`settings.backup` 默认关闭；默认目录 `D:\DSH Workspace\dsh-dazongguan-backups`（`snapshots/` + `objects/` + `status.json` + `restore-result.json`）；备份目录与数据源隔离，永远只增不删旧备份。
 - 会话归属：大总管会话创建/迁移时归入**最常用工作区**（`workspaceRegistry` 会话数最多者；若设置了 `channels.newSessionCwd` 且等于某工作区 path 则用它），不再落到「未分组」。
 
 ## 面板
@@ -56,7 +75,7 @@ npm test            # 9 套：smoke / engine / session-flow / insight / watch / 
 - **了解你**：用户习惯编号列表（每条正文 + 类别 + 置信度 + 最近确认 + 依据）；Agent 一览；洞察台账（工作项摘要/建议/下一步）。
 - **关注**：外部关注清单的独立配置与查看页（话题 / 去哪里看 / 什么情况值得说 / 多久看一次、启停、上次结果）；只放配置与查看，不混任务状态；首次了解你自动生成最多 3 条。「谁去看」只是给大总管的提示，不自动派活；值得做的先进入「值得做」评审。
 - **主动建议**：不单独开页；发现即全部提（不限每天条数、不等心跳，直接进大总管会话）。设置页/对话可改频率与发现后怎么处理，设置页还列最近 6 条（待决定可采纳/不做，连续拒绝暂停 7 天后可恢复）：默认先提一嘴（不调研不动手）、主动调研（先只读查清再汇报）、主动做（直接推进；外部副作用仍先问）。
-- **触发规则 / 运行日志 / 设置**：触发规则页可直接改各规则间隔；设置页另有任务卡住天数（stallDays），已移除失效的巡检间隔/静默/每日上限/Webhook 等旧控件（Webhook 只保留旧自定义 A3 触发器兼容）。
+- **触发规则 / 运行日志 / 设置**：触发规则页可直接改各规则间隔；设置页另有任务卡住天数（stallDays）和「Agent 数据备份」卡片（默认关闭的开关、目录、每日时间、进度/占用、立即备份、按类别一键还原），已移除失效的巡检间隔/静默/每日上限/Webhook 等旧控件（Webhook 只保留旧自定义 A3 触发器兼容）。
 
 ## 文档
 
@@ -87,3 +106,4 @@ npm test            # 9 套：smoke / engine / session-flow / insight / watch / 
 
 - 2026-12-25：新增「派活前置：agent-mesh」安装说明（0.2.1+、health/ipc 检查、不要另起外部 gateway）及未安装时的行为；依据：老板问只装大总管会怎样，并确认「需要」补前置说明和缺网关提示。
 - 2026-12-25（收尾）：大总管随包依赖 `@tanson515/agent-mesh@^0.2.1` 并在未单独启用时自动加载；单独启用时沿用、profile 不可读时不自动加载；测试补充依赖解析/分支/清理断言，并在隔离的全新 DSH profile 中真机验证自动起网关成功。依据：老板确认「需要，并且是否可以做到装大总管的时候把这个工具也装了」，并在事故后确认「要」完成收尾。
+- 2026-12-25（N12：Agent 数据备份 + 一键还原）：新增 `lib/backup.js` + `lib/backup-restore-worker.mjs`；`settings.backup` 默认关闭，首次启用立即全量、之后每日增量（默认 03:00，错过补做）；核心数据范围、排除规则、本地链接插件、SQLite 一致快照、1MiB 内容寻址块存储、目录仅当前用户 ACL、凭证不落日志、旧备份永不自动删。设置页新增备份卡片、进度/占用、立即备份、按类别勾选还原；`overview`/`settings.save`/新 RPC `backup.status|run|restore` 与 `dazongguan_backup` 工具接入；`engine.tick` 注入备份调度（默认关闭零写入，独立于大总管开关/引导）。独立还原助先做现网安全快照，再结束 DSH 进程树、写回校验并自动重启，失败自动回滚；仅桌面版。测试新增 backup 9 项、smoke/engine/render 回归，共 10 套全绿；README/DETAIL/CHANGELOG/内部确认单与实现计划同步。依据：2026-12-25 事故后老板提出「备份 agent 相关数据，默认关闭，首次全量，以后定时增量」并通过两轮确认（范围/位置/节奏/永不删/含凭证/按类别还原/自动结束重启）。

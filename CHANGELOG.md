@@ -2,6 +2,14 @@
 
 ## 未发版（2026-12-25）
 
+### N12：Agent 数据备份 + 按类别一键还原
+
+- **背景与确认**：2026-12-25 事故后老板提出大总管需要备份 Agent 相关数据、默认关闭、首次全量、之后定时增量。两轮确认：核心用户数据范围；可配置位置默认 `D:\DSH Workspace\dsh-dazongguan-backups`；打开立即首次全量、之后每天增量（默认约 03:00，错过下次运行补做）；旧备份永不自动删、只提示占用/磁盘不足；包含凭证且仅当前 Windows 用户可读；按类别（大总管数据 / DSH / opencode / Hermes / Mnemon）勾选一键还原，确认后独立助手自动结束并重启 DSH，失败自动回滚。
+- **实现**：新增 `lib/backup.js` 与 `lib/backup-restore-worker.mjs`。`settings.backup` 默认 `{enabled:false,dir,default dailyAt:'03:00'}`；`engine.tick` 在总开关/引导前独立调用备份调度（关闭零写入、不建目录、不阻塞巡检、不调 LLM）；首次启用立即全量，后续按清单增量，固定 1MiB 内容寻址块去重并用 gzip/原样自适应存储；SQLite `opencode.db` / Hermes `state.db` 通过只读 `node:sqlite` `VACUUM INTO` 做一致快照，还原后清 sidecar；范围含凭证、agent-mesh、Mnemon、Hermes 附件/技能、opencode 快照等核心数据；排除可重装运行时、`node_modules`、工具包、缓存、日志；另纳入 profile 中 `link:`/`file:` 本地自定义插件源码与数据。Windows 首次创建备份目录用 `icacls` 去继承并仅授当前用户 SID `(OI)(CI)F`（实测 `icacls` 仅显示当前用户 ACE，子文件继承）；内容不写日志/会话、不上传。
+- **页面/接口**：设置页新增「Agent 数据备份」卡片：默认关闭开关、目录、每日时间、状态/上次结果/进度/占用/时间点数、立即备份、备份时间点选择、五类复选框（默认全选）和「还原所选类别并重启 DSH」；`overview` 带 `backup` 状态；新增 RPC `backup.status`、`backup.run`、`backup.restore`；`settings.save` 合并 `backup` 并在关→开时立即启动；新增 `dazongguan_backup` 工具（status/list/run；不自动触发还原）。
+- **一键还原**：确认后写 `restore/job-*.json`，两层独立助手先脱离 DSH 进程树、等待后校验目标 PID 映像为 DSH 可执行文件，再 `taskkill /T /F`；随后对当前现网做安全快照，校验所选类别全部块存在，按类别写回（删除目标类别内多余包含文件、不动排除目录/运行时/node_modules），失败时自动用安全快照回滚所选类别并记录；成功/失败结果写 `restore-result.json` 和审计；最后自动重新拉起 DSH。仅 `DSH_PROFILE=desktop` 的 Windows 桌面版支持自动重启，其它模式在 RPC 明确拒绝。自定义链接插件在清单 `roots` 中保存根路径，当前链接已解除也能按旧快照找回。当前机器没有对老板现网执行任何启用/备份/还原，默认仍关闭。
+- **测试与文档**：新增 `test/backup.mjs` 9 项（默认关闭、全量/排除/凭证不进日志、增量复用及旧快照保留、按类别互不影响、SQLite 一致快照/sidecar、自定义链接插件恢复、还原助手安全快照与失败回滚、到期调度、非法/不支持场景拒绝）；`smoke` 增备份默认值/清洗；`engine` 增至 32 项（tick 注入）；`render` 增设置页备份卡片/还原控件断言；`npm test` 10 套全绿。README/DETAIL/内部确认单与实现计划同步更新。另在自建临时目录真实验证 `icacls` 后备份目录/子文件只剩当前用户 ACE；用假父进程树验证两层还原助手在 `taskkill /T /F` 后存活并写结果/回滚。最后通过 `plugin_manager set_plugin include:dazongguan` 禁用再启用完成插件热重载（未重启 DSH），live Tool 目录已出现 `dazongguan_backup`、网关 0.2.1/ipc true 正常、默认备份目录未创建、settings 尚无 backup 字段且旧数据未被写；未对现网启用/备份/还原。
+
 ### 派活前置说明 + 缺 agent-mesh 时的明确提示（老板确认「需要」）
 - README 新增「派活前置：agent-mesh」：大总管本体的巡检、任务/档案、关注、主动建议和会话投递仍直接用 DSH 宿主；只有 `dazongguan_dispatch` 派活/续接/查询依赖另外安装并启用的 `@tanson515/agent-mesh`（0.2.1+）。写明 health 检查、`ipc:true`、不要另起旧外部 gateway，以及没装时仍可安装运行。
 - `lib/mesh.js` 把网关不可达的 `fetch failed` 统一转成可照做的提示（code=`MESH_UNAVAILABLE`）；`dazongguan_dispatch` 工具说明补前置条件；`action=agents` 未连网时仍显示大总管记的静态分工和任务归口，同时明确提示未连上网关；`send` 等调用直接返回该提示，不会创建虚假派活任务。随后随包自动加载落地，最终错误提示改成「大总管已随包依赖…但网关没有启动；请检查插件管理器，或单独安装并启用它后重试。原始错误：…」，见下一节。

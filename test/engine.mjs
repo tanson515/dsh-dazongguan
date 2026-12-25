@@ -803,6 +803,22 @@ await ok('batchNewResults caps each message at 5 and keeps overflow pending for 
   assert.deepEqual(batchNewResults(null).batch, [])
 })
 
+await ok('tick offers scheduling to the independent backup service even while Dazongguan is paused', async () => {
+  const calls = []
+  const backup = { kick(settings, now, opts) { calls.push({ enabled: settings.enabled, backupEnabled: settings.backup && settings.backup.enabled, opts }); return { started: false } } }
+  const eng = createEngine({ ctx, store, backup })
+  const prev = store.loadSettings()
+  try {
+    store.saveSettings({ ...prev, enabled: false, onboardingDone: true, onboardingStage: 'ready' })
+    const t = await eng.tick()
+    assert.equal(t.disabled, true)
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].enabled, false)
+    assert.equal(calls[0].opts.reason, 'scheduled')
+    assert.equal(calls[0].backupEnabled, false, 'backup defaults off and is passed through')
+  } finally { store.saveSettings(prev) }
+})
+
 globalThis.fetch = origFetch
 fs.rmSync(dir, { recursive: true, force: true })
 console.log(`\n${passed} engine checks passed`)

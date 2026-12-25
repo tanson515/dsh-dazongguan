@@ -9,6 +9,7 @@ import { syncTasksFromLedger, buildAgentDirectory } from './lib/insight.js'
 import { hashId } from './lib/sources.js'
 import { watchFrequencyLabel } from './lib/watch.js'
 import { dispatchBoardCopy } from './lib/plain.js'
+import { createBackupService } from './lib/backup.js'
 
 export const name = 'dazongguan'
 
@@ -21,7 +22,8 @@ export function clientLedgerView(lg) {
 export function apply(ctx, config = {}) {
   const dataDir = config?.dataDir || defaultDataDir()
   const store = createStore(dataDir)
-  const engine = createEngine({ ctx, store })
+  const backup = createBackupService({ store, dataDir })
+  const engine = createEngine({ ctx, store, backup })
   engine.start()
   ctx.effect(() => () => { engine.stop() })
 
@@ -52,7 +54,7 @@ export function apply(ctx, config = {}) {
         const hb = store.loadHabits()
         const habits = { updatedAt: hb.updatedAt || 0, habits: hb.habits || [] }
         const dossiers = store.loadDossiers()
-        return { settings, state, triggers, tasks, llm: { provider: sel.provider, model: sel.model }, dataDir, running: engine.getRunning(), ledger, habits, dossiers, watches: store.loadWatches(), suggestions: store.loadSuggestions() }
+        return { settings, state, triggers, tasks, llm: { provider: sel.provider, model: sel.model }, dataDir, running: engine.getRunning(), ledger, habits, dossiers, watches: store.loadWatches(), suggestions: store.loadSuggestions(), backup: backup.getStatus(store.loadSettings()) }
       }
       case 'run': {
         // 与后台 tick 互斥（并发会重复投递/重复派活/洞察互相覆盖）
@@ -78,9 +80,34 @@ export function apply(ctx, config = {}) {
       case 'settings.save': {
         const patch = payload.patch && typeof payload.patch === 'object' ? { ...payload.patch } : {}
         if (patch.sync && typeof patch.sync === 'object' && (patch.sync.token === '' || patch.sync.token === '••••••••')) delete patch.sync.token
+        const prevBackup = store.loadSettings().backup || { enabled: false }
         store.saveSettings(patch)
         store.appendAudit({ type: 'settings_saved' })
-        return { settings: await settingsForClient() }
+        const settingsNow = store.loadSettings()
+        if (patch.backup && typeof patch.backup === 'object') {
+          const turnedOn = prevBackup.enabled !== true && settingsNow.backup?.enabled === true
+          backup.kick(settingsNow, Date.now(), { reason: 'settings', force: turnedOn })
+        }
+        return { settings: await settingsForClient(), backup: backup.getStatus(settingsNow) }
+      }
+      case 'backup.status': {
+        return backup.getStatus(store.loadSettings())
+      }
+      case 'backup.run': {
+        const settingsNow = store.loadSettings()
+        if (!settingsNow.backup?.enabled) throw new Error('备份开关没有开启：请先在设置里打开「Agent 数据备份」')
+        const r = backup.kick(settingsNow, Date.now(), { reason: 'manual', force: true })
+        if (r.busy) throw new Error('已经在备份中，请等这次完成')
+        store.appendAudit({ type: 'backup_manual_requested' })
+        return backup.getStatus(settingsNow)
+      }
+      case 'backup.restore': {
+        return backup.requestRestore({
+          snapshotId: String(payload.snapshotId || ''),
+          categories: Array.isArray(payload.categories) ? payload.categories : [],
+          settings: store.loadSettings(),
+          now: Date.now(),
+        })
       }
       case 'onboarding.complete': {
         const cur = store.loadSettings()
@@ -169,6 +196,39 @@ export function apply(ctx, config = {}) {
           return { text: `已运行 ${t?.name || args.triggerId}：${r.summary}` }
         }
         return { text: '巡检完成：\n' + r.results.map((x) => `- ${x.id}: ${x.summary}`).join('\n') }
+      },
+    },
+    {
+      name: 'dazongguan_backup',
+      description: '查看或立即执行大总管「Agent 数据备份」。备份开关默认关闭，需在设置页打开；打开后首次自动全量、之后每天定时增量，旧备份永不自动删除。action=status 看开关/上次结果/占用/下次时间；action=list 列最近备份时间点；action=run 立即做一次（首次全量、之后增量；开关没开时不会执行）。备份包含凭证，目录只允许当前用户访问；一键还原会结束并重启 DSH，只能由老板在设置页勾选类别并确认，不要用本工具触发。',
+      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['status', 'list', 'run'], description: 'status=状态，list=备份时间点，run=立即备份' } }, required: ['action'], additionalProperties: false },
+      output: textOut, timeoutMs: 10000, isConcurrencySafe: () => false,
+      async execute(args = {}) {
+        try {
+          if (args.action === 'run') {
+            const settingsNow = store.loadSettings()
+            if (!settingsNow.backup?.enabled) return { text: '备份开关没开：请老板在设置页打开「Agent 数据备份」，打开后会自动做首次全量。' }
+            const r = backup.kick(settingsNow, Date.now(), { reason: 'manual', force: true })
+            if (r.busy) return { text: '已经在备份中，请等这次完成。' }
+            store.appendAudit({ type: 'backup_manual_requested' })
+            return { text: '已开始备份：首次会做全量，之后只存变化。可稍后在设置页看进度/占用；完成后不会自动删旧备份。' }
+          }
+          const st = backup.getStatus(store.loadSettings())
+          if (args.action === 'list') {
+            if (!st.snapshots.length) return { text: '还没有备份时间点。' }
+            return { text: st.snapshots.map((x) => `- ${new Date(x.createdAt).toLocaleString('zh-CN', { hour12: false })}｜${x.type === 'full' ? '全量' : '增量'}｜${x.fileCount} 个文件｜${(x.totalBytes / 1048576).toFixed(1)} MB｜${x.id}`).join('\n') }
+          }
+          const latest = st.latest
+          const lines = [
+            `备份开关：${st.enabled ? '已开启' : '已关闭（默认）'}`,
+            `存放位置：${st.dir}；每天约 ${st.dailyAt} 做增量，第一次开启立即全量`,
+            `占用：约 ${(st.objectBytes / 1048576).toFixed(1)} MB；共 ${st.totalSnapshots} 个时间点，旧备份永不自动删除`,
+            st.running && st.progress ? `正在进行：${st.progress.phase} ${st.progress.done || 0}/${st.progress.totalFiles || 0} 个文件` : (st.lastSuccessAt ? `上次成功：${new Date(st.lastSuccessAt).toLocaleString('zh-CN', { hour12: false })}（${st.lastType === 'full' ? '全量' : '增量'}）` : '还没备份过'),
+            st.lastError ? `上次失败：${st.lastError}` : '',
+            latest ? `最新备份：${new Date(latest.createdAt).toLocaleString('zh-CN', { hour12: false })}（${latest.type === 'full' ? '全量' : '增量'}，${latest.fileCount} 个文件）` : '',
+          ].filter(Boolean)
+          return { text: lines.join('\n') }
+        } catch (e) { return { text: '备份操作失败：' + String(e?.message || e) } }
       },
     },
     {
