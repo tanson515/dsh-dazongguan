@@ -7,7 +7,7 @@ import path from 'node:path'
 import { createStore, localDateString } from '../lib/store.js'
 import { createEngine, batchNewResults } from '../lib/engine.js'
 import { createLlm } from '../lib/llm.js'
-import { finishNightlyReconcile } from '../lib/nightly-reconcile.js'
+import { finishNightlyReconcile, requestNightlyReconcile } from '../lib/nightly-reconcile.js'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-engine-'))
 const store = createStore(dir)
@@ -954,6 +954,14 @@ await ok('N16 nightly reconcile freeze: 03:00 starts once, blocks backup/E2 duri
     assert.equal(calls.prompt.length, before + 1, 'normal E2 disabled in this fixture: no prompt from release')
     assert.equal(backupCalls.length, 1, 'deferred 03:00 backup is offered on first tick after finish')
     assert.equal(backupCalls[0].reason, 'scheduled')
+    // 老板手动立即触发：03点窗口外也能在下一个 tick 开始一轮，且记录 manual。
+    Date.now = () => fixed + 7 * 60000
+    assert.equal(requestNightlyReconcile(store, fixed + 7 * 60000).ok, true)
+    const r4 = await eng.tick()
+    assert.equal(r4.skipped, 'nightly-reconcile-started')
+    assert.equal(calls.prompt.length, before + 2)
+    assert.equal(store.loadState().nightlyReconcile.manual, true)
+    assert.equal(backupCalls.length, 1, 'manual midday run also freezes backup while active')
   } finally {
     Date.now = origNow
     store.saveTasks(prevTasks); store.saveState(prevState); store.saveSettings(prevSettings); store.saveTriggers(prevTriggers)

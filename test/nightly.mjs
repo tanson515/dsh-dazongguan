@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { inspectNightlyReconcile, beginNightlyReconcile, failNightlyReconcile, timeoutNightlyReconcile, finishNightlyReconcile, markNightlyReview, clearNightlyReview, buildNightlyReconcilePrompt, NIGHTLY_DEADLINE_MS } from '../lib/nightly-reconcile.js'
+import { inspectNightlyReconcile, beginNightlyReconcile, failNightlyReconcile, timeoutNightlyReconcile, finishNightlyReconcile, markNightlyReview, clearNightlyReview, requestNightlyReconcile, buildNightlyReconcilePrompt, NIGHTLY_DEADLINE_MS } from '../lib/nightly-reconcile.js'
 
 let passed = 0
 async function ok(name, fn) {
@@ -33,6 +33,9 @@ await ok('N16 nightly schedule is due only 03:00–03:59 once per local date; ac
   assert.equal(inspectNightlyReconcile(early, at(3, 0)).phase, 'active', 'in-progress freeze stays active even into due window')
   const yesterday = { nightlyReconcile: { date: '2026-12-25', status: 'timeout', startedAt: at(3, 0, 25), finishedAt: at(3, 15, 25) } }
   assert.equal(inspectNightlyReconcile(yesterday, at(3, 0, 26)).phase, 'due', 'new local day can run again after previous timeout')
+  const requested = { nightlyReconcile: { date: '2026-12-26', status: 'requested', requestedAt: at(14) } }
+  assert.equal(inspectNightlyReconcile(requested, at(14, 5)).phase, 'due', 'manual request runs immediately outside 03 window')
+  assert.equal(inspectNightlyReconcile(requested, at(14, 5)).manual, true)
 })
 
 await ok('N16 nightly lifecycle marks review without touching updatedAt, clears it, finish audit/release, timeout/fail leave recoverable state', () => {
@@ -48,6 +51,12 @@ await ok('N16 nightly lifecycle marks review without touching updatedAt, clears 
   assert.equal(finishNightlyReconcile(s, '共核对1条，纠正0，待核对0', at(3, 3)).ok, true)
   assert.equal(s.loadState().nightlyReconcile.status, 'done')
   assert.equal(finishNightlyReconcile(s, '重复', at(3, 4)).ok, false)
+  assert.equal(requestNightlyReconcile(s, at(19, 10)).ok, true, 'manual trigger allowed even after today completed')
+  assert.equal(inspectNightlyReconcile(s.loadState(), at(19, 10)).phase, 'due')
+  const mb = beginNightlyReconcile(s, at(19, 10, 26), '2026-12-26')
+  assert.equal(mb.status, 'running'); assert.equal(mb.manual, true, 'manual run is recorded')
+  assert.equal(requestNightlyReconcile(s, at(19, 11)).ok, false, 'cannot stack a manual trigger while running')
+  finishNightlyReconcile(s, '手动立即盘点完成', at(19, 12))
   assert.ok(s.d.audit.some((a) => a.type === 'nightly_reconcile_started') && s.d.audit.some((a) => a.type === 'nightly_reconcile_finished') && s.d.audit.some((a) => a.type === 'nightly_reconcile_review'))
 
   const s2 = mem([{ id: 'nt2', title: '超时任务', status: 'paused', updatedAt: 7 }])

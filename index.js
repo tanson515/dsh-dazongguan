@@ -12,7 +12,7 @@ import { dispatchBoardCopy } from './lib/plain.js'
 import { createBackupService } from './lib/backup.js'
 import { buildTaskUpdate, buildDispatchLink } from './lib/resume.js'
 import { sanitizeProbe, probeLabel, receiptWorkItem, listOpenWorkItems, reconcileRuntimeWorkItems } from './lib/task-runtime.js'
-import { finishNightlyReconcile, markNightlyReview, clearNightlyReview } from './lib/nightly-reconcile.js'
+import { finishNightlyReconcile, markNightlyReview, clearNightlyReview, requestNightlyReconcile } from './lib/nightly-reconcile.js'
 
 export const name = 'dazongguan'
 
@@ -448,14 +448,19 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_reconcile',
-      description: '每晚 03:00 任务状态盘点专用：status 看当前盘点；mark_review 把证据冲突/无法核实的一项标为「待老板核对」（不改任务状态）；clear_review 核实无问题后清标记；finish 结束盘点并解除自动动作与备份冻结。收到【每晚任务状态盘点】后，全部任务核对完必须调用 action=finish summary，否则盘点会冻结到15分钟超时。',
-      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['status', 'mark_review', 'clear_review', 'finish'] }, taskId: { type: 'string', description: 'mark_review / clear_review 的任务 id' }, note: { type: 'string', description: '待核对原因或核实说明（说人话，≤300字）' }, summary: { type: 'string', description: 'finish 时必填：共核对几条、纠正几条、待核对几条、其余无变化' } }, required: ['action'], additionalProperties: false },
+      description: '每晚 03:00 任务状态盘点专用：status 看当前盘点；trigger 在老板要求时立即发起一轮（下一调度节拍投递，不受03点窗口限制）；mark_review 把证据冲突/无法核实的一项标为「待老板核对」（不改任务状态）；clear_review 核实无问题后清标记；finish 结束盘点并解除自动动作与备份冻结。收到【每晚状态盘点】后，全部任务核对完必须调用 action=finish summary，否则盘点会冻结到15分钟超时。',
+      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['status', 'trigger', 'mark_review', 'clear_review', 'finish'] }, taskId: { type: 'string', description: 'mark_review / clear_review 的任务 id' }, note: { type: 'string', description: '待核对原因或核实说明（说人话，≤300字）' }, summary: { type: 'string', description: 'finish 时必填：共核对几条、纠正几条、待核对几条、其余无变化' } }, required: ['action'], additionalProperties: false },
       output: textOut, timeoutMs: 5000, isConcurrencySafe: () => false,
       async execute(args = {}) {
         if (args.action === 'status') {
           const r = store.loadState().nightlyReconcile
           if (!r) return { text: '还没有每晚盘点记录。' }
           return { text: `${r.date || ''}｜${r.status}｜开始 ${r.startedAt ? new Date(Number(r.startedAt)).toLocaleString('zh-CN', { hour12: false }) : '—'}${r.status === 'running' && r.deadlineAt ? `｜截止 ${new Date(Number(r.deadlineAt)).toLocaleString('zh-CN', { hour12: false })}` : ''}${r.summary ? `｜${r.summary}` : ''}` }
+        }
+        if (args.action === 'trigger') {
+          const r = requestNightlyReconcile(store, Date.now())
+          if (!r.ok) return { text: r.error }
+          return { text: '已请求立即进行一轮任务状态盘点：下一个调度节拍（约30秒内）会发给大总管并短暂冻结自动动作，结束后自动解冻。' }
         }
         if (args.action === 'mark_review') {
           const nr = store.loadState().nightlyReconcile
@@ -474,7 +479,7 @@ export function apply(ctx, config = {}) {
           if (!r.ok) return { text: r.error }
           return { text: `每晚任务盘点已结束并解除冻结；下一 tick 自动恢复巡检与备份。${r.rec.summary ? '记录：' + r.rec.summary : ''}` }
         }
-        return { text: 'action 只能是 status / mark_review / clear_review / finish' }
+        return { text: 'action 只能是 status / trigger / mark_review / clear_review / finish' }
       },
     },
     {
