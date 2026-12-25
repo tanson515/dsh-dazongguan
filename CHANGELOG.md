@@ -12,6 +12,8 @@
 
 - **N17 隐患检查（2026-12-25 21:15–21:20，老板「检查有没有bug或者隐患」）**：① 旧会话未空闲而等待时 tick 原本早退，**备份/自动巡检被无限推迟**（旧会话长任务/等输入会冻结自动化）→ 等待分支在无夜间盘点 due/未消费还原标记时仍 `kickBackupOnce`，只跳过会向旧会话发自动消息的 tick；② 等待无上限 → 新增 `OWNER_ROLLOVER_WAIT_MAX_MS=15min`，超时自动取消失败并审计 `owner_session_rollover_failed`，自动不重试（老板可 force 手动重试），旧会话保持目标，不永久冻结；③ 新建/切换前若 `backup.getStatus().running` 则等待备份结束再换，避免并行写会话。测试补：等待时 backup.kick 照常、15分钟超时 failed 且不建新会话、备份运行中等待结束再换；全量仍 13 套（engine39）、diff check0。代码热重载未重启 DSH；实测已切换的新大总管 20:58 已收到心跳并正常，当前无残留请求/错误。
 
+- **N17 旧聊天口头小事与新会话立即巡检（2026-12-25 21:25–21:34，老板要求）**：① `lib/session-rollover.js` 新增 `readOwnerDialogue(sessionId)` 直接读旧会话日志：只取 `source.kind=user` 的老板真实发言与 `assistant/message` 文字回复，排除心跳/盘点/习惯/系统注入/工具；最近24个老板发言且总字数≤16000，密码/token/密钥-like 文本脱敏。`buildOralClueExtractionPrompt` 对照当前任务看板/了解我习惯/关注项，要求受控 LLM 只提炼旧对话中未落盘的临时偏好、口头小事、待答问题≤8条，不编造/不转述凭据；`parseOralClues` JSON校验/去重/脱敏；LLM失败或无效JSON用 `fallbackOralClues`（最近5条老板原话摘录，同样脱敏），不阻断换会话。`buildOwnerRolloverBootstrap(oldSid,reason,oralClues)` 增加「旧会话口头线索（只是提醒，不是事实/不是已批准任务）」并要求新会话逐条核实落盘或问老板；`lastOwnerRotation`/审计记 `oralClueCount`、`oralClueMode`。② 轮换成功后同 tick 用 `rotatedOwnerNow` 在触发循环强制 E2 一次（未到点也跑），runTrigger更新 `triggerLastRun` 下一tick不重复；如恰逢夜间盘点/还原触发，立即发盘点提示代替E2；E2停用则审计 skipped。测试：session-rollover3→4（日志解析/排除注入/脱敏/prompt/parse/fallback/bootstrap）；engine +2（强制E2恰一次不重复；fake LLM提炼口头线索注入bootstrap并记count/mode）→41项；全量 **13套（session-rollover4、engine41）全绿**、diff check0。提炼口头线索后、创建新会话前再复核旧会话仍空闲且备份未跑（防提炼期间老板又发消息/备份刚启动）；立即巡检若投递失败则撤掉本轮 triggerLastRun、audit ok:false，下一tick重试。真实旧归档会话只读验证能读出9条老板实际发言并构建prompt；当前新大总管尚无老板实际发言，未再真实轮换。
+
 ### N16 循环审计：标记原子性、待核对快照、备份独立性、runId/taskId 防串轮
 
 - **依据**：老板要求「检查循环检查到没有bug或者逻辑漏洞」，对 N16 夜间盘点/漏项找回/还原自动触发/手动触发/引擎接入做循环审计；发现并修复以下确认问题，持续复查到无新问题。

@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
-import { OWNER_ROLLOVER_RATIO, OWNER_ROLLOVER_COOLDOWN_MS, ownerPressureRatio, shouldAutoRequestOwnerRollover, requestOwnerSessionRollover, buildOwnerRolloverBootstrap } from '../lib/session-rollover.js'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { OWNER_ROLLOVER_RATIO, OWNER_ROLLOVER_COOLDOWN_MS, ownerPressureRatio, shouldAutoRequestOwnerRollover, requestOwnerSessionRollover, buildOwnerRolloverBootstrap, readOwnerDialogue, buildOralClueExtractionPrompt, parseOralClues, fallbackOralClues } from '../lib/session-rollover.js'
 
 let passed = 0
 async function ok(name, fn) {
@@ -49,6 +52,46 @@ await ok('N17 bootstrap keeps the same 大总管 identity and tells the fresh se
   assert.ok(text.includes('dazongguan_task action=list') && text.includes('dazongguan_habits') && text.includes('dazongguan_dossier action=get taskId=<id>'))
   assert.ok(text.includes('已完成/归档没有疑点不必全读') && text.includes('任务、档案、工具回执才是事实'))
   assert.ok(text.includes('还是我，大总管；新会话已就绪，后续照常') && text.includes('不用重新做自我介绍') && text.includes('dazongguan_session action=rotate'))
+})
+
+await ok('N17 old-chat oral clues: reads only real owner user/assistant text, redacts secrets, builds extraction prompt from durable index, parses/fallbacks into bootstrap clues', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dzg-n17-dialogue-'))
+  try {
+    const dir = path.join(root, 'sessions', 'ws-talk', 'session-talk')
+    fs.mkdirSync(dir, { recursive: true })
+    const ev = (type, data) => JSON.stringify({ type, data })
+    fs.writeFileSync(path.join(dir, 'session.v4.jsonl'), [
+      ev('user/message', { source: { kind: 'schedule' }, content: [{ type: 'text', text: '【大总管 · 主动巡检】系统自动提示不应算老板口头' }] }),
+      ev('user/message', { source: { kind: 'user' }, content: [{ type: 'text', text: '以后帮我把会议材料按项目归档，别忘了每周五提醒我。' }] }),
+      ev('assistant/message', { message: { content: [{ type: 'text', text: '好，我记下了。' }] } }),
+      ev('user/message', { source: { kind: 'dazongguan-habits' }, content: [{ type: 'text', text: '【说人话 · 必须遵守】不是老板发言' }] }),
+      ev('user/message', { source: { kind: 'user' }, content: [{ type: 'text', text: '密码是 abcd1234 不要外传' }] }),
+      ev('assistant/message', { message: { content: [{ type: 'text', text: '我不会把密码写进任务。' }] } }),
+    ].join('\n'))
+    const d = readOwnerDialogue('session-talk', { dshHome: root })
+    assert.equal(d.totalUser, 2); assert.equal(d.messages.length, 4)
+    assert.ok(d.messages.some((m) => m.role === 'user' && m.text.includes('会议材料')))
+    assert.ok(!d.messages.some((m) => m.text.includes('主动巡检') || m.text.includes('不是老板发言')), 'plugin/system injected user messages excluded')
+    assert.ok(d.messages.some((m) => m.role === 'user' && m.text.includes('[已隐藏]') && !m.text.includes('abcd1234')), 'secret-like text redacted before prompt')
+    assert.equal(readOwnerDialogue('missing-session', { dshHome: root }).messages.length, 0)
+    const prompt = buildOralClueExtractionPrompt({
+      dialogue: d.messages,
+      tasks: [{ title: '已有任务', status: 'doing', nextStep: '下一步' }],
+      habits: [{ statement: '喜欢表格', status: 'active' }],
+      watches: [{ topic: '内存价格', enabled: true }],
+    })
+    assert.ok(prompt.includes('会议材料') && prompt.includes('已有任务') && prompt.includes('喜欢表格') && prompt.includes('内存价格'))
+    assert.ok(prompt.includes('不要把这些线索说成已批准/已分配/已完成的正式任务') && prompt.includes('只输出严格 JSON') && prompt.includes('绝不转述密码、token、密钥'))
+    assert.deepEqual(parseOralClues('说明\n{"items":["每周五提醒会议材料归档","每周五提醒会议材料归档","已落盘任务重复"]}'), ['每周五提醒会议材料归档', '已落盘任务重复'])
+    assert.deepEqual(parseOralClues('{"items":[]}'), []); assert.deepEqual(parseOralClues('不是 JSON'), [])
+    assert.deepEqual(parseOralClues('{"items":["密码是 abcd1234"]}'), ['密码是 [已隐藏]'])
+    const fb = fallbackOralClues(d.messages, { maxItems: 5 })
+    assert.equal(fb.length, 2); assert.ok(fb.every((x) => x.includes('会议材料') || x.includes('[已隐藏]')))
+    const boot = buildOwnerRolloverBootstrap('old', 'manual', ['每周五提醒会议材料归档'])
+    assert.ok(boot.includes('旧会话口头线索') && boot.includes('只是提醒，不是事实') && boot.includes('每周五提醒会议材料归档') && boot.includes('不要凭线索擅自重启服务'))
+  } finally {
+    if (root.startsWith(os.tmpdir()) && path.basename(root).startsWith('dzg-n17-dialogue-')) fs.rmSync(root, { recursive: true, force: true })
+  }
 })
 
 console.log(`\n${passed} session rollover checks passed`)

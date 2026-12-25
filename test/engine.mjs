@@ -1116,6 +1116,87 @@ await ok('N17 owner pre-step requests a rollover automatically once context pres
   } finally { store.saveSettings(prevSettings); store.saveState(prevState) }
 })
 
+await ok('N17 new-session rollover forces exactly one immediate E2 patrol on the new owner and does not repeat it next tick', async () => {
+  const prevSettings = store.loadSettings(); const prevState = store.loadState()
+  const prevTriggers = store.loadTriggers(); const prevEvents = store.loadEvents()
+  const prevTasks = store.loadTasks(); const prevWatches = store.loadWatches()
+  const origNow = Date.now
+  const prompts = []; let seq = 0
+  const ws = { id: 'ws-check', title: 'DSH 工作区', path: 'D:\\DSH Workspace', sessionIds: ['session-check-old'], async attachSession(id) { this.sessionIds.push(id) } }
+  const sc = {
+    async create() { seq += 1; return { sessionId: 'session-check-new-' + seq } },
+    async rename() {}, async prompt(req) { prompts.push(req) },
+    async state() { return { running: false, pendingInput: [], queue: [] } }, async list() { return { items: [] } },
+  }
+  const wr = { list() { return [ws] }, async archiveSession() {} }
+  const rctx = { get(name) { if (name === 'sessionController') return sc; if (name === 'workspaceRegistry') return wr; return ctx.get(name) } }
+  const eng = createEngine({ ctx: rctx, store })
+  try {
+    const fixed = new Date(2026, 11, 26, 12, 30, 0).getTime(); Date.now = () => fixed
+    const e2 = prevTriggers.find((t) => t.id === 'E2') || { id: 'E2', name: '心跳巡检', kind: 'schedule', schedule: { type: 'interval', minutes: 60 }, params: { patrol: true }, action: 'A1', enabled: true }
+    store.saveTriggers([{ ...e2, enabled: true }]); store.saveEvents([])
+    store.saveSettings({ ...prevSettings, enabled: true, onboardingDone: true, onboardingStage: 'ready', llm: { ...prevSettings.llm, enabled: false }, channels: { ...prevSettings.channels, sessionId: 'session-check-old' } })
+    const clean = { ...prevState }; delete clean.ownerSessionRotation; delete clean.lastOwnerRotation; delete clean.previousOwnerSessions; store.saveState(clean)
+    assert.equal(requestOwnerSessionRollover(store, { reason: '测试切换后立刻巡检' }).ok, true)
+    const r = await eng.tick()
+    assert.notEqual(r.skipped, 'owner-session-rollover-waiting')
+    assert.equal(store.loadSettings().channels.sessionId, 'session-check-new-1')
+    const mine = prompts.filter((p) => p.sessionId === 'session-check-new-1')
+    assert.ok(mine.length >= 2, 'bootstrap + immediate patrol both delivered to new owner')
+    assert.ok(mine[0].content[0].text.includes('[大总管 · 新会话上岗]'))
+    const patrol = mine.filter((p) => p.content[0].text.includes('[大总管 · 主动巡检]'))
+    assert.equal(patrol.length, 1, 'exactly one immediate patrol prompt')
+    assert.ok(store.loadAudit(100).some((a) => a.type === 'owner_session_rollover_immediate_check' && a.triggerId === 'E2'))
+    assert.ok(Number(store.loadState().triggerLastRun?.E2) >= fixed)
+    const total = prompts.length
+    await eng.tick()
+    assert.equal(prompts.length, total, 'immediate patrol marks trigger last-run so next tick does not repeat it')
+  } finally {
+    Date.now = origNow
+    store.saveSettings(prevSettings); store.saveState(prevState); store.saveTriggers(prevTriggers); store.saveEvents(prevEvents); store.saveTasks(prevTasks); store.saveWatches(prevWatches)
+  }
+})
+
+await ok('N17 rollover distills old-chat oral clues with the LLM into the new-session prompt and records the clue count/mode', async () => {
+  const prevSettings = store.loadSettings(); const prevState = store.loadState(); const prevTriggers = store.loadTriggers(); const prevEvents = store.loadEvents()
+  const origNow = Date.now; const oldHome = process.env.DSH_HOME
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dzg-n17-oral-home-'))
+  const prompts = []; let createdSeq = 0
+  const ws = { id: 'ws-oral', title: 'DSH 工作区', path: 'D:\\DSH Workspace', sessionIds: ['session-oral-old'], async attachSession(id) { this.sessionIds.push(id) } }
+  const sc = { async create() { createdSeq += 1; return { sessionId: 'session-oral-new-' + createdSeq } }, async rename() {}, async prompt(req) { prompts.push(req) }, async state() { return { running: false, pendingInput: [], queue: [] } }, async list() { return { items: [] } } }
+  const wr = { list() { return [ws] }, async archiveSession() {} }
+  const myLlm = { async *stream(opts) { assert.ok(String(opts.messages?.[0]?.content?.[0]?.text || '').includes('以后每周五提醒我整理会议材料')); yield { type: 'text-delta', text: '{"items":["老板想每周五整理会议材料并设提醒"]}' }; yield { type: 'usage', usage: { totalTokens: 25 } } } }
+  const rctx = { get(name) { if (name === 'sessionController') return sc; if (name === 'workspaceRegistry') return wr; if (name === 'llm') return myLlm; if (name === 'agentDefaultModel') return { currentSelection() { return { provider: 'test-provider', model: 'test-model' } } }; return ctx.get(name) } }
+  const eng = createEngine({ ctx: rctx, store })
+  try {
+    process.env.DSH_HOME = home
+    const sdir = path.join(home, 'sessions', 'ws-oral', 'session-oral-old'); fs.mkdirSync(sdir, { recursive: true })
+    const ev = (type, data) => JSON.stringify({ type, data })
+    fs.writeFileSync(path.join(sdir, 'session.v4.jsonl'), [
+      ev('user/message', { source: { kind: 'user' }, content: [{ type: 'text', text: '以后每周五提醒我整理会议材料，这个别忘了。' }] }),
+      ev('assistant/message', { message: { content: [{ type: 'text', text: '好的。' }] } }),
+      ev('user/message', { source: { kind: 'schedule' }, content: [{ type: 'text', text: '【大总管 · 主动巡检】不是老板的话' }] }),
+    ].join('\n'))
+    const fixed = new Date(2026, 11, 26, 13, 0, 0).getTime(); Date.now = () => fixed
+    store.saveTriggers([]); store.saveEvents([])
+    store.saveSettings({ ...prevSettings, enabled: true, onboardingDone: true, onboardingStage: 'ready', llm: { ...prevSettings.llm, enabled: true }, channels: { ...prevSettings.channels, sessionId: 'session-oral-old' } })
+    const clean = { ...prevState }; delete clean.ownerSessionRotation; delete clean.lastOwnerRotation; delete clean.previousOwnerSessions; store.saveState(clean)
+    assert.equal(requestOwnerSessionRollover(store, { reason: '测试口头线索' }).ok, true)
+    await eng.tick()
+    assert.equal(store.loadSettings().channels.sessionId, 'session-oral-new-1')
+    const bootstrap = prompts.find((p) => p.sessionId === 'session-oral-new-1')?.content?.[0]?.text || ''
+    assert.ok(bootstrap.includes('旧会话口头线索') && bootstrap.includes('老板想每周五整理会议材料并设提醒'))
+    assert.ok(bootstrap.includes('只是提醒，不是事实') && bootstrap.includes('不要凭线索擅自重启服务'))
+    let st = store.loadState(); assert.equal(st.lastOwnerRotation.oralClueCount, 1); assert.equal(st.lastOwnerRotation.oralClueMode, 'extracted')
+    assert.ok(store.loadAudit(60).some((a) => a.type === 'owner_session_context_rotated' && a.oralClueCount === 1 && a.oralClueMode === 'extracted'))
+  } finally {
+    Date.now = origNow
+    if (oldHome === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = oldHome
+    store.saveSettings(prevSettings); store.saveState(prevState); store.saveTriggers(prevTriggers); store.saveEvents(prevEvents)
+    if (home.startsWith(os.tmpdir()) && path.basename(home).startsWith('dzg-n17-oral-home-')) fs.rmSync(home, { recursive: true, force: true })
+  }
+})
+
 globalThis.fetch = origFetch
 fs.rmSync(dir, { recursive: true, force: true })
 console.log(`\n${passed} engine checks passed`)
