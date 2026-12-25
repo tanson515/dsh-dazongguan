@@ -117,7 +117,10 @@ text = document.getElementById('root').textContent
 assert.ok(text.includes('项目进度表'), 'tasks tab rendered by default')
 const rootEl = document.getElementById('root').firstElementChild
 assert.equal(rootEl.style.overflowY, 'auto', 'panel root scrolls vertically when content overflows')
-assert.ok(rootEl.style.maxHeight.includes('72vh'), 'panel max height keeps long content scrollable')
+assert.ok(/max-height:\s*calc\((?:100vh - 88px|-88px \+ 100vh)\)/.test(rootEl.getAttribute('style') || ''), 'panel uses full available height and stays scrollable')
+assert.ok(rootEl.classList.contains('dzg-panel'), 'scoped visual system root class rendered')
+assert.ok(rootEl.querySelector('style').textContent.includes('.dzg-panel input[type="checkbox"].dzg-switch'), 'theme-scoped style sheet (checkbox reset + switch) rendered')
+assert.ok(rootEl.querySelectorAll('.dzg-task-row').length > 0, 'task rows use styled hover row class')
 assert.ok(text.includes('进度 / 说明'), 'expanded progress table rendered by default')
 assert.ok(text.includes('已暂停'), 'paused category rendered')
 assert.ok(text.includes('等摄像头到货'), 'paused resumeWhen rendered')
@@ -249,6 +252,10 @@ assert.ok(text.includes('旧备份永不自动删') && text.includes('当前 Win
 assert.ok(text.includes('立即备份'), 'manual backup button rendered')
 assert.ok(text.includes('一键还原（按类别勾选）') && text.includes('还原所选类别并重启 DSH'), 'category restore controls rendered')
 assert.ok(text.includes('大总管数据') && text.includes('DSH 数据') && text.includes('opencode 数据') && text.includes('Hermes 数据') && text.includes('Mnemon 数据'), 'all five restore categories rendered')
+const switchEls = [...document.querySelectorAll('input[type="checkbox"].dzg-switch')]
+assert.ok(switchEls.length >= 2, 'main settings use rendered toggle switches (Dazongguan + backup)')
+assert.ok(switchEls.some((el) => el.checked), 'backup switch reflects enabled fixture state')
+assert.ok(rootEl.querySelectorAll('details.dzg-fold').length >= 2, 'long backup safety notes are in collapsible fold, advanced section folded too')
 assert.ok(!text.includes('巡检节律'), 'legacy rhythm card removed')
 assert.ok(!text.includes('A4 工具动作'), 'legacy A4 action removed')
 console.log('render ok (settings):', text.slice(0, 90).replace(/\s+/g, ' '))

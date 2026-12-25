@@ -8,30 +8,67 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     const { useState, useEffect, useCallback } = React
     const T = (zh, en) => (typeof navigator !== 'undefined' && navigator.language && navigator.language.toLowerCase().startsWith('zh') ? zh : en)
+    // 主色沿用大总管/DSH 的蓝色强调；主题 token 的 brand-primary 在浅色主题是近似黑色，翻转时白字对比会不可控。
+    const ACCENT = '#339CFF'
+
+    // N13：面板视觉规范。全部使用宿主主题 token（浅/深色自适应），不引入外部资源。
+    const PANEL_CSS = `
+.dzg-panel{box-sizing:border-box;-webkit-font-smoothing:antialiased}
+.dzg-panel *{box-sizing:border-box}
+.dzg-panel button{font-family:inherit;transition:background-color .15s ease,border-color .15s ease,color .15s ease,box-shadow .15s ease,transform .1s ease}
+.dzg-panel button:not(:disabled){cursor:pointer}
+.dzg-panel button:not(:disabled):hover{filter:brightness(.985)}
+.dzg-panel button:not(:disabled):active{transform:translateY(1px)}
+.dzg-panel button:disabled{opacity:.52;cursor:not-allowed}
+.dzg-panel button:focus-visible,.dzg-panel select:focus-visible,.dzg-panel summary:focus-visible{outline:2px solid #339CFF;outline-offset:2px}
+.dzg-panel input,.dzg-panel select,.dzg-panel textarea{font-family:inherit}
+.dzg-panel input[type="checkbox"]{width:16px;height:16px;min-width:16px;margin:0;flex:0 0 16px;align-self:flex-start;accent-color:#339CFF;cursor:pointer}
+.dzg-panel input[type="checkbox"].dzg-switch{appearance:none;-webkit-appearance:none;position:relative;width:36px;height:20px;min-width:36px;padding:0;border:none;border-radius:999px;background:var(--dsw-alias-border-l2);align-self:center;vertical-align:middle;transition:background .16s ease}
+.dzg-panel input[type="checkbox"].dzg-switch::after{content:'';position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.28);transition:transform .16s ease}
+.dzg-panel input[type="checkbox"].dzg-switch:checked{background:#339CFF}
+.dzg-panel input[type="checkbox"].dzg-switch:checked::after{transform:translateX(16px)}
+.dzg-panel input[type="checkbox"].dzg-switch:disabled{opacity:.55}
+.dzg-panel input:not([type="checkbox"]):not([type="radio"]):focus,.dzg-panel select:focus,.dzg-panel textarea:focus{outline:none;border-color:#339CFF!important;box-shadow:0 0 0 3px rgba(51,156,255,.16)}
+.dzg-panel .dzg-tab:not(.dzg-tab-on):hover{background:var(--dsw-alias-bg-layer-1)!important;color:var(--dsw-alias-label-primary)!important}
+.dzg-panel details>summary{list-style:none;user-select:none}
+.dzg-panel details>summary::-webkit-details-marker{display:none}
+.dzg-panel details.dzg-fold>summary::before{content:'▸';display:inline-block;font-size:10px;line-height:1;color:var(--dsw-alias-label-tertiary);margin-right:6px;transition:transform .15s ease}
+.dzg-panel details.dzg-fold[open]>summary::before{transform:rotate(90deg)}
+.dzg-panel .dzg-task-row{transition:background-color .12s ease}
+.dzg-panel .dzg-task-row:hover{background:var(--dsw-alias-bg-layer-2)}
+.dzg-panel .dzg-task-row:focus-within{background:var(--dsw-alias-bg-layer-2)}
+.dzg-panel::-webkit-scrollbar{width:8px;height:8px}
+.dzg-panel::-webkit-scrollbar-track{background:transparent}
+.dzg-panel::-webkit-scrollbar-thumb{background:var(--dsw-alias-border-l2);border-radius:999px;border:2px solid transparent;background-clip:padding-box}
+.dzg-panel::-webkit-scrollbar-thumb:hover{background:var(--dsw-alias-label-tertiary);border:2px solid transparent;background-clip:padding-box}
+`
 
     const S = {
-      wrap: { padding: '4px 0 20px', color: 'var(--dsw-alias-label-primary)', fontSize: 13, lineHeight: 1.6 },
-      hero: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12, margin: '0 0 4px' },
-      title: { fontSize: 17, fontWeight: 650 },
-      h2: { fontSize: 14, fontWeight: 600, margin: '0 0 6px' },
-      sub: { fontSize: 12, color: 'var(--dsw-alias-label-tertiary)', margin: '0 0 12px' },
-      tabs: { display: 'flex', gap: 6, margin: '0 0 12px', borderBottom: '1px solid var(--dsw-alias-border-l2)', paddingBottom: 8, flexWrap: 'wrap' },
-      tab: { height: 28, padding: '0 13px', borderRadius: 9, border: '1px solid var(--dsw-alias-border-l2)', background: 'transparent', color: 'var(--dsw-alias-label-secondary)', fontSize: 12.5, cursor: 'pointer' },
-      tabOn: { background: '#339CFF', border: '1px solid #339CFF', color: '#fff' },
-      card: { border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 12, padding: '10px 12px', margin: '0 0 10px' },
+      wrap: { padding: '6px 2px 24px', color: 'var(--dsw-alias-label-primary)', fontSize: 13, lineHeight: 1.65 },
+      heroCard: { display: 'flex', flexDirection: 'column', gap: 10, padding: '16px 18px', margin: '0 0 12px', borderRadius: 16, border: '1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2))', background: 'linear-gradient(135deg, rgba(51,156,255,.11) 0%, rgba(51,156,255,.035) 38%, var(--dsw-alias-bg-layer-1, transparent) 76%)', boxShadow: '0 1px 2px rgba(0,0,0,.035)' },
+      hero: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', margin: 0 },
+      brand: { width: 42, height: 42, flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 13, color: '#fff', background: 'linear-gradient(135deg, #4CA7FF 0%, #2F73EB 100%)', boxShadow: '0 5px 12px rgba(37,99,235,.24)' },
+      title: { fontSize: 20, fontWeight: 700, letterSpacing: '-.2px', lineHeight: 1.3 },
+      h2: { fontSize: 14, fontWeight: 650, letterSpacing: '.1px', margin: '0 0 8px', lineHeight: 1.45 },
+      sub: { fontSize: 12.5, color: 'var(--dsw-alias-label-tertiary)', margin: '3px 0 0', lineHeight: 1.55 },
+      tabs: { display: 'flex', gap: 3, margin: '0 0 12px', padding: 4, borderRadius: 12, background: 'var(--dsw-alias-bg-layer-2)', width: 'fit-content', maxWidth: '100%', flexWrap: 'wrap', border: '1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2))' },
+      tab: { height: 30, padding: '0 14px', borderRadius: 9, border: '1px solid transparent', background: 'transparent', color: 'var(--dsw-alias-label-secondary)', fontSize: 12.5, fontWeight: 500, cursor: 'pointer', whiteSpace: 'nowrap' },
+      tabOn: { background: 'var(--dsw-alias-bg-layer-1)', border: '1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2))', color: ACCENT, fontWeight: 650, boxShadow: '0 1px 3px rgba(0,0,0,.09)' },
+      card: { border: '1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2))', borderRadius: 14, padding: '14px 16px', margin: '0 0 12px', background: 'var(--dsw-alias-bg-layer-1, transparent)', boxShadow: '0 1px 2px rgba(0,0,0,.035)' },
       row: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
-      btn: { height: 28, padding: '0 12px', borderRadius: 8, border: '1px solid #339CFF', background: '#339CFF', color: '#fff', fontSize: 12.5, cursor: 'pointer' },
-      btnGhost: { height: 28, padding: '0 12px', borderRadius: 8, border: '1px solid var(--dsw-alias-border-l2)', background: 'transparent', color: 'var(--dsw-alias-label-secondary)', fontSize: 12.5, cursor: 'pointer' },
-      input: { height: 30, padding: '0 9px', borderRadius: 8, border: '1px solid var(--dsw-alias-border-l2)', background: 'transparent', color: 'var(--dsw-alias-label-primary)', fontSize: 12.5, boxSizing: 'border-box' },
-      label: { fontSize: 12, color: 'var(--dsw-alias-label-tertiary)', display: 'block', margin: '8px 0 3px' },
-      badge: { fontSize: 11, padding: '1px 7px', borderRadius: 999, border: '1px solid var(--dsw-alias-border-l2)', color: 'var(--dsw-alias-label-secondary)', whiteSpace: 'nowrap' },
-      itemSum: { fontSize: 12.5, color: 'var(--dsw-alias-label-secondary)', whiteSpace: 'pre-wrap', wordBreak: 'break-word' },
-      meta: { fontSize: 11.5, color: 'var(--dsw-alias-label-tertiary)', marginTop: 3 },
-      ok: { color: '#1a9c62', fontSize: 12 },
-      err: { color: '#d9534f', fontSize: 12 },
-      hint: { fontSize: 11.5, color: 'var(--dsw-alias-label-tertiary)' },
-      field: { display: 'flex', flexDirection: 'column', minWidth: 140, flex: '1 1 160px' },
-      grid: { display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' },
+      btn: { height: 32, padding: '0 14px', borderRadius: 9, border: '1px solid #339CFF', background: '#339CFF', color: '#fff', fontSize: 12.5, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap', boxShadow: '0 1px 3px rgba(51,156,255,.24)' },
+      btnGhost: { height: 32, padding: '0 13px', borderRadius: 9, border: '1px solid var(--dsw-alias-border-l2)', background: 'var(--dsw-alias-bg-layer-1, transparent)', color: 'var(--dsw-alias-label-secondary)', fontSize: 12.5, fontWeight: 500, cursor: 'pointer', whiteSpace: 'nowrap' },
+      input: { height: 34, padding: '0 10px', borderRadius: 9, border: '1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2))', background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-primary)', fontSize: 12.5, boxSizing: 'border-box' },
+      label: { fontSize: 12, fontWeight: 500, color: 'var(--dsw-alias-label-secondary)', display: 'block', margin: '0 0 5px', lineHeight: 1.45 },
+      badge: { display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, fontWeight: 500, lineHeight: 1.5, padding: '2px 8px', borderRadius: 999, border: '1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2))', background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-secondary)', whiteSpace: 'nowrap' },
+      itemSum: { fontSize: 12.5, color: 'var(--dsw-alias-label-secondary)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', lineHeight: 1.7 },
+      meta: { fontSize: 11.5, color: 'var(--dsw-alias-label-tertiary)', marginTop: 4, lineHeight: 1.6 },
+      ok: { color: 'var(--dsw-alias-state-success-primary, #1a9c62)', fontSize: 12 },
+      err: { color: 'var(--dsw-alias-state-error-primary, #d9534f)', fontSize: 12 },
+      hint: { fontSize: 12, color: 'var(--dsw-alias-label-tertiary)', lineHeight: 1.6 },
+      field: { display: 'flex', flexDirection: 'column', minWidth: 140, flex: '1 1 180px' },
+      grid: { display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' },
+      softPanel: { padding: '10px 12px', borderRadius: 11, background: 'var(--dsw-alias-bg-layer-2)', border: '1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2))' },
     }
 
     const RANGES = [['7d', '最近 1 周', '1 week'], ['14d', '最近 2 周', '2 weeks'], ['30d', '最近 1 个月', '30 days'], ['all', '全部', 'All']]
@@ -284,14 +321,15 @@ window.__ModuleLoader__.load({
 
       const set = (k, v) => setForm((prev) => prev ? { ...prev, [k]: v } : prev)
       const input = (value, onChange, extra) => h('input', { style: S.input, value: value ?? '', onChange: (e) => onChange(e.target.value), ...(extra || {}) })
-      const field = (label, node) => h('div', { style: S.field }, h('label', { style: S.label }, label), node)
+      const field = (label, node, extra) => h('div', { style: { ...S.field, ...(extra || {}) } }, h('label', { style: S.label }, label), node)
+      const panelCss = () => h('style', { key: 'dzg-panel-css' }, PANEL_CSS)
 
-      if (loading) return h('div', { style: S.wrap }, T('正在加载大总管…', 'Loading…'))
-      if (err) return h('div', { style: S.wrap }, h('div', { style: S.err }, T('加载失败：', 'Load failed: ') + err), h('button', { style: S.btnGhost, onClick: () => { setLoading(true); void load() } }, T('重试', 'Retry')))
+      if (loading) return h('div', { className: 'dzg-panel', style: S.wrap }, panelCss(), T('正在加载大总管…', 'Loading…'))
+      if (err) return h('div', { className: 'dzg-panel', style: S.wrap }, panelCss(), h('div', { style: S.err }, T('加载失败：', 'Load failed: ') + err), h('button', { style: S.btnGhost, onClick: () => { setLoading(true); void load() } }, T('重试', 'Retry')))
 
       // ── onboarding（v4）──
       if (onboard && data && stageNow === 'welcome') {
-        return h('div', { style: S.wrap },
+        return h('div', { className: 'dzg-panel', style: S.wrap }, panelCss(),
           h('div', { style: S.title }, '👋 ' + T('欢迎使用大总管', 'Welcome to Dazongguan')),
           h('div', { style: S.sub }, T('大总管是你的个人助理。第一次见面，它必须先「了解你」：读你最近的会话，弄清你在忙什么、常用哪些助手、有什么工作习惯。了解完成前它不会开始其他工作；完成时会先给你一份了解报告，然后一起工作。', 'Your personal assistant must first get to know you: what you are working on, which assistants you use, and how you like to work. No other work starts until that report is ready.')),
           h('div', { style: S.card },
@@ -306,9 +344,9 @@ window.__ModuleLoader__.load({
 
       if (data && stageNow === 'learning') {
         const lp = learningClientProgress(data.ledger && data.ledger.job, data.state)
-        const bar = h('div', { style: { height: 8, borderRadius: 999, background: 'var(--dsw-alias-border-l2)', overflow: 'hidden', marginTop: 8 } }, h('div', { style: { height: '100%', width: `${lp.pct}%`, background: '#339CFF', transition: 'width 300ms' } }))
+        const bar = h('div', { style: { height: 8, borderRadius: 999, background: 'var(--dsw-alias-border-l2)', overflow: 'hidden', marginTop: 8 } }, h('div', { style: { height: '100%', width: `${lp.pct}%`, background: ACCENT, transition: 'width 300ms' } }))
         const progressLine = `${lp.total ? T(`已看 ${lp.done}/${lp.total} 个会话 · `, `Reviewed ${lp.done}/${lp.total} sessions · `) : ''}${lp.label}`
-        return h('div', { style: S.wrap },
+        return h('div', { className: 'dzg-panel', style: S.wrap }, panelCss(),
           h('div', { style: S.title }, '👋 ' + T('我正在了解你', 'Getting to know you')),
           h('div', { style: S.sub }, T('请稍等，我还在了解你。等我看完你最近的会话，会先给你一份了解报告，然后我们再一起工作。', 'Please wait while I get to know you. Once your recent sessions are reviewed, I will give you a report and then we can start working together.')),
           h('div', { style: S.card },
@@ -324,7 +362,7 @@ window.__ModuleLoader__.load({
       const job = data.ledger && data.ledger.job
       const jobPhase = job ? ({ summarize: T('逐会话摘要', 'Summarizing'), merge: T('归并工作项 + 提炼习惯', 'Merging'), habits: T('提炼习惯', 'Habits') }[job.phase] || job.phase) : ''
       const jobPct = job && job.total ? Math.min(100, Math.round((Number(job.done) || 0) / job.total * 100)) : 0
-      const tabBtn = (id, label) => h('button', { key: id, style: tab === id ? { ...S.tab, ...S.tabOn } : S.tab, onClick: () => setTab(id) }, label)
+      const tabBtn = (id, label) => h('button', { key: id, type: 'button', className: tab === id ? 'dzg-tab dzg-tab-on' : 'dzg-tab', 'aria-selected': tab === id, style: tab === id ? { ...S.tab, ...S.tabOn } : S.tab, onClick: () => setTab(id) }, label)
 
       // ── 任务看板 + 任务档案 ──────────────────────────────────────────────────
       const dossierView = (t) => {
@@ -340,7 +378,7 @@ window.__ModuleLoader__.load({
         const notes = String(t.notes || '').trim()
         if (!notes) return null
         const shown = notes.length > 320 ? notes.slice(0, 160) + ' … ' + notes.slice(-160) : notes
-        return h('div', { title: notes, style: { ...S.meta, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, `📝 备注：${shown}`)
+        return h('div', { title: notes, style: { ...S.meta, marginTop: 6, padding: '6px 9px', borderRadius: 8, background: 'var(--dsw-alias-bg-layer-2)', borderLeft: '2px solid var(--dsw-alias-border-l2)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: 'var(--dsw-alias-label-secondary)' } }, `📝 备注：${shown}`)
       }
 
       // ── 项目进度表（任务）───────────────────────────────────────────────
@@ -362,8 +400,8 @@ window.__ModuleLoader__.load({
         })
         return part.join(' · ') + (list.length > max ? ` 等 ${list.length} 项` : '')
       }
-      const tdStyle = { padding: '7px 8px', borderTop: '1px solid var(--dsw-alias-border-l2)', verticalAlign: 'top', fontSize: 12.5 }
-      const thStyle = { padding: '4px 8px', textAlign: 'left', fontWeight: 600, fontSize: 11.5, color: 'var(--dsw-alias-label-tertiary)', whiteSpace: 'nowrap' }
+      const tdStyle = { padding: '11px 10px', borderTop: '1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2))', verticalAlign: 'top', fontSize: 12.5, lineHeight: 1.65 }
+      const thStyle = { padding: '8px 10px', textAlign: 'left', fontWeight: 600, fontSize: 11, color: 'var(--dsw-alias-label-tertiary)', whiteSpace: 'nowrap', letterSpacing: '.02em' }
       const goCell = (tk) => {
         if (tk.status === 'paused') return h('div', null, h('div', { style: { color: '#8a6d00', fontWeight: 600 } }, `⏸ ${tk.resumeWhen || '恢复条件待大总管补'}`), tk.nextStep ? h('div', { style: S.meta }, `下一步建议：${tk.nextStep}`) : null)
         if (tk.error) return h('div', { style: { ...S.err, whiteSpace: 'pre-wrap' } }, `失败：${tk.error}`)
@@ -378,14 +416,14 @@ window.__ModuleLoader__.load({
         tk.due ? h('div', { style: S.meta }, `截止 ${String(tk.due).slice(0, 24)}`) : null)
       const taskTable = (list) => {
         const cols = [['任务', 'Task'], ['负责', 'Owner'], ['进度 / 说明', 'Progress'], ['时间节点', 'Timeline']]
-        return h('div', { style: { overflowX: 'auto' } },
-          h('table', { style: { width: '100%', borderCollapse: 'collapse', minWidth: 660 } },
-            h('thead', null, h('tr', null, cols.map((c) => h('th', { key: c[0], style: thStyle }, T(c[0], c[1]))))),
+        return h('div', { style: { overflowX: 'auto', borderRadius: 11, border: '1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2))', background: 'var(--dsw-alias-bg-layer-1, transparent)' } },
+          h('table', { style: { width: '100%', borderCollapse: 'collapse', minWidth: 680 } },
+            h('thead', { style: { background: 'var(--dsw-alias-bg-layer-2)' } }, h('tr', null, cols.map((c) => h('th', { key: c[0], style: thStyle }, T(c[0], c[1]))))),
             h('tbody', null, list.map((tk) => {
-              return h('tr', { key: tk.id },
-                h('td', { style: { ...tdStyle, minWidth: 190 } },
+              return h('tr', { key: tk.id, className: 'dzg-task-row' },
+                h('td', { style: { ...tdStyle, minWidth: 200 } },
                   h('div', { style: S.row },
-                    h('span', { style: { fontWeight: 600 } }, tk.title),
+                    h('span', { style: { fontWeight: 650, fontSize: 13, lineHeight: 1.55 } }, tk.title),
         tk.source === 'insight' ? h('span', { style: S.badge }, T('了解你', 'insight')) : null,
                     tk.source === 'dispatch' ? h('span', { style: S.badge }, T('派活', 'dispatch')) : null,
                     tk.source === 'watch-check' ? h('span', { style: S.badge }, T('关注查看', 'watch')) : null,
@@ -394,36 +432,37 @@ window.__ModuleLoader__.load({
                   tk.meshTaskId ? h('div', { style: S.meta }, tk.meshTaskId + (tk.continued ? ' · 续接原会话' : '')) : null,
                   notesView(tk),
                   dossierView(tk)),
-                h('td', { style: { ...tdStyle, whiteSpace: 'nowrap' } }, tk.agent || '—'),
-                h('td', { style: { ...tdStyle, minWidth: 200 } }, goCell(tk)),
-                h('td', { style: { ...tdStyle, minWidth: 120 } }, timeCell(tk)))
+                h('td', { style: { ...tdStyle, whiteSpace: 'nowrap', color: 'var(--dsw-alias-label-secondary)', fontSize: 12 } }, tk.agent || '—'),
+                h('td', { style: { ...tdStyle, minWidth: 220 } }, goCell(tk)),
+                h('td', { style: { ...tdStyle, minWidth: 132 } }, timeCell(tk)))
             }))))
       }
       const tasksTab = h('div', null,
-        h('div', { style: { ...S.card, padding: '12px 14px' } },
+        h('div', { style: { ...S.card, padding: '15px 16px' } },
           h('div', { style: S.row },
             h('div', null,
-              h('div', { style: { fontSize: 16, fontWeight: 700 } }, T('项目进度表', 'Project progress board')),
-              h('div', { style: { ...S.hint, marginTop: 2 } }, T('按阶段分类，可展开收起；收起看汇总，展开看详情（点任务可看档案）。状态与下一步由大总管维护。', 'Grouped by stage; expand for details; click a task for its dossier.'))),
+              h('div', { style: { fontSize: 15.5, fontWeight: 700, letterSpacing: '.1px' } }, T('项目进度表', 'Project progress board')),
+              h('div', { style: { ...S.hint, marginTop: 3 } }, T('按阶段分类，可展开收起；收起看汇总，展开看详情（点任务可看档案）。状态与下一步由大总管维护。', 'Grouped by stage; expand for details; click a task for its dossier.'))),
             h('div', { style: { ...S.row, marginLeft: 'auto' } },
-              tasksBy.done.length ? h('button', { type: 'button', style: { ...S.btnGhost, height: 26, fontSize: 12 }, disabled: busy, onClick: () => { void archiveAllDone(tasksBy.done) } }, `${T('归档全部已完成', 'Archive all done')}（${tasksBy.done.length}）`) : null,
-              h('button', { type: 'button', style: { ...S.btnGhost, height: 26, fontSize: 12 }, onClick: () => setAllTasks(true) }, T('全部展开', 'Expand all')),
-              h('button', { type: 'button', style: { ...S.btnGhost, height: 26, fontSize: 12 }, onClick: () => setAllTasks(false) }, T('全部收起', 'Collapse all')))),
-          h('div', { style: { ...S.row, marginTop: 10, gap: 6 } },
-            TASK_SECTIONS.map((sec) => h('span', { key: sec.key, style: { ...S.badge, borderColor: sec.color + '55', color: sec.color, fontWeight: 600 } }, `${sec.icon} ${T(sec.zh, sec.en)} ${tasksBy[sec.key].length}`)),
+              tasksBy.done.length ? h('button', { type: 'button', style: { ...S.btnGhost, height: 30, fontSize: 12, padding: '0 10px' }, disabled: busy, onClick: () => { void archiveAllDone(tasksBy.done) } }, `${T('归档全部已完成', 'Archive all done')}（${tasksBy.done.length}）`) : null,
+              h('button', { type: 'button', style: { ...S.btnGhost, height: 30, fontSize: 12, padding: '0 10px' }, onClick: () => setAllTasks(true) }, T('全部展开', 'Expand all')),
+              h('button', { type: 'button', style: { ...S.btnGhost, height: 30, fontSize: 12, padding: '0 10px' }, onClick: () => setAllTasks(false) }, T('全部收起', 'Collapse all')))),
+          h('div', { style: { ...S.row, marginTop: 12, gap: 8 } },
+            TASK_SECTIONS.map((sec) => h('span', { key: sec.key, style: { ...S.badge, borderColor: sec.color + '33', background: sec.color + '10', color: sec.color, fontWeight: 600 } }, `${sec.icon} ${T(sec.zh, sec.en)} ${tasksBy[sec.key].length}`)),
             h('span', { style: { ...S.hint, marginLeft: 'auto' } }, `${T('共', 'total')} ${tasks.length} ${T('项', 'tasks')}`))),
         TASK_SECTIONS.map((sec) => {
           const list = tasksBy[sec.key]
           const open = taskOpen(sec.key)
           const sum = taskPreview(sec.key, list)
           return h('div', { key: sec.key, style: { ...S.card, padding: 0, overflow: 'hidden' } },
-            h('button', { type: 'button', 'aria-expanded': open, title: T(open ? '点击收起' : '点击展开', open ? 'Click to collapse' : 'Click to expand'), style: { width: '100%', display: 'flex', alignItems: 'center', gap: 8, padding: '9px 12px', background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', textAlign: 'left', font: 'inherit' }, onClick: () => setTaskFold((prev) => ({ ...prev, [sec.key]: !open })) },
-              h('span', { style: { fontSize: 11, width: 12, color: 'var(--dsw-alias-label-tertiary)', flex: 'none' } }, open ? '▾' : '▸'),
+            h('button', { type: 'button', 'aria-expanded': open, title: T(open ? '点击收起' : '点击展开', open ? 'Click to collapse' : 'Click to expand'), style: { width: '100%', display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', background: open ? `linear-gradient(90deg, ${sec.color}12, transparent 55%)` : 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', textAlign: 'left', font: 'inherit' }, onClick: () => setTaskFold((prev) => ({ ...prev, [sec.key]: !open })) },
+              h('span', { style: { fontSize: 10, width: 12, color: 'var(--dsw-alias-label-tertiary)', flex: 'none', textAlign: 'center' } }, open ? '▾' : '▸'),
               h('span', { style: { fontSize: 13, flex: 'none' } }, sec.icon),
-              h('span', { style: { fontWeight: 650, fontSize: 13.5, whiteSpace: 'nowrap', color: sec.color } }, T(sec.zh, sec.en)),
-              h('span', { style: { ...S.badge, fontWeight: 700, color: sec.color, borderColor: sec.color + '66', flex: 'none' } }, String(list.length)),
+              h('span', { style: { width: 3, height: 14, borderRadius: 999, background: sec.color, flex: 'none' } }),
+              h('span', { style: { fontWeight: 650, fontSize: 13.5, whiteSpace: 'nowrap', color: 'var(--dsw-alias-label-primary)' } }, T(sec.zh, sec.en)),
+              h('span', { style: { ...S.badge, fontWeight: 700, color: sec.color, borderColor: sec.color + '33', background: sec.color + '12', padding: '1px 7px', flex: 'none' } }, String(list.length)),
               h('span', { style: { fontSize: 12, color: 'var(--dsw-alias-label-tertiary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0 } }, sum)),
-            open ? (list.length ? h('div', { style: { borderTop: '1px solid var(--dsw-alias-border-l2)', padding: '0 8px 8px' } }, taskTable(list)) : h('div', { style: { ...S.hint, padding: '6px 14px 10px', borderTop: '1px solid var(--dsw-alias-border-l2)' } }, T('暂无任务', 'No tasks'))) : null)
+            open ? (list.length ? h('div', { style: { borderTop: '1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2))', padding: '0 12px 12px' } }, taskTable(list)) : h('div', { style: { ...S.hint, padding: '8px 16px 12px', borderTop: '1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2))' } }, T('暂无任务', 'No tasks'))) : null)
         }),
         notice ? h('div', { style: { ...S.ok, marginTop: 4 } }, notice) : null)
 
@@ -632,10 +671,10 @@ window.__ModuleLoader__.load({
       const settingsTab = form ? h('div', null,
         h('div', { style: S.card },
           h('div', { style: S.h2 }, T('大总管', 'Dazongguan')),
-          h('label', { style: { ...S.row, gap: 6, cursor: 'pointer' } },
-            h('input', { type: 'checkbox', checked: !!form.enabled, onChange: (e) => set('enabled', e.target.checked) }),
+          h('label', { style: { ...S.row, gap: 9, cursor: 'pointer', fontWeight: 600, fontSize: 13.5, color: 'var(--dsw-alias-label-primary)' } },
+            h('input', { type: 'checkbox', className: 'dzg-switch', checked: !!form.enabled, onChange: (e) => set('enabled', e.target.checked) }),
             h('span', null, T('启用大总管（自动巡检 / 了解你 / 提醒 / 派活）', 'Enable Dazongguan'))),
-          h('div', { style: { ...S.hint, marginTop: 4 } }, T('关闭后不再唤醒、不再运算；任务看板与任务档案保留。', 'When off, no triggers run; tasks and dossiers stay.'))),
+          h('div', { style: { ...S.hint, marginTop: 7 } }, T('关闭后不再唤醒、不再运算；任务看板与任务档案保留。', 'When off, no triggers run; tasks and dossiers stay.'))),
         h('div', { style: S.card }, h('div', { style: S.h2 }, T('模型 / LLM', 'Model / LLM')),
           h('div', { style: S.grid },
             field(T('启用 LLM', 'Enable LLM'), h('input', { type: 'checkbox', checked: !!form.llmEnabled, onChange: (e) => set('llmEnabled', e.target.checked) })),
@@ -681,33 +720,45 @@ window.__ModuleLoader__.load({
             field(T('Windows 通知弹窗', 'Windows toast notifications'), h('input', { type: 'checkbox', checked: form.windowsToast !== false, onChange: (e) => set('windowsToast', e.target.checked) }))),
           h('div', { style: { ...S.hint, marginTop: 4 } }, T('大总管的汇报、提醒、任务调研都投递到它的专属会话；会话不存在时会在首次引导完成时自动新建。', 'Reports, reminders and task-research requests go to its owner session.'))),
         h('div', { style: S.card },
-          h('div', { style: S.h2 }, T('Agent 数据备份', 'Agent data backup')),
-          h('label', { style: { ...S.row, gap: 6, cursor: 'pointer' } },
-            h('input', { type: 'checkbox', checked: !!form.backupEnabled, onChange: (e) => set('backupEnabled', e.target.checked) }),
-            h('span', null, T('启用 Agent 数据备份（默认关闭）', 'Enable Agent data backup (off by default)'))),
-          h('div', { style: S.grid },
-            field(T('备份存放目录', 'Backup folder'), input(form.backupDir, (v) => set('backupDir', v), { placeholder: 'D:\\DSH Workspace\\dsh-dazongguan-backups' })),
-            field(T('每天几点做增量', 'Daily incremental time'), input(form.backupDailyAt, (v) => set('backupDailyAt', v), { type: 'time' }))),
-          h('div', { style: { ...S.hint, marginTop: 4 } }, T('默认关闭；打开并保存后立即做首次全量，之后每天在设定时间做增量（错过则下次运行时补做）。范围=核心用户数据：配置、凭证、会话、记忆、任务/档案、技能、数据库与 Hermes 状态等；排除可重装的运行时、依赖、工具包、临时缓存和日志。凭证只放在本地备份目录并限制为当前 Windows 用户可读，不会写进日志或会话。旧备份永不自动删除，只提示占用/磁盘不足。', 'Off by default. Turning it on saves an initial full backup, then a daily incremental backup. Core user data only; reinstallable runtimes/caches are excluded. Credentials stay in the owner-only backup folder and are never logged. Old backups are never deleted automatically.')),
-          h('div', { style: { ...S.row, marginTop: 6 } },
-            h('span', { style: S.badge }, bk.running ? T('备份中', 'Running') : (bk.enabled ? T('已开启', 'On') : T('默认关闭', 'Off'))),
-            h('span', { style: S.hint }, bkStatusText),
-            bk.enabled && !bk.running ? h('span', { style: S.hint }, bk.due ? T('已到点，马上执行', 'Due now') : (bk.nextDueAt ? T(`下次自动：${fmtTime(bk.nextDueAt)}`, `Next: ${fmtTime(bk.nextDueAt)}`) : '')) : null),
-          h('div', { style: { ...S.hint, marginTop: 2 } }, `已用备份空间约 ${fmtBytes(bk.objectBytes || 0)} · ${bk.totalSnapshots || 0} 个备份时间点；旧备份永不自动删` + (bkRestoreText ? ` · ${bkRestoreText}` : '')),
-          h('div', { style: { ...S.row, marginTop: 6 } },
-            h('button', { type: 'button', style: S.btnGhost, disabled: busy || bk.running || !bk.enabled, onClick: () => { void runBackupNow() } }, bk.running ? T('正在备份…', 'Backing up…') : T('立即备份', 'Back up now')),
-            h('span', { style: S.hint }, T('首次全量、之后只存变化；改开关/目录/时间请点页面最下方「保存设置」。', 'First run is full, later runs are incremental. Save settings at the bottom after editing.'))),
-          bkSnaps.length ? h('div', { style: { borderTop: '1px solid var(--dsw-alias-border-l2)', marginTop: 8, paddingTop: 6 } },
-            h('div', { style: { ...S.hint, marginBottom: 4 } }, T('一键还原（按类别勾选）：选一个备份时间点和要恢复的类别。会先自动备份现网数据，再结束 DSH、写回并自动重启 DSH；失败自动回滚到还原前。仅桌面版可用，当前会话会中断。', 'Restore by category: pick a backup point and categories. Current data is backed up first, then DSH is stopped, restored and restarted automatically.')),
+          h('div', { style: { ...S.row, alignItems: 'flex-start', gap: 12 } },
+            h('div', { style: { flex: '1 1 300px', minWidth: 0 } },
+              h('div', { style: { ...S.h2, marginBottom: 3 } }, T('Agent 数据备份', 'Agent data backup')),
+              h('div', { style: S.hint }, T('保护核心配置、凭证、会话和记忆；首次全量，之后每天增量。', 'Protect core config, credentials, sessions and memory; full first, then daily incremental.'))),
+            h('label', { style: { ...S.row, gap: 8, cursor: 'pointer', fontWeight: 600, fontSize: 12.5, color: 'var(--dsw-alias-label-primary)', paddingTop: 2 } },
+              h('input', { type: 'checkbox', className: 'dzg-switch', checked: !!form.backupEnabled, onChange: (e) => set('backupEnabled', e.target.checked) }),
+              h('span', null, T('启用 Agent 数据备份（默认关闭）', 'Enable Agent data backup (off by default)')))) ,
+          h('div', { style: { ...S.grid, marginTop: 12 } },
+            field(T('备份存放目录', 'Backup folder'), input(form.backupDir, (v) => set('backupDir', v), { placeholder: 'D:\\DSH Workspace\\dsh-dazongguan-backups' }), { flex: '2 1 340px' }),
+            field(T('每天几点做增量', 'Daily incremental time'), input(form.backupDailyAt, (v) => set('backupDailyAt', v), { type: 'time' }), { flex: '0 1 180px' })),
+          h('details', { className: 'dzg-fold', style: { marginTop: 10 } },
+            h('summary', { style: { ...S.hint, color: 'var(--dsw-alias-label-secondary)' } }, T('备份范围与安全说明', 'Backup scope & safety')),
+            h('div', { style: { ...S.hint, marginTop: 6, paddingLeft: 16, lineHeight: 1.7 } }, T('默认关闭；打开并保存后立即做首次全量，之后每天在设定时间做增量（错过则下次运行时补做）。范围=核心用户数据：配置、凭证、会话、记忆、任务/档案、技能、数据库与 Hermes 状态等；排除可重装的运行时、依赖、工具包、临时缓存和日志。凭证只放在本地备份目录并限制为当前 Windows 用户可读，不会写进日志或会话。旧备份永不自动删除，只提示占用/磁盘不足。', 'Off by default. Turning it on saves an initial full backup, then a daily incremental backup. Core user data only; reinstallable runtimes/caches are excluded. Credentials stay in the owner-only backup folder and are never logged. Old backups are never deleted automatically.'))),
+          h('div', { style: { ...S.softPanel, marginTop: 12 } },
+            h('div', { style: { ...S.row, gap: 6 } },
+              h('span', { style: { ...S.badge, fontWeight: 600, color: bk.running ? ACCENT : (bk.enabled ? 'var(--dsw-alias-state-success-primary, #1a9c62)' : 'var(--dsw-alias-label-tertiary)'), borderColor: 'transparent', background: bk.running ? 'rgba(51,156,255,.12)' : (bk.enabled ? 'rgba(26,156,98,.10)' : 'var(--dsw-alias-bg-layer-1)') } }, bk.running ? T('备份中…', 'Running…') : (bk.enabled ? T('已开启', 'On') : T('默认关闭', 'Off'))),
+              h('span', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)', flex: '1 1 280px', minWidth: 0 } }, bkStatusText),
+              bk.enabled && !bk.running && bk.nextDueAt ? h('span', { style: { ...S.hint, marginLeft: 'auto', whiteSpace: 'nowrap' } }, bk.due ? T('已到点，马上执行', 'Due now') : T(`下次自动：${fmtTime(bk.nextDueAt)}`, `Next: ${fmtTime(bk.nextDueAt)}`)) : null),
+            h('div', { style: { ...S.hint, marginTop: 5, display: 'flex', flexWrap: 'wrap', gap: '4px 12px' } },
+              h('span', null, T('已用备份空间约 ', 'Used about ') + fmtBytes(bk.objectBytes || 0)),
+              h('span', null, T('旧备份永不自动删', 'Old backups are never deleted automatically')),
+              bk.totalSnapshots ? h('span', null, T(`${bk.totalSnapshots} 个备份时间点`, `${bk.totalSnapshots} backup points`)) : null,
+              bkRestoreText ? h('span', { style: { color: 'var(--dsw-alias-label-secondary)' } }, bkRestoreText) : null)),
+          h('div', { style: { ...S.row, marginTop: 12, alignItems: 'center' } },
+            h('button', { type: 'button', style: { ...S.btnGhost, height: 30, fontSize: 12 }, disabled: busy || bk.running || !bk.enabled, onClick: () => { void runBackupNow() } }, bk.running ? T('正在备份…', 'Backing up…') : T('立即备份', 'Back up now')),
+            h('span', { style: { ...S.hint, flex: '1 1 240px', minWidth: 0 } }, T('首次全量，之后只存变化；改开关/目录/时间后请点下方「保存设置」。', 'First run is full, later runs are incremental. Save settings below after editing.'))),
+          bkSnaps.length ? h('div', { style: { marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2))' } },
+            h('div', { style: { ...S.row, gap: 8, marginBottom: 8, alignItems: 'baseline' } },
+              h('span', { style: { fontSize: 13, fontWeight: 650 } }, T('一键还原（按类别勾选）', 'Restore by category')),
+              h('span', { style: { ...S.hint, flex: '1 1 260px', minWidth: 0 } }, T('选一个备份时间点和要恢复的类别。会先自动备份现网数据，再结束 DSH、写回并自动重启 DSH；失败自动回滚到还原前。仅桌面版可用，当前会话会中断。', 'Pick a backup point and categories. Current data is backed up first, then DSH is stopped, restored and restarted automatically.'))),
             h('div', { style: S.grid },
-              field(T('备份时间点', 'Backup point'), h('select', { style: S.input, value: bkSelSnap, onChange: (e) => setBackupSnap(e.target.value) },
-                bkSnaps.map((x) => h('option', { key: x.id, value: x.id }, `${fmtTime(x.createdAt)} · ${x.type === 'full' ? T('全量', 'Full') : T('增量', 'Incremental')} · ${x.fileCount} 个文件 · ${fmtBytes(x.totalBytes)}`)))),
-              h('div', { style: { display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', paddingBottom: 4 } },
-                bkCats.map((c) => h('label', { key: c.id, style: { display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, cursor: 'pointer' } },
-                  h('input', { type: 'checkbox', checked: !backupCats || backupCats[c.id] !== false, onChange: () => setBackupCats((prev) => { const cur = prev || {}; return { ...cur, [c.id]: cur[c.id] === false ? true : false } }) }),
-                  c.label || c.id))),
-              h('button', { type: 'button', style: { ...S.btnGhost, borderColor: '#d9534f', color: '#d9534f' }, disabled: busy || !bkSelSnap || !bkSelCats.length, onClick: () => { void restoreBackup(bkSelSnap, bkSelCats, bkSelectedSnapshot) } }, T('还原所选类别并重启 DSH', 'Restore selected & restart DSH')))) : h('div', { style: { ...S.hint, marginTop: 6 } }, T('完成至少一次备份后，这里会出现可勾选类别的还原入口。', 'After the first backup, restore options appear here.'))),
-        h('details', { style: S.card }, h('summary', { style: { ...S.h2, cursor: 'pointer' } }, T('高级（可选）', 'Advanced')),
+              field(T('备份时间点', 'Backup point'), h('select', { style: { ...S.input, width: '100%' }, value: bkSelSnap, onChange: (e) => setBackupSnap(e.target.value) },
+                bkSnaps.map((x) => h('option', { key: x.id, value: x.id }, `${fmtTime(x.createdAt)} · ${x.type === 'full' ? T('全量', 'Full') : T('增量', 'Incremental')} · ${x.fileCount} 个文件 · ${fmtBytes(x.totalBytes)}`))), { flex: '1 1 280px' })),
+            h('div', { style: { ...S.row, gap: 6, marginTop: 8 } },
+              bkCats.map((c) => h('label', { key: c.id, style: { display: 'inline-flex', alignItems: 'center', gap: 5, padding: '4px 9px', border: '1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2))', borderRadius: 999, background: 'var(--dsw-alias-bg-layer-2)', fontSize: 11.5, cursor: 'pointer', whiteSpace: 'nowrap' } },
+                h('input', { type: 'checkbox', checked: !backupCats || backupCats[c.id] !== false, onChange: () => setBackupCats((prev) => { const cur = prev || {}; return { ...cur, [c.id]: cur[c.id] === false ? true : false } }) }),
+                c.label || c.id)),
+              h('button', { type: 'button', style: { ...S.btnGhost, marginLeft: 'auto', borderColor: 'rgba(217,83,79,.38)', color: 'var(--dsw-alias-state-error-primary, #d9534f)', background: 'rgba(217,83,79,.06)', fontWeight: 600 }, disabled: busy || !bkSelSnap || !bkSelCats.length, onClick: () => { void restoreBackup(bkSelSnap, bkSelCats, bkSelectedSnapshot) } }, T('还原所选类别并重启 DSH', 'Restore selected & restart DSH')))) : h('div', { style: { ...S.hint, marginTop: 10 } }, T('完成至少一次备份后，这里会出现可勾选类别的还原入口。', 'After the first backup, restore options appear here.'))),
+        h('details', { className: 'dzg-fold', style: S.card }, h('summary', { style: { ...S.h2, cursor: 'pointer', margin: 0 } }, T('高级（可选）', 'Advanced')),
           h('div', { style: { ...S.h2, marginTop: 8 } }, T('跨设备同步（可选）', 'Cross-device sync')),
           h('div', { style: S.grid },
             field(T('启用同步', 'Enable sync'), h('input', { type: 'checkbox', checked: !!form.syncEnabled, onChange: (e) => set('syncEnabled', e.target.checked) })),
@@ -717,23 +768,35 @@ window.__ModuleLoader__.load({
             field(T('同步间隔（分钟）', 'Sync interval (min)'), input(form.syncInterval, (v) => set('syncInterval', v), { type: 'number' })),
             h('button', { style: S.btnGhost, disabled: busy, onClick: async () => { setBusy(true); try { const r = await rpc('sync.run'); setNotice(r.skipped ? T('同步未启用', 'Sync disabled') : T('同步完成', 'Synced')) } catch (e) { setNotice(String(e && e.message ? e.message : e)) } finally { setBusy(false) } } }, T('立即同步', 'Sync now'))),
           h('div', { style: { ...S.hint, marginTop: 4 } }, T('同步用户自己创建的规则、任务和画像；内置规则、设置（含凭据）、关注项、任务档案、主动建议和事件记录不同步。', 'Syncs user-created triggers, tasks and profile; built-in triggers, settings/credentials, watches, dossiers, suggestions and events are not synced.'))),
-        h('div', { style: S.row },
-          h('button', { style: S.btn, disabled: busy, onClick: () => { void save() } }, busy ? T('保存中…', 'Saving…') : T('保存设置', 'Save settings')),
-          notice ? h('span', { style: S.ok }, notice) : null),
+        h('div', { style: { ...S.row, ...S.softPanel, marginTop: 12, padding: '10px 12px', gap: 10 } },
+          h('button', { type: 'button', style: S.btn, disabled: busy, onClick: () => { void save() } }, busy ? T('保存中…', 'Saving…') : T('保存设置', 'Save settings')),
+          notice ? h('span', { style: S.ok }, notice) : null,
+          h('span', { style: { ...S.hint, marginLeft: 'auto' } }, T('修改后点保存生效', 'Save to apply changes'))),
         h('div', { style: { ...S.hint, marginTop: 8 } }, `数据目录：${data.dataDir}`)) : null
 
-      // 内容变多（习惯/台账/任务）时面板自身可上下滚动：固定最大高度 + overflowY auto，滚动条常驻预留
-      const scrollWrap = { ...S.wrap, maxHeight: '72vh', overflowY: 'auto', overflowX: 'hidden', paddingRight: 10, scrollbarGutter: 'stable', overscrollBehavior: 'contain' }
-      return h('div', { style: scrollWrap },
-        h('div', { style: S.hero }, h('span', { style: S.title }, '🏛️ ' + T('大总管', 'Dazongguan')), h('div', { style: S.row },
-          h('button', { style: S.btnGhost, onClick: () => { setForm(null); void load() } }, T('刷新', 'Refresh')),
-          h('button', { style: S.btn, disabled: busy, onClick: () => { void run() } }, busy ? T('巡检中…', 'Scanning…') : T('立即巡检', 'Scan now')))),
-        h('div', { style: S.sub }, T('个人助理：先了解你 → 调研建档 → 主动推进（派活 / 跟进 / 核实）→ 只在要你拍板或验收时找你。', 'Personal assistant: gets to know you, researches tasks, then pushes work forward — only pinging you for decisions or acceptance.')),
-        h('div', { style: { ...S.row, marginTop: 4, flexWrap: 'wrap' } },
-          h('span', { style: S.badge }, s.enabled ? T('已开启', 'On') : T('已暂停', 'Paused')),
-          h('span', { style: S.hint }, st.lastRunAt ? `上次运行 ${fmtTime(st.lastRunAt)}${st.lastRunSummary ? ' · ' + st.lastRunSummary : ''}` : T('还没跑过', 'Not run yet')),
-          h('span', { style: S.hint }, `LLM 今日 ${st.llmTokensToday || 0} tokens`),
-          job && job.status === 'running' ? h('span', { style: S.hint }, `正在了解你 ${job.done || 0}/${job.total || 0}`) : null),
+      // 内容变多（习惯/台账/任务）时面板自身可上下滚动：用满宿主高度（留约 88px 给外框/边距），不再只占 72vh 留下大块空白。
+      const scrollWrap = { ...S.wrap, maxHeight: 'calc(100vh - 88px)', overflowY: 'auto', overflowX: 'hidden', paddingRight: 10, scrollbarGutter: 'stable', overscrollBehavior: 'contain' }
+      const heroCard = h('div', { style: S.heroCard },
+        h('div', { style: S.hero },
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 12, flex: '1 1 420px', minWidth: 0 } },
+            h('div', { style: S.brand }, h(PanelIcon, { size: 22 })),
+            h('div', { style: { minWidth: 0 } },
+              h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+                h('span', { style: S.title }, T('大总管', 'Dazongguan')),
+                h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 999, color: s.enabled ? 'var(--dsw-alias-state-success-primary, #1a9c62)' : 'var(--dsw-alias-label-tertiary)', background: s.enabled ? 'rgba(26,156,98,.10)' : 'var(--dsw-alias-bg-layer-2)' } },
+                  h('span', { style: { width: 6, height: 6, borderRadius: '50%', background: 'currentColor', display: 'inline-block' } }),
+                  s.enabled ? T('已开启', 'On') : T('已暂停', 'Paused')),
+                job && job.status === 'running' ? h('span', { style: { ...S.badge, color: ACCENT } }, `正在了解你 ${job.done || 0}/${job.total || 0}`) : null),
+              h('div', { style: S.sub }, T('个人助理：先了解你 → 调研建档 → 主动推进（派活 / 跟进 / 核实）→ 只在要你拍板或验收时找你。', 'Personal assistant: gets to know you, researches tasks, then pushes work forward — only pinging you for decisions or acceptance.')))),
+          h('div', { style: { ...S.row, gap: 8, marginLeft: 'auto' } },
+            h('button', { type: 'button', style: S.btnGhost, onClick: () => { setForm(null); void load() } }, T('刷新', 'Refresh')),
+            h('button', { type: 'button', style: S.btn, disabled: busy, onClick: () => { void run() } }, busy ? T('巡检中…', 'Scanning…') : T('立即巡检', 'Scan now')))),
+        h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 8px', paddingTop: 10, borderTop: '1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2))' } },
+          h('span', { style: { fontSize: 11.5, color: 'var(--dsw-alias-label-secondary)', background: 'var(--dsw-alias-bg-layer-2)', borderRadius: 999, padding: '3px 9px', lineHeight: 1.5 } }, st.lastRunAt ? `上次运行 ${fmtTime(st.lastRunAt)}${st.lastRunSummary ? ' · ' + st.lastRunSummary : ''}` : T('还没跑过', 'Not run yet')),
+          h('span', { style: { fontSize: 11.5, color: 'var(--dsw-alias-label-secondary)', background: 'var(--dsw-alias-bg-layer-2)', borderRadius: 999, padding: '3px 9px', lineHeight: 1.5 } }, `LLM 今日 ${st.llmTokensToday || 0} tokens`)))
+      return h('div', { className: 'dzg-panel', style: scrollWrap },
+        panelCss(),
+        heroCard,
         h('div', { style: S.tabs }, tabBtn('tasks', T('任务', 'Tasks')), tabBtn('insight', T('了解你', 'Getting to know you')), tabBtn('watches', T('关注', 'Watches')), tabBtn('triggers', T('触发规则', 'Triggers')), tabBtn('logs', T('运行日志', 'Logs')), tabBtn('config', T('设置', 'Settings'))),
         tab === 'tasks' ? tasksTab : tab === 'insight' ? insightTab : tab === 'watches' ? watchesTab : tab === 'triggers' ? triggersTab : tab === 'logs' ? logsTab : settingsTab)
     }
