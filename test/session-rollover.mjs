@@ -2,7 +2,10 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { OWNER_ROLLOVER_RATIO, OWNER_ROLLOVER_COOLDOWN_MS, ownerPressureRatio, ownerSessionBusy, shouldAutoRequestOwnerRollover, requestOwnerSessionRollover, buildOwnerRolloverBootstrap, readOwnerDialogue, buildOralClueExtractionPrompt, parseOralClues, fallbackOralClues } from '../lib/session-rollover.js'
+import { OWNER_ROLLOVER_RATIO, OWNER_ROLLOVER_COOLDOWN_MS, OWNER_ROLLOVER_STATUS, OWNER_ROLLOVER_PHASE, ownerPressureRatio, ownerSessionBusy, shouldAutoRequestOwnerRollover, requestOwnerSessionRollover, rolloverRequestBlockReason, ownerRolloverStatusLabel, markOwnerRolloverPhase, recordOwnerRolloverOutcome } from '../lib/owner-rollover.js'
+import { readOwnerDialogue, buildOralClueExtractionPrompt, parseOralClues, fallbackOralClues } from '../lib/owner-dialogue.js'
+import { buildOwnerRolloverBootstrap, ownerWelcomeText, buildWorkspaceRepairNote } from '../lib/owner-bootstrap.js'
+import { parseDshSessionLog } from '../lib/dsh-session-log.js'
 
 let passed = 0
 async function ok(name, fn) {
@@ -103,6 +106,40 @@ await ok('N17 old-chat oral clues: reads only real owner user/assistant text, re
   } finally {
     if (root.startsWith(os.tmpdir()) && path.basename(root).startsWith('dzg-n17-dialogue-')) fs.rmSync(root, { recursive: true, force: true })
   }
+})
+
+await ok('N17 explicit rollover state machine: phase checkpoints, terminal outcomes, Chinese labels, unified boot prompt and shared DSH parser', () => {
+  const s = mem()
+  const r = requestOwnerSessionRollover(s, { now: 100, reason: 'manual' })
+  assert.equal(r.ok, true); assert.equal(r.request.phase, OWNER_ROLLOVER_PHASE.WAITING)
+  assert.ok(ownerRolloverStatusLabel(OWNER_ROLLOVER_STATUS.REQUESTED).includes('已安排'))
+  assert.ok(rolloverRequestBlockReason({ status: OWNER_ROLLOVER_STATUS.REQUESTED }).length > 0)
+  assert.ok(rolloverRequestBlockReason({ status: OWNER_ROLLOVER_STATUS.FAILED }).length > 0)
+  assert.equal(rolloverRequestBlockReason({ status: OWNER_ROLLOVER_STATUS.FAILED }, { force: true }), '')
+  assert.equal(rolloverRequestBlockReason({ status: OWNER_ROLLOVER_STATUS.EXPIRED }), '')
+  assert.ok(rolloverRequestBlockReason({ status: 'unknown' }).length > 0)
+  const c = markOwnerRolloverPhase(s, { requestedAt: 100, phase: OWNER_ROLLOVER_PHASE.CANDIDATE_CREATED, candidateSessionId: 'cand-1' })
+  assert.equal(c.phase, OWNER_ROLLOVER_PHASE.CANDIDATE_CREATED); assert.equal(c.candidateSessionId, 'cand-1')
+  assert.equal(markOwnerRolloverPhase(s, { requestedAt: 999, phase: OWNER_ROLLOVER_PHASE.SWITCHING, candidateSessionId: 'wrong' }), null, 'stale requestedAt cannot mutate a newer request')
+  const sw = markOwnerRolloverPhase(s, { requestedAt: 100, phase: OWNER_ROLLOVER_PHASE.SWITCHING, oralClueCount: 2, oralClueMode: 'extracted' })
+  assert.equal(sw.phase, OWNER_ROLLOVER_PHASE.SWITCHING); assert.equal(sw.oralClueCount, 2)
+  recordOwnerRolloverOutcome(s, { request: sw, status: OWNER_ROLLOVER_STATUS.EXPIRED, error: 'waited too long', now: 200 })
+  assert.equal(s.d.state.ownerSessionRotation.status, OWNER_ROLLOVER_STATUS.EXPIRED)
+  assert.equal(s.d.state.ownerSessionRotation.phase, undefined)
+  assert.ok(ownerRolloverStatusLabel(OWNER_ROLLOVER_STATUS.EXPIRED).includes('超时'))
+  assert.ok(s.d.audit.some((a) => a.type === 'owner_session_rollover_expired'))
+  assert.ok(ownerWelcomeText().includes('大总管上线') && ownerWelcomeText().includes('【说人话 · 必须遵守】'))
+  assert.ok(ownerWelcomeText(buildWorkspaceRepairNote('old-sid', { title: '工作区' })).includes('[工作区归属修正]'))
+  const log = [
+    JSON.stringify({ type: 'session', id: 's-meta', cwd: 'D:\\x', createdAt: 123, agentPreset: 'custom', delegationDepth: 2 }),
+    JSON.stringify({ type: 'session/title', data: { title: '标题' } }),
+    JSON.stringify({ type: 'user/message', data: { source: { kind: 'schedule' }, content: [{ type: 'text', text: '系统注入' }] } }),
+    JSON.stringify({ type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '老板真话' }] } }),
+    JSON.stringify({ type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '助手回复' }] } } }),
+  ].join('\n')
+  const parsed = parseDshSessionLog(log)
+  assert.deepEqual(parsed.meta, { id: 's-meta', title: '标题', cwd: 'D:\\x', createdAt: 123, preset: 'custom', depth: 2 })
+  assert.deepEqual(parsed.messages, [{ role: 'user', text: '老板真话' }, { role: 'assistant', text: '助手回复' }])
 })
 
 console.log(`\n${passed} session rollover checks passed`)

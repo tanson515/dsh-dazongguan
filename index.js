@@ -13,7 +13,7 @@ import { createBackupService } from './lib/backup.js'
 import { buildTaskUpdate, buildDispatchLink } from './lib/resume.js'
 import { sanitizeProbe, probeLabel, receiptWorkItem, listOpenWorkItems, reconcileRuntimeWorkItems } from './lib/task-runtime.js'
 import { finishNightlyReconcile, markNightlyReview, clearNightlyReview, requestNightlyReconcile, decideMissingCandidate, pendingMissingReviews, matchesNightlyRun } from './lib/nightly-reconcile.js'
-import { requestOwnerSessionRollover } from './lib/session-rollover.js'
+import { requestOwnerSessionRollover, ownerRolloverStatusLabel, OWNER_ROLLOVER_STATUS, OWNER_ROLLOVER_PHASE } from './lib/owner-rollover.js'
 
 export const name = 'dazongguan'
 
@@ -514,7 +514,10 @@ export function apply(ctx, config = {}) {
         if (args.action === 'status') {
           const r = st.ownerSessionRotation; const last = st.lastOwnerRotation
           const lastText = last ? `上次换会话：${new Date(Number(last.at)).toLocaleString('zh-CN', { hour12: false })}｜${last.fromSessionId || '—'} → ${last.toSessionId || '—'}｜原因 ${last.reason || 'manual'}` : '还没有换过新会话。'
-          if (r) return { text: `换会话状态：${r.status}${r.error ? '｜' + r.error : ''}｜请求时间 ${new Date(Number(r.requestedAt)).toLocaleString('zh-CN', { hour12: false })}｜原因 ${r.reason || 'manual'}｜旧会话 ${r.fromSessionId || '—'}。${lastText}` }
+          if (r) {
+            const phaseText = r.status === OWNER_ROLLOVER_STATUS.REQUESTED && r.phase && r.phase !== OWNER_ROLLOVER_PHASE.WAITING ? '｜正在切换，新会话已建或正在收上岗提示' : ''
+            return { text: `换会话状态：${ownerRolloverStatusLabel(r.status)}${phaseText}${r.error ? '｜' + r.error : ''}｜请求时间 ${new Date(Number(r.requestedAt)).toLocaleString('zh-CN', { hour12: false })}｜原因 ${r.reason || 'manual'}｜旧会话 ${r.fromSessionId || '—'}。${lastText}` }
+          }
           return { text: `当前没有待执行的换会话请求。${lastText}` }
         }
         if (args.action === 'rotate') {

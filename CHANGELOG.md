@@ -2,6 +2,17 @@
 
 ## 未发版（2026-12-25）
 
+### N17 架构收口：模块拆分、统一生命周期原语、持久化阶段与显式巡检（2026-12-25 22:35–22:56）
+
+- **依据**：老板「把你检查出来的问题全部优化，先做规划然后再执行」。以下为当前实现口径；下方 20:38–22:34 的 N17 条目保留为历史记录，其中旧的 `session-rollover.js`、`previousOwnerSessions`、`rotatedOwnerNow` 已在本轮替换。
+- **模块拆分**：删除混合的 `lib/session-rollover.js`。新 `lib/dsh-session-log.js` 提供日志定位/zstd 读取/JSON 事件解析，`insight.readDshSessions` 与口头线索共用；`lib/owner-dialogue.js` 负责真实对话裁剪、脱敏、LLM 提炼提示/解析/fallback；`lib/owner-rollover.js` 负责阈值、忙判定、显式状态转换、阶段/终态记录、中文状态；`lib/owner-bootstrap.js` 统一首次欢迎、工作区修复附注、换会话上岗提示。
+- **状态机**：`requested`（`phase: waiting|candidate_created|switching`）→ `failed`/`expired`。`requestOwnerSessionRollover` 用显式阻断规则（requested 不叠加、failed 仅 force、expired 可重提、未知状态仅 force）；`markOwnerRolloverPhase` 校验 requestedAt 防旧写覆盖新请求；`recordOwnerRolloverOutcome` 统一 failed/expired 与审计；工具状态输出中文。
+- **统一原语**：`createOwnerSessionCandidate`（建会话/改名/挂工作区）与 `adoptOwnerSessionCandidate`（投递→切 settings/回滚→afterSwitched→归档旧→积压）供 `ensureOwnerSession`、`rotateOwnerSessionToWorkspace`、`tryRequestedOwnerSessionRollover` 共用；换会话不再复制旧路径提示词/失败处理。`tryRequestedOwnerSessionRollover` 拆为 availability/prepareHandoff/finalize/reset/recover/try。
+- **崩溃安全顺序**：换会话先持久化 `phase=candidate_created+candidateSessionId`，再落 `phase=switching` 与口头线索计数，**先投递上岗提示，成功后才切 `settings.channels.sessionId`**；候选在 switching 阶段由 pre-step 认作 incoming 从而获得大总管习惯注入，但不会触发新的自动压力请求。tick ready 先跑 `recoverOwnerRolloverTransition`：settings 已指向候选→完成收尾（lastOwnerRotation、归档旧、积压、设巡检标志）；否则清理未接管候选并回 `waiting`，旧 owner 保持。正常中止立即 reset waiting，避免恢复时重复归档。
+- **清理队列**：新增 `state.pendingOwnerCleanup` 只放待归档的旧 owner/失败空白候选；`queueOwnerForArchival`/`processOwnerArchiveQueue` 统一排队、归档、失败留队；`store.loadState` 将旧 `previousOwnerSessions` 迁入 pending 并丢弃旧字段，历史改由 `lastOwnerRotation` 记录。
+- **立即巡检显式化**：移除 tick 局部 `rotatedOwnerNow`。成功/恢复收尾写 `state.ownerRolloverPatrolPending={sessionId,...}`；tick 触发循环显式读取并消费：强制 E2（`sessionIdOverride` 覆盖残留旧 params.sessionId），成功才清标志，失败保留标志并撤 lastRun 供下一 tick 重试；E2 停用或 owner 已变审计后清标志；夜间盘点/还原提示成功发到新 owner 时视作巡检并清标志（audit `via:'nightly'`）。
+- **验证**：`test/session-rollover.mjs` 5 项（新增状态机/阶段/中文标签/统一提示/共享解析）；`test/engine.mjs` 48 项（新增候选 pre-step 习惯注入、legacy state 迁移、candidate_created 崩溃清理、settings 已切后恢复收尾+立即巡检、统一工作区修复路径）；全量 **13 套全绿（engine48、session-rollover5、insight22 等）**、`git diff --check` 0。未再真实切换当前 owner fd116…；未动真实备份/凭据；待热重载只读核对。
+
 ### N17：同一个大总管的新会话续接（不换人、不压缩、读持久配置按需接手）
 
 - **依据与边界**：老板指出会话很长不能一直用，又不希望通过会话压缩/旧摘要，新会话直接按需读自己配置（了解我、任务等）即可，甚至不必读完；「开干，但是不是换新大总管，是开一个新的大总管会话，大总管还是同一个，只是会话太长需要新开会话」。实现不换人/不继任、不压缩、不复制旧聊天/旧摘要、不 fork、不删除旧会话、不并发两个 owner。
