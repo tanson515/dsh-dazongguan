@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { OWNER_ROLLOVER_RATIO, OWNER_ROLLOVER_COOLDOWN_MS, OWNER_ROLLOVER_STATUS, OWNER_ROLLOVER_PHASE, ownerPressureRatio, ownerSessionBusy, shouldAutoRequestOwnerRollover, requestOwnerSessionRollover, rolloverRequestBlockReason, ownerRolloverStatusLabel, markOwnerRolloverPhase, recordOwnerRolloverOutcome } from '../lib/owner-rollover.js'
+import { OWNER_ROLLOVER_RATIO, OWNER_ROLLOVER_COOLDOWN_MS, OWNER_ROLLOVER_STATUS, OWNER_ACTIVATION_KIND, OWNER_ACTIVATION_PHASE, ownerPressureRatio, ownerSessionBusy, shouldAutoRequestOwnerRollover, requestOwnerSessionRollover, rolloverRequestBlockReason, ownerRolloverStatusLabel, ownerActivationLabel, startOwnerActivation, markOwnerActivationPhase, abandonOwnerActivation, finalizeOwnerActivation, clearOwnerRolloverPatrol, recordOwnerRolloverOutcome } from '../lib/owner-rollover.js'
 import { readOwnerDialogue, buildOralClueExtractionPrompt, parseOralClues, fallbackOralClues } from '../lib/owner-dialogue.js'
 import { buildOwnerRolloverBootstrap, ownerWelcomeText, buildWorkspaceRepairNote } from '../lib/owner-bootstrap.js'
 import { parseDshSessionLog } from '../lib/dsh-session-log.js'
@@ -108,26 +108,55 @@ await ok('N17 old-chat oral clues: reads only real owner user/assistant text, re
   }
 })
 
-await ok('N17 explicit rollover state machine: phase checkpoints, terminal outcomes, Chinese labels, unified boot prompt and shared DSH parser', () => {
+await ok('N17 explicit state machine + activation ledger: request terminal outcomes, phases, unified finalize/abandon, Chinese labels and shared DSH parser', () => {
   const s = mem()
   const r = requestOwnerSessionRollover(s, { now: 100, reason: 'manual' })
-  assert.equal(r.ok, true); assert.equal(r.request.phase, OWNER_ROLLOVER_PHASE.WAITING)
+  assert.equal(r.ok, true); assert.equal(s.d.state.ownerSessionRotation.phase, undefined, 'phase/candidate belong to activation, not request')
   assert.ok(ownerRolloverStatusLabel(OWNER_ROLLOVER_STATUS.REQUESTED).includes('已安排'))
+  assert.ok(ownerRolloverStatusLabel('weird').includes('状态异常'))
+  assert.equal(ownerRolloverStatusLabel(''), '状态未知')
   assert.ok(rolloverRequestBlockReason({ status: OWNER_ROLLOVER_STATUS.REQUESTED }).length > 0)
   assert.ok(rolloverRequestBlockReason({ status: OWNER_ROLLOVER_STATUS.FAILED }).length > 0)
   assert.equal(rolloverRequestBlockReason({ status: OWNER_ROLLOVER_STATUS.FAILED }, { force: true }), '')
   assert.equal(rolloverRequestBlockReason({ status: OWNER_ROLLOVER_STATUS.EXPIRED }), '')
   assert.ok(rolloverRequestBlockReason({ status: 'unknown' }).length > 0)
-  const c = markOwnerRolloverPhase(s, { requestedAt: 100, phase: OWNER_ROLLOVER_PHASE.CANDIDATE_CREATED, candidateSessionId: 'cand-1' })
-  assert.equal(c.phase, OWNER_ROLLOVER_PHASE.CANDIDATE_CREATED); assert.equal(c.candidateSessionId, 'cand-1')
-  assert.equal(markOwnerRolloverPhase(s, { requestedAt: 999, phase: OWNER_ROLLOVER_PHASE.SWITCHING, candidateSessionId: 'wrong' }), null, 'stale requestedAt cannot mutate a newer request')
-  const sw = markOwnerRolloverPhase(s, { requestedAt: 100, phase: OWNER_ROLLOVER_PHASE.SWITCHING, oralClueCount: 2, oralClueMode: 'extracted' })
-  assert.equal(sw.phase, OWNER_ROLLOVER_PHASE.SWITCHING); assert.equal(sw.oralClueCount, 2)
-  recordOwnerRolloverOutcome(s, { request: sw, status: OWNER_ROLLOVER_STATUS.EXPIRED, error: 'waited too long', now: 200 })
+  const act = startOwnerActivation(s, { kind: OWNER_ACTIVATION_KIND.ROLLOVER, fromSessionId: 'owner-old', candidateSessionId: 'cand-1', requestedAt: 100, reason: 'manual', now: 110 })
+  assert.equal(act.phase, OWNER_ACTIVATION_PHASE.CANDIDATE_CREATED); assert.equal(act.candidateSessionId, 'cand-1')
+  assert.equal(startOwnerActivation(s, { kind: OWNER_ACTIVATION_KIND.FIRST_USE, candidateSessionId: 'other', now: 120 }), null, 'only one activation at a time')
+  assert.equal(requestOwnerSessionRollover(s, { now: 130, force: true }).ok, false, 'cannot request rollover while another activation is running')
+  assert.equal(markOwnerActivationPhase(s, { id: 'wrong-id', phase: OWNER_ACTIVATION_PHASE.SWITCHING, now: 140 }), null)
+  const sw = markOwnerActivationPhase(s, { id: act.id, phase: OWNER_ACTIVATION_PHASE.SWITCHING, oralClueCount: 2, oralClueMode: 'extracted', now: 150 })
+  assert.equal(sw.phase, OWNER_ACTIVATION_PHASE.SWITCHING); assert.equal(sw.oralClueCount, 2)
+  assert.ok(ownerActivationLabel(OWNER_ACTIVATION_KIND.ROLLOVER).includes('换大总管'))
+  recordOwnerRolloverOutcome(s, { request: s.d.state.ownerSessionRotation, status: OWNER_ROLLOVER_STATUS.EXPIRED, error: 'waited too long', now: 200 })
   assert.equal(s.d.state.ownerSessionRotation.status, OWNER_ROLLOVER_STATUS.EXPIRED)
-  assert.equal(s.d.state.ownerSessionRotation.phase, undefined)
+  assert.equal(s.d.state.ownerSessionActivation, undefined, 'terminal rollover outcome clears its activation')
   assert.ok(ownerRolloverStatusLabel(OWNER_ROLLOVER_STATUS.EXPIRED).includes('超时'))
   assert.ok(s.d.audit.some((a) => a.type === 'owner_session_rollover_expired'))
+  // 换会话成功收尾：由状态模块统一写 lastOwnerRotation / patrol 标志 / 清请求；巡检标志也由模块清。
+  const s2 = mem(); requestOwnerSessionRollover(s2, { now: 100, reason: 'manual' })
+  const a2 = startOwnerActivation(s2, { kind: OWNER_ACTIVATION_KIND.ROLLOVER, fromSessionId: 'owner-old', candidateSessionId: 'cand-2', requestedAt: 100, reason: 'manual', now: 110 })
+  const sw2 = markOwnerActivationPhase(s2, { id: a2.id, phase: OWNER_ACTIVATION_PHASE.SWITCHING, oralClueCount: 2, oralClueMode: 'extracted', now: 120 })
+  finalizeOwnerActivation(s2, { activation: sw2, now: 300 })
+  assert.equal(s2.d.state.ownerSessionRotation, undefined); assert.equal(s2.d.state.ownerSessionActivation, undefined)
+  assert.equal(s2.d.state.lastOwnerRotation.fromSessionId, 'owner-old'); assert.equal(s2.d.state.lastOwnerRotation.toSessionId, 'cand-2'); assert.equal(s2.d.state.lastOwnerRotation.oralClueCount, 2)
+  assert.equal(s2.d.state.ownerRolloverPatrolPending.sessionId, 'cand-2')
+  clearOwnerRolloverPatrol(s2); assert.equal(s2.d.state.ownerRolloverPatrolPending, undefined)
+  // 首次创建/工作区修复共用 activation 收尾，但是各自写对应审计与清理；abandon 可重置重试节流。
+  const s3 = mem(); s3.d.state.ownerSessionTryAt = 500; s3.d.state.ownerRotateTryAt = 600
+  const a3 = startOwnerActivation(s3, { kind: OWNER_ACTIVATION_KIND.FIRST_USE, candidateSessionId: 'first-new', workspaceId: 'w1', workspace: '工作区', path: 'D:\\x', now: 10 })
+  const sw3 = markOwnerActivationPhase(s3, { id: a3.id, phase: OWNER_ACTIVATION_PHASE.SWITCHING, now: 20 })
+  finalizeOwnerActivation(s3, { activation: sw3, now: 30 })
+  assert.equal(s3.d.state.ownerSessionTryAt, 0); assert.ok(s3.d.audit.some((a) => a.type === 'owner_session_created' && a.sessionId === 'first-new'))
+  assert.equal(s3.d.state.ownerRolloverPatrolPending, undefined)
+  const s4 = mem(); s4.d.state.ownerSessionTryAt = 500; s4.d.state.ownerRotateTryAt = 600
+  const a4 = startOwnerActivation(s4, { kind: OWNER_ACTIVATION_KIND.WORKSPACE_REPAIR, fromSessionId: 'repair-old', candidateSessionId: 'repair-new', workspaceId: 'w2', workspace: '工作区', path: 'D:\\x', now: 10 })
+  finalizeOwnerActivation(s4, { activation: a4, now: 30 })
+  assert.ok(s4.d.state.pendingOwnerCleanup.includes('repair-old')); assert.ok(s4.d.audit.some((a) => a.type === 'owner_session_rotated' && a.from === 'repair-old' && a.to === 'repair-new'))
+  assert.equal(s4.d.state.ownerSessionTryAt, 0); assert.equal(s4.d.state.ownerRotateTryAt, 0)
+  const s5 = mem(); s5.d.state.ownerSessionActivation = { id: 'abandon-me', kind: OWNER_ACTIVATION_KIND.FIRST_USE, candidateSessionId: 'cand-x' }; s5.d.state.ownerSessionTryAt = 999
+  abandonOwnerActivation(s5, { id: 'abandon-me', resetRetry: true, reason: 'recovered_cleanup' })
+  assert.equal(s5.d.state.ownerSessionActivation, undefined); assert.equal(s5.d.state.ownerSessionTryAt, 0); assert.ok(s5.d.audit.some((a) => a.type === 'owner_session_activation_abandoned'))
   assert.ok(ownerWelcomeText().includes('大总管上线') && ownerWelcomeText().includes('【说人话 · 必须遵守】'))
   assert.ok(ownerWelcomeText(buildWorkspaceRepairNote('old-sid', { title: '工作区' })).includes('[工作区归属修正]'))
   const log = [

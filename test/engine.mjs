@@ -599,11 +599,15 @@ await ok('owner backlog delivery commits task-report snapshot only after success
     assert.equal(n1, 0)
     assert.equal(store.loadEvent('ev-backlog-snap').delivered, undefined)
     assert.ok(!('task-backlog-snap' in (store.loadState().lastTaskReport || {})), 'failed backlog does not consume snapshot')
+    const bf = store.loadState().ownerBacklogFailure
+    assert.equal(bf.sessionId, 'session-bound'); assert.equal(bf.attempts, 1); assert.ok(bf.lastError.includes('simulated prompt failure'))
+    assert.ok(store.loadAudit(30).some((a) => a.type === 'owner_backlog_delivery_failed' && a.sessionId === 'session-bound' && a.attempts === 1))
     failNextPrompt = false
     const n2 = await engine.deliverOwnerBacklog('session-bound', now + 1000)
     assert.ok(n2 >= 1)
     assert.equal(store.loadEvent('ev-backlog-snap').delivered, true)
     assert.ok('task-backlog-snap' in (store.loadState().lastTaskReport || {}), 'successful backlog commits snapshot')
+    assert.equal(store.loadState().ownerBacklogFailure, null, 'successful backlog delivery clears the observable failure record')
   } finally {
     failNextPrompt = false
     store.saveEvents(prevEvents)
@@ -1227,11 +1231,15 @@ await ok('N17 abandoned candidates are archived (or queued for tick retry), and 
     assert.equal(store.loadState().ownerSessionRotation.status, 'failed')
     assert.ok((store.loadState().pendingOwnerCleanup || []).includes('session-cleanup-new-1'))
     assert.ok(!archived.includes('session-cleanup-new-1'))
+    const af = store.loadState().ownerArchiveFailures?.['session-cleanup-new-1']
+    assert.ok(af.attempts >= 1); assert.ok(af.lastError.includes('模拟 archive 暂不可用'))
+    assert.ok(store.loadAudit(120).some((a) => a.type === 'owner_session_archive_failed' && a.sessionId === 'session-cleanup-new-1' && a.attempts === 1))
     // 归档恢复：下一 tick 的 housekeeping 重试并清掉待归档记录。
     archiveThrows = false
     await eng.tick()
     assert.ok(archived.includes('session-cleanup-new-1'))
     assert.ok(!(store.loadState().pendingOwnerCleanup || []).includes('session-cleanup-new-1'))
+    assert.equal(store.loadState().ownerArchiveFailures?.['session-cleanup-new-1'], undefined, 'successful archive clears the failure record')
     // ② 新建成功后、切换前的最后复核发现旧会话刚刚变忙：废弃新建空白候选并回等待，不切目标。
     renameFails = false; prompts.length = 0
     store.saveSettings({ channels: { sessionId: 'session-cleanup-old' } })
@@ -1305,8 +1313,8 @@ await ok('N17 candidate in switching phase gets owner habit injection before set
     assert.ok(handler)
     store.saveSettings({ ...prevSettings, enabled: true, onboardingDone: true, onboardingStage: 'ready', channels: { ...prevSettings.channels, sessionId: 'session-cand-old' } })
     const st = { ...prevState }
-    delete st.lastOwnerRotation; delete st.ownerRolloverPatrolPending; delete st.pendingOwnerCleanup
-    st.ownerSessionRotation = { status: 'requested', phase: 'switching', requestedAt: 1000, fromSessionId: 'session-cand-old', candidateSessionId: 'session-cand-new', reason: 'test', requestedBy: 'owner', ratio: 0 }
+    delete st.lastOwnerRotation; delete st.ownerRolloverPatrolPending; delete st.pendingOwnerCleanup; delete st.ownerSessionRotation
+    st.ownerSessionActivation = { id: 'activation-cand-test', kind: 'rollover', phase: 'switching', fromSessionId: 'session-cand-old', candidateSessionId: 'session-cand-new', requestedAt: 1000, reason: 'test', ratio: 0 }
     store.saveState(st)
     const out = await handler({ agent: { session: { id: 'session-cand-new' } } }, async () => ({ kind: 'allow', messages: [] }))
     const msg = out.messages.find((m) => m.source?.kind === 'dazongguan-habits')
@@ -1329,7 +1337,7 @@ await ok('N17 legacy previousOwnerSessions state migrates into pendingOwnerClean
   } finally { store.saveState(prevState) }
 })
 
-await ok('N17 recovery after candidate_created crash archives the unadopted candidate, resets phase=waiting and keeps the old owner', async () => {
+await ok('N17 recovery after candidate_created crash archives the unadopted activation candidate and keeps the old owner + requested rollover', async () => {
   const prevSettings = store.loadSettings(); const prevState = store.loadState(); const prevTriggers = store.loadTriggers(); const prevEvents = store.loadEvents()
   const origNow = Date.now
   let seq = 0; const archived = []; const prompts = []
@@ -1343,16 +1351,17 @@ await ok('N17 recovery after candidate_created crash archives the unadopted cand
     store.saveTriggers([]); store.saveEvents([])
     store.saveSettings({ ...prevSettings, enabled: true, onboardingDone: true, onboardingStage: 'ready', llm: { ...prevSettings.llm, enabled: false }, channels: { ...prevSettings.channels, sessionId: 'session-rec-old' } })
     const st = { ...prevState }; delete st.lastOwnerRotation; delete st.ownerRolloverPatrolPending; delete st.pendingOwnerCleanup
-    st.ownerSessionRotation = { status: 'requested', phase: 'candidate_created', requestedAt: fixed - 2000, fromSessionId: 'session-rec-old', candidateSessionId: 'session-rec-orphan', candidateCreatedAt: fixed - 1000, reason: 'context_pressure', requestedBy: 'context_pressure', ratio: 0.8 }
+    st.ownerSessionRotation = { status: 'requested', requestedAt: fixed - 2000, fromSessionId: 'session-rec-old', reason: 'context_pressure', requestedBy: 'context_pressure', ratio: 0.8 }
+    st.ownerSessionActivation = { id: 'rec-clean-act', kind: 'rollover', phase: 'candidate_created', fromSessionId: 'session-rec-old', candidateSessionId: 'session-rec-orphan', candidateCreatedAt: fixed - 1000, requestedAt: fixed - 2000, reason: 'context_pressure', ratio: 0.8 }
     store.saveState(st)
     await eng.tick()
     assert.equal(store.loadSettings().channels.sessionId, 'session-rec-old')
     const after = store.loadState().ownerSessionRotation
-    assert.equal(after.status, 'requested'); assert.equal(after.phase, 'waiting'); assert.equal(after.candidateSessionId, undefined); assert.equal(after.candidateCreatedAt, undefined)
+    assert.equal(after.status, 'requested'); assert.equal(store.loadState().ownerSessionActivation, undefined)
     assert.ok(archived.includes('session-rec-orphan')); assert.equal(seq, 0); assert.equal(prompts.length, 0)
     assert.ok(!(store.loadState().pendingOwnerCleanup || []).includes('session-rec-orphan'))
-    assert.ok(store.loadAudit(80).some((a) => a.type === 'owner_session_rollover_recovered_cleanup' && a.candidate === 'session-rec-orphan'))
-    assert.ok(store.loadAudit(80).some((a) => a.type === 'owner_session_rollover_candidate_discarded' && a.candidate === 'session-rec-orphan'))
+    assert.ok(store.loadAudit(80).some((a) => a.type === 'owner_session_activation_recovered_cleanup' && a.candidate === 'session-rec-orphan' && a.kind === 'rollover'))
+    assert.ok(store.loadAudit(80).some((a) => a.type === 'owner_session_activation_abandoned' && a.candidate === 'session-rec-orphan' && a.resetRetry === true))
   } finally {
     Date.now = origNow; store.saveSettings(prevSettings); store.saveState(prevState); store.saveTriggers(prevTriggers); store.saveEvents(prevEvents)
   }
@@ -1374,13 +1383,14 @@ await ok('N17 recovery after settings switch finalizes the switch once (metadata
     store.saveTriggers([{ ...e2, enabled: true, params: { ...(e2.params || {}), sessionId: 'session-r2-old' } }]); store.saveEvents([])
     store.saveSettings({ ...prevSettings, enabled: true, onboardingDone: true, onboardingStage: 'ready', llm: { ...prevSettings.llm, enabled: false }, channels: { ...prevSettings.channels, sessionId: 'session-r2-new' } })
     const st = { ...prevState }; delete st.lastOwnerRotation; delete st.ownerRolloverPatrolPending; delete st.pendingOwnerCleanup
-    st.ownerSessionRotation = { status: 'requested', phase: 'switching', requestedAt: fixed - 2000, fromSessionId: 'session-r2-old', candidateSessionId: 'session-r2-new', candidateCreatedAt: fixed - 1000, oralClueCount: 2, oralClueMode: 'extracted', reason: '测试恢复收尾', requestedBy: 'owner', ratio: 0.8 }
+    st.ownerSessionRotation = { status: 'requested', requestedAt: fixed - 2000, fromSessionId: 'session-r2-old', reason: '测试恢复收尾', requestedBy: 'owner', ratio: 0.8 }
+    st.ownerSessionActivation = { id: 'rec-switch-act', kind: 'rollover', phase: 'switching', fromSessionId: 'session-r2-old', candidateSessionId: 'session-r2-new', candidateCreatedAt: fixed - 1000, requestedAt: fixed - 2000, oralClueCount: 2, oralClueMode: 'extracted', reason: '测试恢复收尾', ratio: 0.8 }
     store.saveState(st)
     await eng.tick()
     const saved = store.loadState()
     assert.equal(saved.lastOwnerRotation.fromSessionId, 'session-r2-old'); assert.equal(saved.lastOwnerRotation.toSessionId, 'session-r2-new')
     assert.equal(saved.lastOwnerRotation.oralClueCount, 2); assert.equal(saved.lastOwnerRotation.oralClueMode, 'extracted'); assert.ok(saved.lastOwnerRotation.recoveredAt)
-    assert.equal(saved.ownerSessionRotation, undefined); assert.equal(saved.ownerRolloverPatrolPending, undefined)
+    assert.equal(saved.ownerSessionRotation, undefined); assert.equal(saved.ownerSessionActivation, undefined); assert.equal(saved.ownerRolloverPatrolPending, undefined)
     assert.ok(archived.includes('session-r2-old')); assert.ok(!(saved.pendingOwnerCleanup || []).includes('session-r2-old'))
     assert.ok(store.loadAudit(120).some((a) => a.type === 'owner_session_rollover_recovered' && a.recovered === true && a.to === 'session-r2-new'))
     const forced = prompts.filter((p) => p.sessionId === 'session-r2-new' && p.content[0].text.includes('[大总管 · 主动巡检]'))
@@ -1402,7 +1412,7 @@ await ok('N17 workspace repair and first-use creation share the unified candidat
   const sc = {
     async create() { ws.sessionIds.push('session-wsfix-new'); return { sessionId: 'session-wsfix-new' } },
     async rename(req) { renamed.push(req) },
-    async prompt(req) { prompts.push(req) },
+    async prompt(req) { prompts.push({ req, ownerAtPrompt: store.loadSettings().channels.sessionId }) },
     async state() { return { running: false, pendingInput: [], queue: [] } }, async list() { return { items: [] } },
   }
   const rctx = { get(name) { if (name === 'sessionController') return sc; if (name === 'workspaceRegistry') return wr; return ctx.get(name) } }
@@ -1411,15 +1421,110 @@ await ok('N17 workspace repair and first-use creation share the unified candidat
     const fixed = new Date(2026, 11, 26, 18, 0, 0).getTime(); Date.now = () => fixed
     store.saveTriggers([]); store.saveEvents([])
     store.saveSettings({ ...prevSettings, enabled: true, onboardingDone: true, onboardingStage: 'ready', llm: { ...prevSettings.llm, enabled: false }, channels: { ...prevSettings.channels, sessionId: 'session-wsfix-old' } })
-    const st = { ...prevState }; delete st.ownerSessionRotation; delete st.lastOwnerRotation; delete st.ownerRolloverPatrolPending; delete st.pendingOwnerCleanup; st.ownerRotateTryAt = 0; st.ownerSessionTryAt = 0; store.saveState(st)
+    const st = { ...prevState }; delete st.ownerSessionRotation; delete st.ownerSessionActivation; delete st.lastOwnerRotation; delete st.ownerRolloverPatrolPending; delete st.pendingOwnerCleanup; st.ownerRotateTryAt = 0; st.ownerSessionTryAt = 0; store.saveState(st)
     await eng.tick()
     assert.equal(store.loadSettings().channels.sessionId, 'session-wsfix-new')
     assert.equal(prompts.length, 1)
-    const text = prompts[0].content[0].text
+    assert.equal(prompts[0].ownerAtPrompt, 'session-wsfix-old', 'repair prompt must be delivered before settings switches to the new owner')
+    const text = prompts[0].req.content[0].text
     assert.ok(text.includes('大总管上线') && text.includes('[工作区归属修正]') && text.includes('工作区《DSH 工作区》'))
     assert.deepEqual(renamed.map((r) => r.title), ['大总管'])
     assert.ok(archived.includes('session-wsfix-old')); assert.ok(!(store.loadState().pendingOwnerCleanup || []).includes('session-wsfix-old'))
     assert.ok(store.loadAudit(60).some((a) => a.type === 'owner_session_rotated' && a.from === 'session-wsfix-old' && a.to === 'session-wsfix-new'))
+  } finally {
+    Date.now = origNow
+    store.saveSettings(prevSettings); store.saveState(prevState); store.saveTriggers(prevTriggers); store.saveEvents(prevEvents)
+  }
+})
+
+await ok('N17 first_use uses activation, delivers welcome before switching settings, and records created audit through the state module', async () => {
+  const prevSettings = store.loadSettings(); const prevState = store.loadState(); const prevTriggers = store.loadTriggers(); const prevEvents = store.loadEvents()
+  const origNow = Date.now
+  const prompts = []; const archived = []
+  const ws = { id: 'ws-first', title: 'DSH 工作区', path: 'D:\\DSH Workspace', sessionIds: [] }
+  const wr = { list() { return [ws] }, async archiveSession(id) { archived.push(id) } }
+  const sc = {
+    async create() { ws.sessionIds.push('session-first-new'); return { sessionId: 'session-first-new' } }, async rename() {},
+    async prompt(req) { prompts.push({ req, ownerAtPrompt: store.loadSettings().channels.sessionId }) },
+    async state() { return { running: false, pendingInput: [], queue: [] } }, async list() { return { items: [] } },
+  }
+  const rctx = { get(name) { if (name === 'sessionController') return sc; if (name === 'workspaceRegistry') return wr; return ctx.get(name) } }
+  const eng = createEngine({ ctx: rctx, store })
+  try {
+    const fixed = new Date(2026, 11, 26, 19, 0, 0).getTime(); Date.now = () => fixed
+    store.saveTriggers([]); store.saveEvents([])
+    store.saveSettings({ ...prevSettings, enabled: true, onboardingDone: true, onboardingStage: 'ready', llm: { ...prevSettings.llm, enabled: false }, channels: { ...prevSettings.channels, sessionId: '' } })
+    const st = { ...prevState }
+    delete st.ownerSessionRotation; delete st.ownerSessionActivation; delete st.lastOwnerRotation; delete st.ownerRolloverPatrolPending; delete st.pendingOwnerCleanup; delete st.ownerArchiveFailures; delete st.ownerBacklogFailure
+    st.ownerSessionTryAt = 0; st.ownerRotateTryAt = 0; store.saveState(st)
+    await eng.tick()
+    assert.equal(store.loadSettings().channels.sessionId, 'session-first-new')
+    assert.equal(prompts.length, 1); assert.equal(prompts[0].req.sessionId, 'session-first-new')
+    assert.equal(prompts[0].ownerAtPrompt, '', 'welcome must be delivered before settings.channels.sessionId switches for first-use too')
+    assert.ok(prompts[0].req.content[0].text.includes('大总管上线'))
+    const stAfter = store.loadState()
+    assert.equal(stAfter.ownerSessionActivation, undefined); assert.equal(stAfter.ownerSessionTryAt, 0)
+    assert.ok(store.loadAudit(80).some((a) => a.type === 'owner_session_created' && a.sessionId === 'session-first-new'))
+    assert.equal(archived.length, 0)
+  } finally {
+    Date.now = origNow
+    store.saveSettings(prevSettings); store.saveState(prevState); store.saveTriggers(prevTriggers); store.saveEvents(prevEvents)
+  }
+})
+
+await ok('N17 recovery finalizes already-switched first_use/workspace_repair activations and cleans an unswitched repair candidate', async () => {
+  const prevSettings = store.loadSettings(); const prevState = store.loadState(); const prevTriggers = store.loadTriggers(); const prevEvents = store.loadEvents()
+  const origNow = Date.now
+  const archived = []; const prompts = []; let createCalls = 0
+  const ws = { id: 'ws-rec2', title: 'DSH 工作区', path: 'D:\\DSH Workspace', sessionIds: ['session-first-rec-new', 'session-repair-rec-new', 'session-repair-old'] }
+  const wr = { list() { return [ws] }, async archiveSession(id) { archived.push(id) } }
+  const sc = {
+    async create() { createCalls += 1; throw new Error('recovery must not create another candidate') }, async rename() {},
+    async prompt(req) { prompts.push(req) }, async state() { return { running: false, pendingInput: [], queue: [] } }, async list() { return { items: [] } },
+  }
+  const rctx = { get(name) { if (name === 'sessionController') return sc; if (name === 'workspaceRegistry') return wr; return ctx.get(name) } }
+  const eng = createEngine({ ctx: rctx, store })
+  const cleanBase = () => {
+    const st = { ...prevState }
+    delete st.ownerSessionRotation; delete st.ownerSessionActivation; delete st.lastOwnerRotation; delete st.ownerRolloverPatrolPending; delete st.pendingOwnerCleanup; delete st.ownerArchiveFailures; delete st.ownerBacklogFailure
+    st.ownerSessionTryAt = 0; st.ownerRotateTryAt = 0
+    return st
+  }
+  try {
+    const fixed = new Date(2026, 11, 26, 20, 0, 0).getTime(); Date.now = () => fixed
+    store.saveTriggers([]); store.saveEvents([])
+    store.saveSettings({ ...prevSettings, enabled: true, onboardingDone: true, onboardingStage: 'ready', llm: { ...prevSettings.llm, enabled: false }, channels: { ...prevSettings.channels, sessionId: 'session-first-rec-new' } })
+    // a) first_use 已切 settings 后崩溃：恢复补记 created，不再新建，也不设换会话巡检标志。
+    let st = cleanBase()
+    st.ownerSessionActivation = { id: 'first-rec-act', kind: 'first_use', phase: 'switching', candidateSessionId: 'session-first-rec-new', workspaceId: 'ws-rec2', workspace: 'DSH 工作区', path: 'D:\\DSH Workspace' }
+    store.saveState(st)
+    await eng.tick()
+    let after = store.loadState()
+    assert.equal(after.ownerSessionActivation, undefined); assert.equal(store.loadSettings().channels.sessionId, 'session-first-rec-new')
+    assert.ok(store.loadAudit(80).some((a) => a.type === 'owner_session_created' && a.sessionId === 'session-first-rec-new' && a.recovered === true))
+    assert.equal(createCalls, 0); assert.equal(prompts.length, 0)
+    // b) workspace_repair 已切 settings 后崩溃：恢复补记 rotated/归档旧会话；不重投欢迎。
+    store.saveSettings({ channels: { sessionId: 'session-repair-rec-new' } })
+    st = cleanBase()
+    st.ownerSessionActivation = { id: 'repair-rec-act', kind: 'workspace_repair', phase: 'switching', fromSessionId: 'session-repair-old', candidateSessionId: 'session-repair-rec-new', workspaceId: 'ws-rec2', workspace: 'DSH 工作区', path: 'D:\\DSH Workspace' }
+    store.saveState(st)
+    await eng.tick()
+    after = store.loadState()
+    assert.equal(after.ownerSessionActivation, undefined); assert.ok(archived.includes('session-repair-old'))
+    assert.ok(store.loadAudit(80).some((a) => a.type === 'owner_session_rotated' && a.from === 'session-repair-old' && a.to === 'session-repair-rec-new' && a.recovered === true))
+    assert.equal(prompts.length, 0); assert.equal(createCalls, 0)
+    // c) workspace_repair 尚未切 settings 的候选：清理候选、清 activation、重置节流；旧 owner 保留。
+    store.saveSettings({ channels: { sessionId: 'session-repair-old' } })
+    st = cleanBase(); st.ownerRotateTryAt = fixed - 1000
+    st.ownerSessionActivation = { id: 'repair-unswitched-act', kind: 'workspace_repair', phase: 'switching', fromSessionId: 'session-repair-old', candidateSessionId: 'session-repair-orphan' }
+    store.saveState(st)
+    await eng.tick()
+    after = store.loadState()
+    assert.equal(after.ownerSessionActivation, undefined); assert.equal(store.loadSettings().channels.sessionId, 'session-repair-old')
+    assert.equal(after.ownerRotateTryAt, 0); assert.ok(archived.includes('session-repair-orphan'))
+    assert.ok(!(after.pendingOwnerCleanup || []).includes('session-repair-orphan'))
+    assert.ok(store.loadAudit(100).some((a) => a.type === 'owner_session_activation_recovered_cleanup' && a.kind === 'workspace_repair' && a.candidate === 'session-repair-orphan'))
+    assert.equal(prompts.length, 0); assert.equal(createCalls, 0)
   } finally {
     Date.now = origNow
     store.saveSettings(prevSettings); store.saveState(prevState); store.saveTriggers(prevTriggers); store.saveEvents(prevEvents)

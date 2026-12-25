@@ -2,6 +2,15 @@
 
 ## 未发版（2026-12-25）
 
+### N17 架构收口第二轮：统一接管事务、失败可观测、状态写入集中（2026-12-25 23:07–23:15）
+
+- **设计/规划**：按老板「全部修复，后面所有的修复都是先设计，后规划，最后动手」，先落内部《架构收口第二轮-设计与规划》再实施；基线 `b081d9b`。
+- **统一接管事务**：新增 `state.ownerSessionActivation`（`kind: first_use|workspace_repair|rollover`、`phase: candidate_created|switching`、candidate/from/requestedAt/oral 计数/workspace 等），`ownerSessionRotation` 只保留请求/结果，不再混放 phase/candidate。首次创建、工作区修复、换会话共用同一顺序：建候选→落盘 activation candidate_created→mark switching（候选 pre-step 取得习惯注入资格，不触发自动压力）→投递提示成功→切 `settings.channels.sessionId`→按 kind 统一收尾。`adoptOwnerSessionCandidate` 删除 `switchBeforeDeliver` 分支，三条路径全部先投后切，解除首次/修复残留的崩溃窗口。
+- **统一恢复/收尾**：tick ready 的 `recoverOwnerSessionActivation`：settings 已指向候选→`finalizeOwnerActivation` 按 kind 补记（rollover 写 lastOwnerRotation/清请求/设巡检；first_use 写 owner_session_created；workspace_repair 写 owner_session_rotated/旧会话入队）+归档+积压；settings 未切→归档候选、`abandonOwnerActivation(resetRetry:true)` 清 activation 并按 kind 重置重试节流，旧 owner/空 settings 保留。正常失败由 rollover `recordOwnerRolloverOutcome` 或 first/repair `abandonOwnerActivation` 清 activation；`ownerRolloverPatrolPending` 读写/清除、request 清除全部在 `owner-rollover.js`，engine/index 不再直接写 request/activation/lastOwnerRotation/patrol flag。
+- **失败可观测**：`ownerArchiveFailures`（key=sessionId，attempts/lastError/lastAt/lastAuditAt）与 `ownerBacklogFailure`（sessionId/attempts/lastError/lastAt/lastAuditAt）写入 state，store.loadState 归一化；归档失败审计 `owner_session_archive_failed`、积压投递失败审计 `owner_backlog_delivery_failed`，首次/每10分钟最多一条，成功或无队列时清除。`dazongguan_session status` 额外显示当前 activation kind/候选，未知 rollover status 文案改“状态异常（…）/状态未知”。
+- **解耦**：新增 `lib/owner-text.js`（clip/redact 纯文本），`owner-dialogue.js` 与 `owner-bootstrap.js` 只依赖它；提示词模块不再隐式引入 fs/zlib。
+- **测试**：`session-rollover` 5项（状态机+activation 生命周期/合并收尾/abandon/patrol清除/未知状态/统一提示/共享解析）；`engine` 50项（新增 first_use 先投后切；workspace_repair 先投后切；first_use/workspace_repair 已切恢复、workspace_repair 未切清理与节流重置；archive 失败记录/限频审计/成功清除；backlog 失败记录/审计/成功清除）；全量 **13套全绿（engine50、session-rollover5、insight22等）**、diff check0。未再真实切换 owner fd116…；已热重载不重启DSH并只读核对通过（无 activation/rotation/清理失败/积压失败/巡检残留，无相关错误，备份上次成功、网关正常）。
+
 ### N17 架构收口：模块拆分、统一生命周期原语、持久化阶段与显式巡检（2026-12-25 22:35–22:56）
 
 - **依据**：老板「把你检查出来的问题全部优化，先做规划然后再执行」。以下为当前实现口径；下方 20:38–22:34 的 N17 条目保留为历史记录，其中旧的 `session-rollover.js`、`previousOwnerSessions`、`rotatedOwnerNow` 已在本轮替换。
