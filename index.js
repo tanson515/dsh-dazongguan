@@ -11,6 +11,7 @@ import { watchFrequencyLabel } from './lib/watch.js'
 import { dispatchBoardCopy } from './lib/plain.js'
 import { createBackupService } from './lib/backup.js'
 import { buildTaskUpdate, buildDispatchLink } from './lib/resume.js'
+import { sanitizeProbe, probeLabel, receiptWorkItem, listOpenWorkItems } from './lib/task-runtime.js'
 
 export const name = 'dazongguan'
 
@@ -329,20 +330,37 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_task',
-      description: '管理大总管的任务看板（任务总账）：add/list/update/archive/remove。状态 todo/doing/waiting/review/paused/done。paused=已暂停（条件未达/等硬件/等外部结果/老板让冻结）：恢复条件写 resumeWhen；暂停期间不进「在跑/等你决定」、不催、不派活，等条件满足或老板说恢复再改回。每次心跳都要实测暂停任务的恢复条件并用 update 带 resumeCheckNote 记下结果；满足时同时把 status 改 doing，再回原 agent 原会话续跑。archive=把已完成/不再展示的任务隐藏归档（保留数据）。状态与下一步由大总管/老板维护，洞察不会自动覆盖。title/nextStep/notes 会直接显示给老板，必须说人话：标题说清在做什么；nextStep 说清谁等谁、要不要老板做什么；notes 第一句先给结果/影响，别堆代码名、PID、原始日志或内部任务 id。',
-      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['add', 'list', 'update', 'archive', 'remove'] }, id: { type: 'string' }, title: { type: 'string' }, status: { type: 'string', enum: ['todo', 'doing', 'waiting', 'review', 'paused', 'done'] }, nextStep: { type: 'string' }, due: { type: 'string', description: '截止/计划完成时间' }, nextAt: { type: 'string', description: '下一节点时间' }, nextNode: { type: 'string', description: '下一节点做什么' }, startedAt: { type: 'string', description: '开始时间' }, resumeWhen: { type: 'string', description: '暂停时的恢复条件（如：等朋友复测结果 / 等摄像头到货 / 等老板指示）' }, resumeCheckNote: { type: 'string', description: '心跳复查暂停任务后的实测事实（说人话，≤200字）：满足写已核实并恢复；未满足写还缺什么/等谁。update 传了会自动记复查时间；paused→doing 自动记恢复时间' }, agent: { type: 'string' }, notes: { type: 'string' } }, required: ['action'], additionalProperties: false },
+      description: '管理大总管的任务看板（任务总账）：add/list/update/archive/remove。状态 todo/doing/waiting/review/paused/done。paused=已暂停（条件未达/等硬件/等外部结果/老板让冻结）：恢复条件写 resumeWhen；暂停期间不进「在跑/等你决定」、不催、不派活，等条件满足或老板说恢复再改回。每次心跳都要实测暂停任务的恢复条件并用 update 带 resumeCheckNote 记下结果；满足时同时把 status 改 doing，再回原 agent 原会话续跑。能自动检查的暂停条件请写 resumeProbe（白名单：pythonModules/http/tcp/file/manual）+ resumeEveryMinutes，由任务运行时确定性调度；done 任务可用 doneProbe 自动验收。archive=把已完成/不再展示的任务隐藏归档（保留数据）。状态与下一步由大总管/老板维护，洞察不会自动覆盖。title/nextStep/notes 会直接显示给老板，必须说人话：标题说清在做什么；nextStep 说清谁等谁、要不要老板做什么；notes 第一句先给结果/影响，别堆代码名、PID、原始日志或内部任务 id。',
+      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['add', 'list', 'update', 'archive', 'remove'] }, id: { type: 'string' }, title: { type: 'string' }, status: { type: 'string', enum: ['todo', 'doing', 'waiting', 'review', 'paused', 'done'] }, nextStep: { type: 'string' }, due: { type: 'string', description: '截止/计划完成时间' }, nextAt: { type: 'string', description: '下一节点时间' }, nextNode: { type: 'string', description: '下一节点做什么' }, startedAt: { type: 'string', description: '开始时间' }, resumeWhen: { type: 'string', description: '暂停时的恢复条件（如：等朋友复测结果 / 等摄像头到货 / 等老板指示）' }, resumeCheckNote: { type: 'string', description: '心跳复查暂停任务后的实测事实（说人话，≤200字）：满足写已核实并恢复；未满足写还缺什么/等谁。update 传了会自动记复查时间；paused→doing 自动记恢复时间' }, resumeProbe: { type: 'object', description: '结构化恢复探针（可选）。{kind:"pythonModules",modules:[...]} 检查 Python 模块可导入；{kind:"http",url:"http://127.0.0.1:..."} 只允许本机；{kind:"tcp",host:"127.0.0.1",port:1234}；{kind:"file",path:"D:/..."}；{kind:"manual",question:"..."} 到点生成人工核查工作单。设 resumeEveryMinutes 周期（默认60）。运行时会自动判 met→doing，不靠模型猜；null 清除' }, resumeEveryMinutes: { type: 'number', description: '结构化探针检查周期（分钟，5–10080，默认60）' }, resumeNextStep: { type: 'string', description: '探针命中恢复为 doing 后写入的下一步（说清谁做什么）' }, doneProbe: { type: 'object', description: '结构化完成验收探针（可选，格式同 resumeProbe）。任务标 done 后运行时自动验收；不通过自动重开 doing 并派回原会话修复；null 清除' }, agent: { type: 'string' }, notes: { type: 'string' } }, required: ['action'], additionalProperties: false },
       output: textOut, timeoutMs: 5000, isConcurrencySafe: () => false,
       async execute(args = {}) {
         if (args.action === 'list') {
           const list = store.loadTasks().filter((t) => !t.archived)
           if (!list.length) return { text: '任务看板是空的。' }
-          return { text: list.map((t) => `${t.id} [${t.status}] ${t.title}${t.agent ? ` [${t.agent}]` : ''}${t.nextStep ? ` → ${t.nextStep}` : ''}${t.startedAt ? ` · 起 ${t.startedAt}` : ''}${t.nextAt ? ` · 节点 ${t.nextAt} ${t.nextNode || ''}` : ''}${t.due ? ` · 截止 ${t.due}` : ''}${t.resumeWhen ? ` · 恢复条件 ${t.resumeWhen}` : ''}${t.resumeCheckedAt ? ` · 上次复查 ${new Date(Number(t.resumeCheckedAt)).toLocaleString('zh-CN', { hour12: false })}${t.resumeCheckNote ? `（${t.resumeCheckNote}）` : ''}` : ''}`).join('\n') }
+          return { text: list.map((t) => `${t.id} [${t.status}] ${t.title}${t.agent ? ` [${t.agent}]` : ''}${t.nextStep ? ` → ${t.nextStep}` : ''}${t.startedAt ? ` · 起 ${t.startedAt}` : ''}${t.nextAt ? ` · 节点 ${t.nextAt} ${t.nextNode || ''}` : ''}${t.due ? ` · 截止 ${t.due}` : ''}${t.resumeWhen ? ` · 恢复条件 ${t.resumeWhen}` : ''}${t.resumeCheckedAt ? ` · 上次复查 ${new Date(Number(t.resumeCheckedAt)).toLocaleString('zh-CN', { hour12: false })}${t.resumeCheckNote ? `（${t.resumeCheckNote}）` : ''}` : ''}${t.resumeProbe ? ` · 自动探针：${probeLabel(t.resumeProbe)}（每 ${Number(t.resumeEveryMinutes) || 60} 分钟，上次 ${t.resumeCheckState || '未查'}）` : ''}${t.doneProbe ? ` · 完成验收探针：${probeLabel(t.doneProbe)}` : ''}`).join('\n') }
         }
         const OK_ST = ['todo', 'doing', 'waiting', 'review', 'paused', 'done']
         if (args.status !== undefined && !OK_ST.includes(args.status)) return { text: 'status 只能是 ' + OK_ST.join(' / ') }
         if (args.action === 'add') {
           if (!args.title) return { text: 'add 需要 title' }
-          const t = store.upsertTask({ id: `task-${Date.now()}-${Math.floor(Math.random() * 1e4)}`, title: args.title, status: args.status || 'todo', source: 'agent', nextStep: args.nextStep || '', due: args.due || '', nextAt: args.nextAt || '', nextNode: args.nextNode || '', startedAt: args.startedAt || '', resumeWhen: args.resumeWhen || '', agent: args.agent || '', notes: args.notes || '' })
+          const add = { id: `task-${Date.now()}-${Math.floor(Math.random() * 1e4)}`, title: args.title, status: args.status || 'todo', source: 'agent', nextStep: args.nextStep || '', due: args.due || '', nextAt: args.nextAt || '', nextNode: args.nextNode || '', startedAt: args.startedAt || '', resumeWhen: args.resumeWhen || '', agent: args.agent || '', notes: args.notes || '' }
+          if (args.resumeProbe !== undefined && args.resumeProbe !== null) {
+            const p = sanitizeProbe(args.resumeProbe)
+            if (!p) return { text: 'resumeProbe 不合法：只支持 pythonModules/http/tcp/file/manual（http/tcp 限本机只读探针）。' }
+            add.resumeProbe = p
+          }
+          if (args.doneProbe !== undefined && args.doneProbe !== null) {
+            const p = sanitizeProbe(args.doneProbe)
+            if (!p) return { text: 'doneProbe 不合法：只支持 pythonModules/http/tcp/file/manual。' }
+            add.doneProbe = p
+          }
+          if (args.resumeEveryMinutes !== undefined) {
+            const n = Number(args.resumeEveryMinutes)
+            if (!Number.isFinite(n) || n < 5 || n > 10080) return { text: 'resumeEveryMinutes 必须是 5–10080 分钟' }
+            add.resumeEveryMinutes = Math.round(n)
+          }
+          if (args.resumeNextStep !== undefined) add.resumeNextStep = String(args.resumeNextStep).slice(0, 300)
+          const t = store.upsertTask(add)
           return { text: `已添加任务 ${t.id}：${t.title}` }
         }
         if (args.action === 'update') {
@@ -351,10 +369,36 @@ export function apply(ctx, config = {}) {
           if (!cur) return { text: '没有找到这个任务' }
           const patch = {}
           for (const k of ['title', 'status', 'nextStep', 'due', 'nextAt', 'nextNode', 'startedAt', 'resumeWhen', 'agent', 'notes']) if (args[k] !== undefined) patch[k] = args[k]
+          let probeChanged = false
+          if (args.resumeProbe !== undefined) {
+            if (args.resumeProbe === null) { patch.resumeProbe = null; patch.resumeNextCheckAt = 0; patch.resumeCheckState = '' }
+            else {
+              const p = sanitizeProbe(args.resumeProbe)
+              if (!p) return { text: 'resumeProbe 不合法：只支持 pythonModules/http/tcp/file/manual；http/tcp 探针只允许本机地址，file 必须是绝对路径。' }
+              patch.resumeProbe = p; patch.resumeNextCheckAt = 0; patch.resumeCheckState = ''
+            }
+            probeChanged = true
+          }
+          if (args.doneProbe !== undefined) {
+            if (args.doneProbe === null) patch.doneProbe = null
+            else {
+              const p = sanitizeProbe(args.doneProbe)
+              if (!p) return { text: 'doneProbe 不合法：格式同 resumeProbe（pythonModules/http/tcp/file/manual）。' }
+              patch.doneProbe = p
+            }
+            probeChanged = true
+          }
+          if (args.resumeEveryMinutes !== undefined) {
+            const n = Number(args.resumeEveryMinutes)
+            if (!Number.isFinite(n) || n < 5 || n > 10080) return { text: 'resumeEveryMinutes 必须是 5–10080 分钟' }
+            patch.resumeEveryMinutes = Math.round(n)
+          }
+          if (args.resumeNextStep !== undefined) patch.resumeNextStep = String(args.resumeNextStep).slice(0, 300)
           const rr = buildTaskUpdate(cur, args, Date.now())
           Object.assign(patch, rr.patch)
           const updated = store.upsertTask({ ...cur, ...patch })
           if (rr.audit) store.appendAudit(rr.audit)
+          if (probeChanged) store.appendAudit({ type: 'task_probe_set', taskId: cur.id, hasResumeProbe: !!updated.resumeProbe, hasDoneProbe: !!updated.doneProbe })
           if (cur.status === 'paused' && updated.status === 'doing') {
             return { text: `已更新任务 ${args.id}：已记复查并恢复为 doing。下一步按派活铁律回原 agent 原会话续跑（dazongguan_dispatch send 带 existingTaskId=${cur.id}）；若原会话已在推进就只核对，不重复派。` }
           }
@@ -374,6 +418,25 @@ export function apply(ctx, config = {}) {
           return { text: `已归档任务 ${cur.id}：${cur.title}` }
         }
         return { text: '未知 action' }
+      },
+    },
+    {
+      name: 'dazongguan_work',
+      description: '任务运行时工作单（N15）：list 看待处理工作单；receipt 回执结果。收到【任务运行时工作单】后，每张必须实际处理并调用 action=receipt（id、outcome=done|blocked、summary 白话写清做了什么/卡在哪）；不回执会一直挂着并被重新催办。',
+      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'receipt'] }, id: { type: 'string', description: '工作单 id（list 或 E2 prompt 可见）' }, outcome: { type: 'string', enum: ['done', 'blocked'], description: 'done=已处理并交出结果；blocked=确实做不了/被阻塞' }, summary: { type: 'string', description: '回执事实（说人话，≤300字）：做了什么/谁在推进，或卡在哪、下一步等谁' } }, required: ['action'], additionalProperties: false },
+      output: textOut, timeoutMs: 5000, isConcurrencySafe: () => false,
+      async execute(args = {}) {
+        if (args.action === 'list') {
+          const items = listOpenWorkItems(store)
+          if (!items.length) return { text: '没有待处理的工作单。' }
+          return { text: items.map((x) => `${x.id} [${x.kind}] task=${x.taskId || '—'}｜${x.title}｜已催 ${x.dispatchCount || 0} 次｜${x.instruction}`).join('\n') }
+        }
+        if (args.action === 'receipt') {
+          const r = receiptWorkItem(store, args.id, args.outcome, args.summary)
+          if (!r.ok) return { text: r.error }
+          return { text: `工作单 ${args.id} 已回执 ${args.outcome}。${args.outcome === 'blocked' ? '请确认已把任务改回 paused 并写清 resumeCheckNote/恢复条件。' : '结果已记录。'}` }
+        }
+        return { text: 'action 只能是 list 或 receipt' }
       },
     },
     {

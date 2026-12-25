@@ -1,0 +1,145 @@
+import assert from 'node:assert/strict'
+import path from 'node:path'
+import { sanitizeProbe, probeLabel, runProbe, sweepTaskRuntime, workItemsDue, buildRuntimeWorkBlock, markWorkDispatched, receiptWorkItem, listOpenWorkItems } from '../lib/task-runtime.js'
+import { buildResumeReviewBlock } from '../lib/resume.js'
+
+let passed = 0
+async function ok(name, fn) {
+  try { await fn(); passed += 1; console.log('ok - ' + name) }
+  catch (e) { console.error('FAIL - ' + name + ' \n  ' + (e?.stack || e)); process.exitCode = 1 }
+}
+
+function memStore(tasks = []) {
+  const data = { tasks: structuredClone(tasks), runtime: { version: 1, updatedAt: 0, items: [] }, audit: [] }
+  return {
+    data,
+    loadTasks: () => structuredClone(data.tasks),
+    upsertTask(t) {
+      const i = data.tasks.findIndex((x) => x.id === t.id)
+      if (i >= 0) data.tasks[i] = { ...data.tasks[i], ...structuredClone(t), updatedAt: Date.now() }
+      else data.tasks.push({ createdAt: Date.now(), updatedAt: Date.now(), ...structuredClone(t) })
+      return structuredClone(i >= 0 ? data.tasks[i] : data.tasks.at(-1))
+    },
+    appendAudit(e) { data.audit.push({ ts: Date.now(), ...e }) },
+    loadRuntime: () => structuredClone(data.runtime),
+    saveRuntime(r) { data.runtime = structuredClone(r) },
+  }
+}
+
+await ok('N15 probe whitelist rejects arbitrary commands/non-local targets/invalid file paths; valid specs normalize', () => {
+  assert.equal(sanitizeProbe({ kind: 'shell', command: 'rm -rf' }), null)
+  assert.equal(sanitizeProbe({ kind: 'exec', cmd: 'whoami' }), null)
+  assert.equal(sanitizeProbe({ kind: 'http', url: 'http://example.com/' }), null, 'http probe restricted to loopback')
+  assert.equal(sanitizeProbe({ kind: 'http', url: 'file:///C:/Windows' }), null)
+  assert.equal(sanitizeProbe({ kind: 'tcp', host: '8.8.8.8', port: 53 }), null)
+  assert.equal(sanitizeProbe({ kind: 'file', path: 'relative.txt' }), null)
+  assert.equal(sanitizeProbe({ kind: 'pythonModules', modules: [] }), null)
+  assert.equal(sanitizeProbe({ kind: 'pythonModules', modules: ['requests; rm -rf /'] }), null)
+  const py = sanitizeProbe({ kind: 'pythonModules', modules: ['requests', 'pip', 'requests'], executable: 'python' })
+  assert.deepEqual(py.modules, ['requests', 'pip']); assert.equal(py.kind, 'pythonModules')
+  const http = sanitizeProbe({ kind: 'http', url: 'http://127.0.0.1:4317/health', expectStatus: 200, extra: 'drop' })
+  assert.equal(http.url, 'http://127.0.0.1:4317/health'); assert.equal(http.extra, undefined)
+  assert.ok(probeLabel(py).includes('requests')); assert.ok(probeLabel({ kind: 'manual', question: '朋友是否已复测' }).includes('人工核查'))
+  assert.equal(sanitizeProbe(JSON.stringify({ kind: 'file', path: path.resolve('package.json') })).kind, 'file')
+  const fsOnce = sanitizeProbe({ kind: 'file', path: path.resolve('package.json') })
+  assert.equal(sanitizeProbe(fsOnce).modifiedWithinMinutes, 0, 'sanitizing an already-normalized file probe is idempotent (0 must not clamp to 1)')
+})
+
+await ok('N15 real read-only probes: file/pythonModules met/not_met, manual never fakes met', async () => {
+  const file = await runProbe({ kind: 'file', path: path.resolve('package.json') })
+  assert.equal(file.state, 'met'); assert.ok(file.summary.includes('文件存在'))
+  const missing = await runProbe({ kind: 'file', path: path.resolve('definitely-missing-n15-file.xyz') })
+  assert.equal(missing.state, 'not_met')
+  const py = await runProbe({ kind: 'pythonModules', modules: ['json', 'sys'] })
+  assert.equal(py.state, 'met'); assert.ok(py.summary.includes('json'))
+  const pyMissing = await runProbe({ kind: 'pythonModules', modules: ['definitely_missing_module_n15'] })
+  assert.equal(pyMissing.state, 'not_met'); assert.ok(pyMissing.summary.includes('definitely_missing_module_n15'))
+  const manual = await runProbe({ kind: 'manual', question: '朋友是否已用新链接复测' })
+  assert.equal(manual.state, 'unknown'); assert.ok(manual.summary.includes('需人工核实'))
+  assert.equal((await runProbe({ kind: 'shell', command: 'echo hi' })).state, 'error')
+})
+
+await ok('N15 deterministic sweep: met probe auto-resumes paused→doing + unique durable work item; receipt/dispatch cooldown', async () => {
+  const now = Date.now()
+  const store = memStore([{ id: 'rt-p1', title: '探针恢复测试', status: 'paused', agent: 'opencode', resumeWhen: '文件出现', resumeEveryMinutes: 60, resumeProbe: { kind: 'file', path: path.resolve('package.json') } }, { id: 'rt-done', title: '无关任务', status: 'done' }])
+  let calls = 0
+  const fakeProbe = async () => { calls += 1; return { state: 'met', summary: '探针确认文件已就绪' } }
+  const r1 = await sweepTaskRuntime(store, now, { probe: fakeProbe })
+  assert.equal(calls, 1); assert.equal(r1.probed, 1); assert.equal(r1.resumed, 1); assert.equal(r1.workCreated, 1)
+  const t = store.loadTasks().find((x) => x.id === 'rt-p1')
+  assert.equal(t.status, 'doing'); assert.equal(t.resumedBy, 'probe'); assert.equal(t.resumedAt, now)
+  assert.equal(t.resumeCheckState, 'met'); assert.equal(t.resumeCheckNote, '探针确认文件已就绪'); assert.ok(t.activeWorkId)
+  const open = listOpenWorkItems(store)
+  assert.equal(open.length, 1); assert.equal(open[0].kind, 'resume'); assert.equal(open[0].taskId, 'rt-p1'); assert.equal(open[0].status, 'queued')
+  assert.ok(store.data.audit.some((a) => a.type === 'runtime_resumed') && store.data.audit.some((a) => a.type === 'runtime_work_created'))
+  await sweepTaskRuntime(store, now + 1000, { probe: fakeProbe })
+  assert.equal(calls, 1, 'already doing not probed again'); assert.equal(listOpenWorkItems(store).length, 1, 'no duplicate work item')
+  const due = workItemsDue(store, now)
+  const block = buildRuntimeWorkBlock(due)
+  assert.ok(block.includes('【任务运行时工作单 · 必须处理') && block.includes(open[0].id) && block.includes('dazongguan_work action=receipt') && block.includes('outcome=done 或 blocked'))
+  assert.equal(markWorkDispatched(store, [open[0].id], now), 1)
+  assert.equal(workItemsDue(store, now + 60000).length, 0, 'dispatched item waits for receipt/cooldown')
+  assert.equal(workItemsDue(store, now + 10 * 60000).length, 1, 'unreceipted item is re-delivered after cooldown')
+  assert.equal(receiptWorkItem(store, open[0].id, 'done', '已回原会话续派并核对').ok, true)
+  assert.equal(listOpenWorkItems(store).length, 0)
+  assert.equal(receiptWorkItem(store, open[0].id, 'done', '重复回执').ok, false)
+  assert.ok(store.data.audit.some((a) => a.type === 'runtime_work_receipt'))
+})
+
+await ok('N15 not_met stays paused with next check/backoff; error backs off; manual creates work item instead of faking success', async () => {
+  const now = Date.now()
+  const base = { title: '未满足测试', status: 'paused', resumeProbe: { kind: 'file', path: path.resolve('missing-n15.xyz') }, resumeEveryMinutes: 30 }
+  const store = memStore([{ ...base, id: 'rt-not' }, { ...base, id: 'rt-err' }, { ...base, id: 'rt-man', resumeProbe: { kind: 'manual', question: '朋友是否已复测' } }])
+  let n = 0
+  const p = async (probe) => {
+    n += 1
+    if (probe.kind === 'manual') return { state: 'unknown', summary: '需人工核实' }
+    if (store.data.tasks.find((x) => x.id === 'rt-err') && probe.kind === 'file') {
+      const one = store.data.tasks.find((x) => x.id === 'rt-not' && x.status === 'paused' && x.resumeCheckState === 'not_met')
+      return one ? { state: 'error', summary: '探针临时错误' } : { state: 'not_met', summary: '文件还不存在' }
+    }
+    return { state: 'not_met', summary: '文件还不存在' }
+  }
+  await sweepTaskRuntime(store, now, { probe: p })
+  let not = store.loadTasks().find((x) => x.id === 'rt-not'), err = store.loadTasks().find((x) => x.id === 'rt-err'), man = store.loadTasks().find((x) => x.id === 'rt-man')
+  assert.equal(not.status, 'paused'); assert.equal(not.resumeCheckState, 'not_met'); assert.equal(not.resumeNextCheckAt, now + 30 * 60000)
+  assert.equal(err.status, 'paused'); assert.equal(err.resumeCheckState, 'error'); assert.ok(err.resumeNextCheckAt <= now + 5 * 60000, 'error short backoff')
+  assert.equal(man.status, 'paused'); assert.equal(man.resumeCheckState, 'unknown'); assert.ok(man.resumeNextCheckAt > now)
+  const wi = listOpenWorkItems(store)
+  assert.equal(wi.length, 1); assert.equal(wi[0].kind, 'manual_check'); assert.equal(wi[0].taskId, 'rt-man')
+  assert.ok(wi[0].instruction.includes('朋友是否已复测'))
+  const before = n
+  await sweepTaskRuntime(store, now + 30000, { probe: p })
+  assert.equal(n, before, 'all not due before nextCheckAt')
+})
+
+await ok('N15 doneProbe verification passes only on met; failure reopens task and creates verification work; retry after re-done', async () => {
+  const store = memStore([{ id: 'rt-v', title: '完成验收测试', status: 'done', doneProbe: { kind: 'file', path: path.resolve('package.json') } }])
+  const fail = await sweepTaskRuntime(store, Date.now(), { probe: async () => ({ state: 'not_met', summary: '验收文件还不存在' }) })
+  assert.equal(fail.reopened, 1); assert.equal(fail.verified, 0)
+  let t = store.loadTasks().find((x) => x.id === 'rt-v')
+  assert.equal(t.status, 'doing'); assert.equal(t.verification.status, 'failed'); assert.ok(t.nextStep.includes('自动验收未通过'))
+  assert.ok(t.nextStep.includes('验收文件还不存在'))
+  const wi = listOpenWorkItems(store).find((x) => x.taskId === 'rt-v')
+  assert.equal(wi.kind, 'verification_fix')
+  await new Promise((r) => setTimeout(r, 5))
+  store.upsertTask({ id: 'rt-v', status: 'done', nextStep: '重新说做完了' })
+  const pass = await sweepTaskRuntime(store, Date.now(), { probe: async () => ({ state: 'met', summary: '验收文件存在且有效' }) })
+  assert.equal(pass.verified, 1); assert.equal(pass.reopened, 0)
+  t = store.loadTasks().find((x) => x.id === 'rt-v')
+  assert.equal(t.status, 'done'); assert.equal(t.verification.status, 'passed'); assert.equal(t.verification.summary, '验收文件存在且有效')
+  assert.ok(store.data.audit.some((a) => a.type === 'task_verified' && a.ok === true))
+  assert.ok(store.data.audit.some((a) => a.type === 'task_reopened'))
+  const noProbe = memStore([{ id: 'rt-legacy', title: '旧任务', status: 'done' }])
+  const legacy = await sweepTaskRuntime(noProbe, Date.now(), { probe: async () => { throw new Error('should not probe legacy') } })
+  assert.equal(legacy.verified, 0); assert.equal(legacy.reopened, 0); assert.equal(noProbe.loadTasks()[0].status, 'done')
+})
+
+await ok('N15 structured probe paused tasks leave N14 manual block, if probe is structured the runtime owns verification', () => {
+  const b = buildResumeReviewBlock([{ id: 'rt-manual-probe', title: '有探针任务', status: 'paused', resumeProbe: { kind: 'file', path: 'D:/x' } }])
+  assert.equal(b.paused, 0); assert.equal(b.structuredPaused, 1)
+  assert.ok(b.text.includes('结构化探针暂停任务') && b.text.includes('rt-manual-probe'))
+  assert.ok(!b.text.includes('没有结构化探针的暂停任务'))
+})
+
+console.log(`\n${passed} task-runtime checks passed`)

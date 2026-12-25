@@ -2,6 +2,13 @@
 
 ## 未发版（2026-12-25）
 
+### N15：确定性任务运行时——结构化探针、工作单、完成验收
+
+- **动机与确认**：老板追问「怎么从架构上彻底解决这样的问题」，确认方向：任务台账结构化 → 到期调度器探针 → 工作队列 → 原 agent 原会话执行 → 验收器 → 回写/通知；随后回复「执行」。目标是把“何时复查、该不该动、什么算完成”从模型自由判断改成代码确定性执行，模型只执行工作单；旧无探针任务保持 N14 兜底。
+- **新增 `lib/task-runtime.js`**：白名单只读探针 `pythonModules`（实际 `python -B` 导入检查）、`http`（仅本机 GET/期望状态）、`tcp`（仅本机可连接）、`file`（绝对路径/可选最近修改窗口）、`manual`（永不假装 met）；拒绝任意 shell/脚本、非本机 HTTP/TCP、相对路径、非法模块名；`sanitizeProbe` 幂等（0 分钟窗口不夹成1）。`sweepTaskRuntime`：到期 met → 代码 `paused→doing`、`resumedBy=probe`、`resumeCheckNote`、唯一持久化 `resume` 工作单；not_met/unknown 保持 paused 并排下次；error 最多5分钟退避；manual 只建 `manual_check` 工作单。`doneProbe`：done 后代码验收，pass 写 `verification.passed`，fail 自动重开 doing、写 `verification.failed`、建 `verification_fix` 工作单并审计 `task_verified/task_reopened`；无 doneProbe 的旧任务不改。
+- **接入**：`lib/store.js` 新增 `task-runtime.json` 的 `loadRuntime/saveRuntime`；`lib/engine.js` tick 先跑 sweep，工作单到期（queued 且未投递或冷却10分钟）强制运行 E2（不等60分钟），E2 文末注入【任务运行时工作单 · 必须处理，不能以「本轮无事」跳过】；送达成功才记 lastDispatchedAt/dispatchCount 并审计 `runtime_work_dispatched`。`lib/resume.js` 有合法 `resumeProbe` 的 paused 不再进 N14 手工强制复查（由运行时调度），旧任务照旧。`index.js` 的 `dazongguan_task add/update` 接受校验 `resumeProbe/resumeEveryMinutes/resumeNextStep/doneProbe`，list 展示探针/周期/上次状态；新增 `dazongguan_work list|receipt`，receipt 需 `id + outcome(done|blocked) + summary`，只允许 queued 回执一次并审计 `runtime_work_receipt`。
+- **验证**：新增 `test/task-runtime.mjs` 6 项（白名单/本机与路径限制、真实 file/python 探针与 manual unknown、确定性恢复+唯一工作单+回执/冷却重投、not_met/error 退避/manual work、doneProbe 重开/重过、结构化 paused 退出 N14），engine 新增工作单强制块/投递/审计断言1项（共34），smoke11；`npm test` **11 套全绿**。自建隔离库用生产 createStore 实跑真实文件探针：paused→doing/resumedBy=probe/持久化 work queued/生成工作单块/receipt done 后无开放单；仅清理自建临时目录。热重载未重启 DSH；现网任务没有结构化探针，仍走 N14，未改真实任务/备份/凭据，未宣称已在实际任务触发探针恢复。
+
 ### N14：心跳不再空转——每轮实测暂停恢复条件，满足自动恢复并回原会话续跑
 
 - **问题与依据**：老板指出「但是你看我现在什么都没做它运行了好几轮了并没有任何任务有推进啊」，随后确认方案 A「加自动复查并自动恢复；E2 每轮必须先复查暂停任务的恢复条件；验证满足就改回在跑，并回原 agent 原会话续跑。等待您拍板/排期的项只汇总提醒、不代选；把『无事可做』改成核实后的阻塞清单，不再空转」。核对当天：12/25 04:08–16:09 的 E2 唤醒中 12 次成功、13:09 一次投递失败；0 个在跑，但交易机器人所需 Python 包已恢复、Hermes 15:58 已恢复且 16:34 已有 `prep_video.py ep1_seg1_shot4` 进程；16:09 那轮大总管没调用任何工具就回了五字「本轮无事」。根因是 E2 只给 doing 加停滞提醒、从不复查 paused 的 `resumeWhen`，旧 prompt 又明确允许「没有值得做的就简短回本轮无事」。

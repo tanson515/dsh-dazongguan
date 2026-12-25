@@ -855,6 +855,33 @@ await ok('N14 E2 heartbeat injects mandatory paused resume review + blocked-only
   }
 })
 
+await ok('N15 runtime work items force an E2 work block with receipt instructions and are marked dispatched only after delivery', async () => {
+  const prevTasks = store.loadTasks()
+  const prevState = store.loadState()
+  const prevSettings = store.loadSettings()
+  const prevRuntime = store.loadRuntime()
+  try {
+    store.saveSettings({ ...prevSettings, enabled: true, onboardingDone: true, onboardingStage: 'ready' })
+    store.saveTasks([{ id: 'task-n15-rt', title: '运行时测试任务', status: 'doing', agent: 'opencode', nextStep: '等原会话续跑' }])
+    store.saveRuntime({ version: 1, updatedAt: Date.now(), items: [{ id: 'wk-n15-test', dedupeKey: 'resume:task-n15-rt', taskId: 'task-n15-rt', kind: 'resume', title: '续跑：运行时测试任务', agent: 'opencode', instruction: '自动探针已确认恢复条件满足；回原原会话续派并带 existingTaskId=task-n15-rt。', status: 'queued', createdAt: Date.now(), lastDispatchedAt: 0, dispatchCount: 0, completedAt: 0, receiptSummary: '' }] })
+    const e2 = store.loadTriggers().find((t) => t.id === 'E2')
+    const before = calls.prompt.length
+    const r = await engine.runTrigger(e2, { manual: true, now: Date.now() })
+    assert.match(r.summary, /已唤醒大总管/)
+    assert.equal(calls.prompt.length, before + 1)
+    const txt = calls.prompt[before].content[0].text
+    assert.ok(txt.includes('【任务运行时工作单 · 必须处理，不能以「本轮无事」跳过】'), 'runtime work block appended at end')
+    assert.ok(txt.includes('id=wk-n15-test') && txt.includes('taskId=task-n15-rt') && txt.includes('existingTaskId=task-n15-rt'))
+    assert.ok(txt.includes('dazongguan_work action=receipt') && txt.includes('outcome=done 或 blocked'))
+    const rt = store.loadRuntime()
+    const item = rt.items.find((x) => x.id === 'wk-n15-test')
+    assert.ok(item.lastDispatchedAt > 0); assert.equal(item.dispatchCount, 1)
+    assert.equal(store.loadAudit(5000).find((a) => a.type === 'runtime_work_dispatched')?.count, 1)
+  } finally {
+    store.saveTasks(prevTasks); store.saveState(prevState); store.saveSettings(prevSettings); store.saveRuntime(prevRuntime)
+  }
+})
+
 globalThis.fetch = origFetch
 fs.rmSync(dir, { recursive: true, force: true })
 console.log(`\n${passed} engine checks passed`)
