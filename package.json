@@ -1,7 +1,15 @@
 {
   "name": "dsh-dazongguan",
   "version": "0.2.0",
-  "description": "大总管 — 给 DeepSeek Harness 的主动管家：行为洞察、任务档案、项目进度表、派活续接与跟进、催报新结果；只在需要拍板或验收时找你。",
+  "description": "大总管 — 把 DeepSeek Harness 变成贾维斯式自主代理：统一管理本机 agent 与任务，了解你的习惯、兴趣和 agent 分工，自动检查推进，并按你的风格推荐或自主开展新工作。",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tanson515/dsh-dazongguan.git"
+  },
+  "homepage": "https://github.com/tanson515/dsh-dazongguan#readme",
+  "bugs": {
+    "url": "https://github.com/tanson515/dsh-dazongguan/issues"
+  },
   "type": "module",
   "main": "index.js",
   "icon": "./icon.svg",
@@ -35,6 +43,9 @@
     "insight"
   ],
   "license": "MIT",
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/"
+  },
   "scripts": {
     "test": "node test/smoke.mjs && node test/task-runtime.mjs && node test/nightly.mjs && node test/session-rollover.mjs && node test/engine.mjs && node test/session-flow.mjs && node test/insight.mjs && node test/watch.mjs && node test/sync.mjs && node test/client-smoke.mjs && node test/mesh.mjs && node test/render.mjs && node test/backup.mjs",
     "test:render": "node test/render.mjs"

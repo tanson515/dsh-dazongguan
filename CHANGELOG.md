@@ -2,6 +2,11 @@
 
 ## 未发版（2026-12-25）
 
+### npm 发布元数据（2026-12-26）
+
+- `package.json` 补齐 npm 发布/市场关联所需元数据：`repository` 指向 `https://github.com/tanson515/dsh-dazongguan`，补 `homepage`、`bugs`、`publishConfig.registry=https://registry.npmjs.org/`；`description` 同步为老板确认的“贾维斯式自主代理 / 统一管理 agent 与任务”定位；版本仍为首次发布的 `0.2.0`。
+- 依据：老板要求发布 npm 并已登录；官方 npm `dsh-dazongguan` 原本 404。发布将从干净提交的 `git archive` 临时目录进行，不包含另一会话未提交的 Antigravity 改动；市场 PR #26619 的条目无需改动，npm 发布后市场会自动关联下载量。
+
 ### 市场定位重写：统一管理 agent 与任务的贾维斯式自主代理（2026-12-26）
 
 - 按老板确认，把插件定位从“常驻管家/任务推进”改写为 **“把 DeepSeek Harness 变成贾维斯式自主代理的管家插件”**：在 DSH 上统一管理机器上的 DSH / opencode / Hermes 等 agent 和它们正在进行的任务，了解你的工作习惯、兴趣与每个 agent 的分工，按分工自动巡检、派活、续接、跟进并按证据验收；还能按你的做事风格和主动程度（先提一嘴 / 主动调研 / 主动做）推荐乃至自主开展新工作。README 顶部、GitHub 仓库简介与市场条目/详情文案同步此定位；未改功能代码。
