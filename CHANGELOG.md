@@ -10,6 +10,8 @@
 - **新会话上岗提示**：明确「同一个大总管，老板没有换人，不是新任或继任」；旧会话 id 只作历史查证，不把旧会话摘要或旧记忆当任务事实。无需把旧聊天/全部资料读一遍：先 `dazongguan_task action=list`（看板/待核对）、`dazongguan_habits`（了解我/用户习惯）；仅 doing/waiting/paused/todo 按需 `dazongguan_dossier action=get taskId=<id>`，已完成/归档无要查疑点不必全读；以后心跳/每晚盘点会带最新摘要；职责照旧，先一句「还是我，大总管；新会话已就绪，后续照常」即可，不重做欢迎/历史汇报；以后再长可用 `dazongguan_session action=rotate`。
 - **验证**：新增 `test/session-rollover.mjs` 3项（压力/阈值边界/冷却/已有请求或失败不自动；请求绑定当前会话/不叠加强制重试/失败后force；bootstrap同人+按需读工具说明+旧会话只作历史）；engine 增2项（旧会话 running 时等待→空闲后新建同标题/先切后投/旧归档/状态审计；投递失败回滚+归档空白+failed；pre-step 压力自动请求一次不重复）；全量 **13套全绿**（session-rollover3、nightly5、engine39、runtime9、smoke11、backup9及其他全过）、diff check0。已于 20:47:58–20:48:23 实际执行切换：旧会话 session-251fe686-98d7-4d8a-ba3b-ccf539e292de → 新会话 session-fd116b63-09ce-467e-8d3b-78790f2ca6c7（标题「大总管」），旧会话归档保留，未删除；新会话实际回复「还是我，大总管；新会话已就绪，后续照常。」；当前 owner 目标已是新会话，审计 owner_session_context_rotated/owner_session_archived_after_rollover。热重载不重启DSH；备份/凭据未动。边界：未落盘的口头小事新会话看不到（需及时写入任务/档案/习惯）；压力依赖 DSH tokenMeter 可用性；压缩仍由 DSH 自身管理旧会话，不作为交接依赖。
 
+- **N17 隐患检查（2026-12-25 21:15–21:20，老板「检查有没有bug或者隐患」）**：① 旧会话未空闲而等待时 tick 原本早退，**备份/自动巡检被无限推迟**（旧会话长任务/等输入会冻结自动化）→ 等待分支在无夜间盘点 due/未消费还原标记时仍 `kickBackupOnce`，只跳过会向旧会话发自动消息的 tick；② 等待无上限 → 新增 `OWNER_ROLLOVER_WAIT_MAX_MS=15min`，超时自动取消失败并审计 `owner_session_rollover_failed`，自动不重试（老板可 force 手动重试），旧会话保持目标，不永久冻结；③ 新建/切换前若 `backup.getStatus().running` 则等待备份结束再换，避免并行写会话。测试补：等待时 backup.kick 照常、15分钟超时 failed 且不建新会话、备份运行中等待结束再换；全量仍 13 套（engine39）、diff check0。代码热重载未重启 DSH；实测已切换的新大总管 20:58 已收到心跳并正常，当前无残留请求/错误。
+
 ### N16 循环审计：标记原子性、待核对快照、备份独立性、runId/taskId 防串轮
 
 - **依据**：老板要求「检查循环检查到没有bug或者逻辑漏洞」，对 N16 夜间盘点/漏项找回/还原自动触发/手动触发/引擎接入做循环审计；发现并修复以下确认问题，持续复查到无新问题。

@@ -1021,6 +1021,8 @@ await ok('N17 same-owner new-session rollover waits for old session idle, create
   const prevEvents = store.loadEvents()
   const origNow = Date.now
   const prompts = []; const archived = []
+  const backupCalls = []
+  let backupBusy = false
   let running = true; let seq = 0; let failPrompt = false
   const ws = { id: 'ws-rollover', title: 'DSH 工作区', path: 'D:\\DSH Workspace', sessionIds: ['session-rollover-old'], async attachSession(id) { this.sessionIds.push(id) } }
   const sc = {
@@ -1031,7 +1033,7 @@ await ok('N17 same-owner new-session rollover waits for old session idle, create
   }
   const wr = { list() { return [ws] }, async archiveSession(id) { archived.push(id) } }
   const rctx = { get(name) { if (name === 'sessionController') return sc; if (name === 'workspaceRegistry') return wr; return ctx.get(name) } }
-  const eng = createEngine({ ctx: rctx, store })
+  const eng = createEngine({ ctx: rctx, store, backup: { kick() { backupCalls.push(Date.now()); return { started: false } }, getStatus() { return { running: backupBusy } } } })
   try {
     const fixed = new Date(2026, 11, 26, 12, 0, 0).getTime()
     Date.now = () => fixed
@@ -1043,6 +1045,7 @@ await ok('N17 same-owner new-session rollover waits for old session idle, create
     const r1 = await eng.tick()
     assert.equal(r1.skipped, 'owner-session-rollover-waiting')
     assert.equal(store.loadSettings().channels.sessionId, 'session-rollover-old'); assert.equal(seq, 0); assert.equal(prompts.length, 0)
+    assert.equal(backupCalls.length, 1, 'backup stays independent and is offered while waiting for the old session to go idle')
     running = false
     const r2 = await eng.tick()
     assert.notEqual(r2.skipped, 'owner-session-rollover-waiting')
@@ -1054,6 +1057,15 @@ await ok('N17 same-owner new-session rollover waits for old session idle, create
     let st = store.loadState()
     assert.equal(st.ownerSessionRotation, undefined); assert.equal(st.lastOwnerRotation.fromSessionId, 'session-rollover-old'); assert.equal(st.lastOwnerRotation.toSessionId, 'session-rollover-new-1'); assert.ok(!(st.previousOwnerSessions || []).includes('session-rollover-old'))
     assert.ok(store.loadAudit(30).some((a) => a.type === 'owner_session_context_rotated' && a.to === 'session-rollover-new-1'))
+    // 旧会话 15 分钟仍未空闲：自动取消失败，不再卡住自动化/备份；自动不重试（failed），保留旧会话目标。
+    store.saveSettings({ channels: { sessionId: 'session-rollover-old-stuck' } })
+    const sStuck = store.loadState(); delete sStuck.ownerSessionRotation; delete sStuck.lastOwnerRotation
+    sStuck.ownerSessionRotation = { status: 'requested', requestedAt: fixed - 16 * 60000, fromSessionId: 'session-rollover-old-stuck', reason: 'context_pressure', requestedBy: 'context_pressure', ratio: 0.8 }
+    store.saveState(sStuck)
+    const beforeSeq = seq
+    await eng.tick()
+    assert.equal(store.loadSettings().channels.sessionId, 'session-rollover-old-stuck'); assert.equal(seq, beforeSeq)
+    assert.equal(store.loadState().ownerSessionRotation.status, 'failed'); assert.ok(store.loadState().ownerSessionRotation.error.includes('15分钟'))
     // 投递新会话上任提示失败：目标回滚回旧会话，标 failed（自动不重试），新会话尝试归档。
     store.saveSettings({ channels: { sessionId: 'session-rollover-old-2' } })
     const s2 = store.loadState(); delete s2.ownerSessionRotation; delete s2.lastOwnerRotation; store.saveState(s2)
@@ -1064,6 +1076,18 @@ await ok('N17 same-owner new-session rollover waits for old session idle, create
     assert.equal(store.loadState().ownerSessionRotation.status, 'failed')
     assert.ok(store.loadAudit(30).some((a) => a.type === 'owner_session_rollover_failed' && /模拟上任提示投递失败/.test(a.error)))
     assert.ok(archived.includes('session-rollover-new-2'))
+    // 备份正在跑时不创建/切换新会话，等备份结束后再换。
+    failPrompt = false
+    store.saveSettings({ channels: { sessionId: 'session-rollover-old-backup' } })
+    const sBackup = store.loadState(); delete sBackup.ownerSessionRotation; delete sBackup.lastOwnerRotation; store.saveState(sBackup)
+    assert.equal(requestOwnerSessionRollover(store, { reason: '测试备份并行保护' }).ok, true)
+    running = false; backupBusy = true; const beforeBackupSeq = seq
+    const rBackup = await eng.tick()
+    assert.equal(rBackup.skipped, 'owner-session-rollover-waiting'); assert.equal(seq, beforeBackupSeq)
+    assert.equal(store.loadSettings().channels.sessionId, 'session-rollover-old-backup')
+    backupBusy = false
+    await eng.tick()
+    assert.equal(store.loadSettings().channels.sessionId, 'session-rollover-new-3')
   } finally {
     Date.now = origNow
     store.saveSettings(prevSettings); store.saveState(prevState); store.saveTriggers(prevTriggers); store.saveEvents(prevEvents)
