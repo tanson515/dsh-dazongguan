@@ -116,6 +116,13 @@ window.__ModuleLoader__.load({
       if (x < 1024 ** 3) return (x / 1024 ** 2).toFixed(1) + ' MB'
       return (x / 1024 ** 3).toFixed(2) + ' GB'
     }
+    function bkSnapSizeLabel(x) {
+      const total = fmtBytes(x.totalBytes || 0)
+      const hasNew = x && typeof x.newBytes === 'number' && Number.isFinite(x.newBytes)
+      if (!hasNew) return T(`可还原总计 ${total}（旧记录未记录本次新增）`, `Restorable total ${total} (legacy record did not store new bytes)`)
+      const chunks = Number.isFinite(Number(x.newChunks)) ? T(`（${Number(x.newChunks)} 个新块）`, ` (${Number(x.newChunks)} new chunks)`) : ''
+      return T(`本次新增 ${fmtBytes(x.newBytes)}${chunks}；可还原总计 ${total}`, `New ${fmtBytes(x.newBytes)}${chunks}; restorable total ${total}`)
+    }
     function parseStartMs(s) {
       const m = String(s || '').match(/(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[ T](\d{1,2}):(\d{2}))?/)
       if (!m) return 0
@@ -753,7 +760,7 @@ window.__ModuleLoader__.load({
               h('span', { style: { ...S.hint, flex: '1 1 260px', minWidth: 0 } }, T('选一个备份时间点和要恢复的类别。会先自动备份现网数据，再结束 DSH、写回并自动重启 DSH；失败自动回滚到还原前。仅桌面版可用，当前会话会中断。', 'Pick a backup point and categories. Current data is backed up first, then DSH is stopped, restored and restarted automatically.'))),
             h('div', { style: S.grid },
               field(T('备份时间点', 'Backup point'), h('select', { style: { ...S.input, width: '100%' }, value: bkSelSnap, onChange: (e) => setBackupSnap(e.target.value) },
-                bkSnaps.map((x) => h('option', { key: x.id, value: x.id }, `${fmtTime(x.createdAt)} · ${x.type === 'full' ? T('全量', 'Full') : T('增量', 'Incremental')} · ${x.fileCount} 个文件 · ${fmtBytes(x.totalBytes)}`))), { flex: '1 1 280px' })),
+                bkSnaps.map((x) => h('option', { key: x.id, value: x.id }, `${fmtTime(x.createdAt)} · ${x.type === 'full' ? T('全量', 'Full') : T('增量', 'Incremental')} · ${x.fileCount} 个文件 · ${bkSnapSizeLabel(x)}`))), { flex: '1 1 280px' })),
             h('div', { style: { ...S.row, gap: 6, marginTop: 8 } },
               bkCats.map((c) => h('label', { key: c.id, style: { display: 'inline-flex', alignItems: 'center', gap: 5, padding: '4px 9px', border: '1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2))', borderRadius: 999, background: 'var(--dsw-alias-bg-layer-2)', fontSize: 11.5, cursor: 'pointer', whiteSpace: 'nowrap' } },
                 h('input', { type: 'checkbox', checked: !backupCats || backupCats[c.id] !== false, onChange: () => setBackupCats((prev) => { const cur = prev || {}; return { ...cur, [c.id]: cur[c.id] === false ? true : false } }) }),

@@ -2,6 +2,14 @@
 
 ## 未发版（2026-12-25）
 
+### 第四轮：备份增量显示修正 + owner 状态边界收尾（2026-12-25 23:38–23:44）
+
+- **背景**：老板发现第二次“增量”显示比“全量”还大，怀疑又做了全量。只读核实：全量 `totalBytes=2,335,366,020`（2.17GB）/`newBytes=1,938,289,103`（1.81GB）；第二次增量 `totalBytes=2,425,114,758`（2.26GB）/`newBytes=519,776,567`（495.7MB）、`newChunks=1820`；`objectBytes=2,458,065,670` 正好等于两次 `newBytes` 之和，且 objects 目录占用 2,344MiB 与之相符——**块级增量真实生效，只新增约 496MB 对象**。根因是 meta/summary 只存累计可还原总计 `totalBytes`，`newBytes/newChunks` 只进审计，界面/工具把 `totalBytes` 直接贴在“全量/增量”后面。
+- **备份落盘**：`runNow` 的 manifest 新增 `newBytes/newChunks`（保留 `previousId`）；`buildManifestSummary` 把 `newBytes/newChunks/previousId` 写入 `.meta.json`（有值才写，旧 meta 兼容）；`getStatus().snapshots` 因而带新增量。`totalBytes` 语义不变（可还原文件总计，供还原校验/容量理解），`objectBytes` 仍是全部备份共用对象库实际占用。
+- **显示**：`lib/backup.js` 导出 `backupSnapshotSizeLabel(snapshot)`：有 `newBytes` → `本次新增 X（N 个新块）；可还原总计 Y`；旧记录缺 `newBytes` → `可还原总计 Y（旧记录未记录本次新增）`。`dazongguan_backup list/status` 与 client.js 设置页备份下拉框都使用双口径文案（client 因独立 bundle 用等价 `bkSnapSizeLabel`）。**不修改/回填真实旧备份**。
+- **owner 边界**：`deliverOwnerBacklog` 的 `noteOwnerBacklogFailure` 调用加 try/catch，恢复“可观测失败不能拖垮投递”；`getOwnerRetryAt` 参数改为 `state` 并去掉 store/state 猜测。
+- **测试**：`test/backup.mjs` 9项增加 `snapshot/manifest/meta/getStatus` 的 `newBytes/newChunks/previousId` 持久化、增量新增字节与 `objectBytes` 增量一致、`newBytes<totalBytes`、新旧记录大小标签断言；session-rollover6、engine51 回归通过；全量13套全绿、diff check0。已热重载（未重启DSH）并只读核对：真实旧备份显示为“可还原总计 2.17GB/2.26GB（旧记录未记录本次新增）”，未回填/修改真实备份；owner 仍为 session-fd116b63…、ownerLifecycleVersion=1，无 activation/rotation/失败记录/巡检残留、无相关错误，备份上次成功、网关0.2.1正常。
+
 ### N17 架构收口第三轮：owner 状态单一入口、运行时抽取、失败摘要进状态工具（2026-12-25 23:18–23:28）
 
 - **设计/规划**：按老板「全部修复」及“先设计、后规划、最后动手”规则，先落内部《架构收口第三轮-设计与规划》再实施；基线 `f315e64`。

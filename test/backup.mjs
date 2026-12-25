@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { createBackupService, nextDailyAt, sanitizeBackupSettings, runRestoreWorkerProcess, BACKUP_CATEGORIES } from '../lib/backup.js'
+import { createBackupService, nextDailyAt, sanitizeBackupSettings, runRestoreWorkerProcess, BACKUP_CATEGORIES, backupSnapshotSizeLabel } from '../lib/backup.js'
 import { defaultSettings, sanitizeSettings } from '../lib/store.js'
 
 let passed = 0
@@ -132,6 +132,12 @@ try {
     assert.ok(st.objectBytes > 0)
     assert.equal(st.snapshots[0].type, 'full')
     assert.ok(fs.existsSync(path.join(backupDir, 'snapshots', first.snapshot.id + '.json')))
+    assert.equal(first.snapshot.newBytes, first.newBytes); assert.equal(first.manifest.newBytes, first.newBytes)
+    assert.equal(first.snapshot.newChunks, first.newChunks); assert.equal(first.manifest.newChunks, first.newChunks)
+    const firstMeta = JSON.parse(fs.readFileSync(path.join(backupDir, 'snapshots', first.snapshot.id + '.meta.json'), 'utf8'))
+    assert.equal(firstMeta.newBytes, first.newBytes); assert.equal(firstMeta.newChunks, first.newChunks)
+    assert.ok(backupSnapshotSizeLabel(st.snapshots[0]).includes('本次新增') && backupSnapshotSizeLabel(st.snapshots[0]).includes('可还原总计'))
+    assert.ok(backupSnapshotSizeLabel({ totalBytes: 100 }).includes('旧记录未记录本次新增'), 'old meta without newBytes must not be mislabeled as an incremental amount')
   })
 
   let firstId = ''
@@ -146,8 +152,16 @@ try {
     const second = await svc.runNow('scheduled', { settings })
     assert.equal(second.snapshot.type, 'incremental')
     assert.equal(second.manifest.previousId, firstId)
+    assert.equal(second.snapshot.newBytes, second.newBytes); assert.equal(second.manifest.newBytes, second.newBytes)
+    assert.equal(second.snapshot.newChunks, second.newChunks); assert.equal(second.manifest.newChunks, second.newChunks)
+    assert.equal(second.snapshot.previousId, firstId)
+    const secondMeta = JSON.parse(fs.readFileSync(path.join(backupDir, 'snapshots', second.snapshot.id + '.meta.json'), 'utf8'))
+    assert.equal(secondMeta.newBytes, second.newBytes); assert.equal(secondMeta.newChunks, second.newChunks); assert.equal(secondMeta.previousId, firstId)
     const snapshots = svc.getStatus(settings).snapshots
     assert.equal(snapshots.length, 2)
+    const secondSummary = snapshots.find((x) => x.id === second.snapshot.id)
+    assert.equal(secondSummary.newBytes, second.newBytes); assert.equal(secondSummary.newChunks, second.newChunks); assert.equal(secondSummary.previousId, firstId)
+    assert.ok(backupSnapshotSizeLabel(secondSummary).includes('本次新增') && backupSnapshotSizeLabel(secondSummary).includes('可还原总计'))
     const map = new Map(second.manifest.files.map((f) => [`${f.cat}:${f.root}:${f.rel}`, f]))
     assert.ok(map.has('dsh:dsh:skills/demo/SKILL.md'))
     assert.ok(map.has('mnemon:mnemon:documents/active/new-note.md'))
@@ -155,6 +169,7 @@ try {
     assert.ok(second.newBytes < second.manifest.files.reduce((n, f) => n + f.size, 0), 'incremental should reuse unchanged chunks')
     const afterBytes = svc.getStatus(settings).objectBytes
     assert.ok(afterBytes > beforeBytes)
+    assert.equal(afterBytes - beforeBytes, second.newBytes, 'incremental only adds its new objects; displayed totalBytes is restorable content total')
     const old = JSON.parse(fs.readFileSync(path.join(backupDir, 'snapshots', firstId + '.json'), 'utf8'))
     assert.ok(old.files.some((f) => f.rel === 'documents/active/cred.md' && f.cat === 'mnemon'))
     assert.ok(old.files.some((f) => f.rel === 'skills/demo/SKILL.md' && f.cat === 'dsh'))

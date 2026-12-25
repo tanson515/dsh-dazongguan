@@ -9,7 +9,7 @@ import { syncTasksFromLedger, buildAgentDirectory } from './lib/insight.js'
 import { hashId } from './lib/sources.js'
 import { watchFrequencyLabel } from './lib/watch.js'
 import { dispatchBoardCopy } from './lib/plain.js'
-import { createBackupService } from './lib/backup.js'
+import { createBackupService, backupSnapshotSizeLabel } from './lib/backup.js'
 import { buildTaskUpdate, buildDispatchLink } from './lib/resume.js'
 import { sanitizeProbe, probeLabel, receiptWorkItem, listOpenWorkItems, reconcileRuntimeWorkItems } from './lib/task-runtime.js'
 import { finishNightlyReconcile, markNightlyReview, clearNightlyReview, requestNightlyReconcile, decideMissingCandidate, pendingMissingReviews, matchesNightlyRun } from './lib/nightly-reconcile.js'
@@ -220,7 +220,7 @@ export function apply(ctx, config = {}) {
           const st = backup.getStatus(store.loadSettings())
           if (args.action === 'list') {
             if (!st.snapshots.length) return { text: '还没有备份时间点。' }
-            return { text: st.snapshots.map((x) => `- ${new Date(x.createdAt).toLocaleString('zh-CN', { hour12: false })}｜${x.type === 'full' ? '全量' : '增量'}｜${x.fileCount} 个文件｜${(x.totalBytes / 1048576).toFixed(1)} MB｜${x.id}`).join('\n') }
+            return { text: st.snapshots.map((x) => `- ${new Date(x.createdAt).toLocaleString('zh-CN', { hour12: false })}｜${x.type === 'full' ? '全量' : '增量'}｜${x.fileCount} 个文件｜${backupSnapshotSizeLabel(x)}｜${x.id}`).join('\n') }
           }
           const latest = st.latest
           const lines = [
@@ -229,7 +229,7 @@ export function apply(ctx, config = {}) {
             `占用：约 ${(st.objectBytes / 1048576).toFixed(1)} MB；共 ${st.totalSnapshots} 个时间点，旧备份永不自动删除`,
             st.running && st.progress ? `正在进行：${st.progress.phase} ${st.progress.done || 0}/${st.progress.totalFiles || 0} 个文件` : (st.lastSuccessAt ? `上次成功：${new Date(st.lastSuccessAt).toLocaleString('zh-CN', { hour12: false })}（${st.lastType === 'full' ? '全量' : '增量'}）` : '还没备份过'),
             st.lastError ? `上次失败：${st.lastError}` : '',
-            latest ? `最新备份：${new Date(latest.createdAt).toLocaleString('zh-CN', { hour12: false })}（${latest.type === 'full' ? '全量' : '增量'}，${latest.fileCount} 个文件）` : '',
+            latest ? `最新备份：${new Date(latest.createdAt).toLocaleString('zh-CN', { hour12: false })}（${latest.type === 'full' ? '全量' : '增量'}，${latest.fileCount} 个文件｜${backupSnapshotSizeLabel(latest)}）` : '',
           ].filter(Boolean)
           return { text: lines.join('\n') }
         } catch (e) { return { text: '备份操作失败：' + String(e?.message || e) } }
