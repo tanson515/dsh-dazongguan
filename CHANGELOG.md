@@ -2,6 +2,14 @@
 
 ## 未发版（2026-12-25）
 
+### N17 架构收口第三轮：owner 状态单一入口、运行时抽取、失败摘要进状态工具（2026-12-25 23:18–23:28）
+
+- **设计/规划**：按老板「全部修复」及“先设计、后规划、最后动手”规则，先落内部《架构收口第三轮-设计与规划》再实施；基线 `f315e64`。
+- **owner 生命周期状态唯一入口**：`lib/owner-rollover.js` 更名 `lib/owner-lifecycle-state.js`（删除旧文件），新增 `OWNER_LIFECYCLE_VERSION=1`、`normalizeOwnerLifecycleState`（旧 previousOwnerSessions 迁入 pendingOwnerCleanup，缺失/畸形字段归一化；保持 state 扁平字段兼容，不强行改存储结构）、只读 getter（rotation/activation/lastRotation/patrol/cleanupQueue/archiveFailures/backlogFailure/retryAt）及全部 owner 状态变更函数。归档/积压失败和重试节流也归它写：新增 `queueOwnerCleanup/removeOwnerCleanupEntries/noteOwnerArchiveFailure/markOwnerArchiveSuccess/clearOwnerArchiveFailures/noteOwnerBacklogFailure/clearOwnerBacklogFailure/markOwnerRetry/clearOwnerRetry/ownerLifecycleIssueText`；engine/index/runtime 不再直接写 owner 状态字段。store.loadState 改调 normalizer。
+- **抽出 owner 生命周期运行时**：新增 `lib/owner-lifecycle-runtime.js`（`createOwnerLifecycleRuntime`），迁出 queueOwnerForArchival/processOwnerArchiveQueue/discard/create/adopt/rotateOwnerSessionToWorkspace/ownerRolloverAvailability/prepareOwnerHandoff/recoverOwnerSessionActivation/tryRequestedOwnerSessionRollover/ensureOwnerSession；engine 只注入 store/get/backup/llm/投递/积压/工作区依赖并调用 runtime，行数 1845→1540；pre-step/tick 用状态 getter/runtime，保留 `engine.ensureOwnerSession` 兼容导出。
+- **状态工具露出失败**：`dazongguan_session action=status` 追加 `ownerLifecycleIssueText`，有旧会话清理失败或积压投递失败时直接显示个数、尝试次数、最近错误（中文；无失败不显示）。
+- **测试**：`session-rollover` 6项（新增状态模块版本归一化/旧字段迁移、清理队列、重试节流、失败审计 10 分钟限频与窗口后重报、issue 文案），`engine` 51项（新增损坏/未知 activation 恢复不崩且清状态）；全量 13 套全绿、diff check0。已热重载（未重启DSH）并只读核对：owner 仍为 session-fd116b63…、ownerLifecycleVersion=1；无 activation/rotation/巡检残留，pendingOwnerCleanup/ownerArchiveFailures/ownerBacklogFailure 均空，无相关错误，备份上次成功、网关0.2.1正常。
+
 ### N17 架构收口第二轮：统一接管事务、失败可观测、状态写入集中（2026-12-25 23:07–23:15）
 
 - **设计/规划**：按老板「全部修复，后面所有的修复都是先设计，后规划，最后动手」，先落内部《架构收口第二轮-设计与规划》再实施；基线 `b081d9b`。

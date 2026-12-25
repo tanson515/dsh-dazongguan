@@ -8,7 +8,7 @@ import { createStore, localDateString } from '../lib/store.js'
 import { createEngine, batchNewResults } from '../lib/engine.js'
 import { createLlm } from '../lib/llm.js'
 import { finishNightlyReconcile, requestNightlyReconcile, writeRestoreReconcileMarker, peekRestoreReconcileMarker } from '../lib/nightly-reconcile.js'
-import { requestOwnerSessionRollover } from '../lib/owner-rollover.js'
+import { requestOwnerSessionRollover } from '../lib/owner-lifecycle-state.js'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-engine-'))
 const store = createStore(dir)
@@ -1525,6 +1525,35 @@ await ok('N17 recovery finalizes already-switched first_use/workspace_repair act
     assert.ok(!(after.pendingOwnerCleanup || []).includes('session-repair-orphan'))
     assert.ok(store.loadAudit(100).some((a) => a.type === 'owner_session_activation_recovered_cleanup' && a.kind === 'workspace_repair' && a.candidate === 'session-repair-orphan'))
     assert.equal(prompts.length, 0); assert.equal(createCalls, 0)
+  } finally {
+    Date.now = origNow
+    store.saveSettings(prevSettings); store.saveState(prevState); store.saveTriggers(prevTriggers); store.saveEvents(prevEvents)
+  }
+})
+
+await ok('N17 recovery tolerates malformed/unknown activation without crashing, clears it, and keeps the old owner', async () => {
+  const prevSettings = store.loadSettings(); const prevState = store.loadState(); const prevTriggers = store.loadTriggers(); const prevEvents = store.loadEvents()
+  const origNow = Date.now
+  const prompts = []; const archived = []; let createCalls = 0
+  const ws = { id: 'ws-bad-act', title: 'DSH 工作区', path: 'D:\\DSH Workspace', sessionIds: ['session-bad-old'] }
+  const wr = { list() { return [ws] }, async archiveSession(id) { archived.push(id) } }
+  const sc = { async create() { createCalls += 1; throw new Error('must not create') }, async rename() {}, async prompt(req) { prompts.push(req) }, async state() { return { running: false, pendingInput: [], queue: [] } }, async list() { return { items: [] } } }
+  const rctx = { get(name) { if (name === 'sessionController') return sc; if (name === 'workspaceRegistry') return wr; return ctx.get(name) } }
+  const eng = createEngine({ ctx: rctx, store })
+  try {
+    const fixed = new Date(2026, 11, 26, 21, 0, 0).getTime(); Date.now = () => fixed
+    store.saveTriggers([]); store.saveEvents([])
+    store.saveSettings({ ...prevSettings, enabled: true, onboardingDone: true, onboardingStage: 'ready', llm: { ...prevSettings.llm, enabled: false }, channels: { ...prevSettings.channels, sessionId: 'session-bad-old' } })
+    const st = { ...prevState }
+    delete st.ownerSessionRotation; delete st.lastOwnerRotation; delete st.ownerRolloverPatrolPending; delete st.pendingOwnerCleanup; delete st.ownerArchiveFailures; delete st.ownerBacklogFailure
+    st.ownerSessionActivation = { id: 'bad-activation', kind: 'unknown_kind', phase: 'not-a-phase', candidateSessionId: '' }
+    store.saveState(st)
+    await eng.tick()
+    const after = store.loadState()
+    assert.equal(after.ownerSessionActivation, undefined)
+    assert.equal(store.loadSettings().channels.sessionId, 'session-bad-old')
+    assert.equal(createCalls, 0); assert.equal(prompts.length, 0); assert.equal(archived.length, 0)
+    assert.ok(store.loadAudit(80).some((a) => a.type === 'owner_session_activation_recovered_cleanup' && a.kind === 'unknown_kind'))
   } finally {
     Date.now = origNow
     store.saveSettings(prevSettings); store.saveState(prevState); store.saveTriggers(prevTriggers); store.saveEvents(prevEvents)

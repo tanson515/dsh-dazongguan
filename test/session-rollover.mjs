@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { OWNER_ROLLOVER_RATIO, OWNER_ROLLOVER_COOLDOWN_MS, OWNER_ROLLOVER_STATUS, OWNER_ACTIVATION_KIND, OWNER_ACTIVATION_PHASE, ownerPressureRatio, ownerSessionBusy, shouldAutoRequestOwnerRollover, requestOwnerSessionRollover, rolloverRequestBlockReason, ownerRolloverStatusLabel, ownerActivationLabel, startOwnerActivation, markOwnerActivationPhase, abandonOwnerActivation, finalizeOwnerActivation, clearOwnerRolloverPatrol, recordOwnerRolloverOutcome } from '../lib/owner-rollover.js'
+import { OWNER_ROLLOVER_RATIO, OWNER_ROLLOVER_COOLDOWN_MS, OWNER_ROLLOVER_STATUS, OWNER_ACTIVATION_KIND, OWNER_ACTIVATION_PHASE, OWNER_LIFECYCLE_VERSION, OWNER_RETRY_KIND, ownerPressureRatio, ownerSessionBusy, shouldAutoRequestOwnerRollover, requestOwnerSessionRollover, rolloverRequestBlockReason, ownerRolloverStatusLabel, ownerActivationLabel, startOwnerActivation, markOwnerActivationPhase, abandonOwnerActivation, finalizeOwnerActivation, clearOwnerRolloverPatrol, recordOwnerRolloverOutcome, normalizeOwnerLifecycleState, getOwnerRotation, getOwnerActivation, getOwnerLastRotation, getOwnerRolloverPatrol, getOwnerBacklogFailure, getOwnerArchiveFailures, getOwnerRetryAt, markOwnerRetry, clearOwnerRetry, noteOwnerArchiveFailure, markOwnerArchiveSuccess, clearOwnerArchiveFailures, queueOwnerCleanup, removeOwnerCleanupEntries, noteOwnerBacklogFailure, clearOwnerBacklogFailure, ownerLifecycleIssueText } from '../lib/owner-lifecycle-state.js'
 import { readOwnerDialogue, buildOralClueExtractionPrompt, parseOralClues, fallbackOralClues } from '../lib/owner-dialogue.js'
 import { buildOwnerRolloverBootstrap, ownerWelcomeText, buildWorkspaceRepairNote } from '../lib/owner-bootstrap.js'
 import { parseDshSessionLog } from '../lib/dsh-session-log.js'
@@ -169,6 +169,49 @@ await ok('N17 explicit state machine + activation ledger: request terminal outco
   const parsed = parseDshSessionLog(log)
   assert.deepEqual(parsed.meta, { id: 's-meta', title: '标题', cwd: 'D:\\x', createdAt: 123, preset: 'custom', depth: 2 })
   assert.deepEqual(parsed.messages, [{ role: 'user', text: '老板真话' }, { role: 'assistant', text: '助手回复' }])
+})
+
+await ok('N17 owner lifecycle state module: versioned normalization, retry throttle, cleanup queue, failure rate-limit audit and boss-readable issue text', () => {
+  const norm = normalizeOwnerLifecycleState({ previousOwnerSessions: ['old', 'old', ' failed '], pendingOwnerCleanup: ['new'], ownerSessionTryAt: '42', ownerSessionRotation: { status: 'requested', requestedAt: 7 }, ownerSessionActivation: null })
+  assert.equal(norm.ownerLifecycleVersion, OWNER_LIFECYCLE_VERSION)
+  assert.deepEqual(norm.pendingOwnerCleanup, ['new', 'old', 'failed'])
+  assert.equal(norm.previousOwnerSessions, undefined)
+  assert.equal(getOwnerRotation(norm).status, 'requested'); assert.equal(getOwnerActivation(norm), null)
+  assert.equal(getOwnerLastRotation(norm), null); assert.equal(getOwnerRolloverPatrol(norm), null)
+  assert.deepEqual(getOwnerArchiveFailures(norm), {}); assert.equal(getOwnerBacklogFailure(norm), null)
+  assert.equal(getOwnerRetryAt({ ownerSessionTryAt: 100, ownerRotateTryAt: 200 }, OWNER_RETRY_KIND.FIRST_USE), 100)
+  assert.equal(getOwnerRetryAt({ ownerSessionTryAt: 100, ownerRotateTryAt: 200 }, OWNER_RETRY_KIND.WORKSPACE_REPAIR), 200)
+  const s = mem()
+  s.d.settings.channels.sessionId = 'current'
+  assert.equal(queueOwnerCleanup(s, 'current'), false, 'never queue the current owner'); assert.equal(queueOwnerCleanup(s, 'old-clean', 'test'), true)
+  assert.equal(queueOwnerCleanup(s, 'old-clean', 'test'), false); assert.deepEqual(s.d.state.pendingOwnerCleanup, ['old-clean'])
+  removeOwnerCleanupEntries(s, ['old-clean']); assert.deepEqual(s.d.state.pendingOwnerCleanup, [])
+  markOwnerRetry(s, OWNER_RETRY_KIND.FIRST_USE, 123); assert.equal(getOwnerRetryAt(s.d.state, OWNER_RETRY_KIND.FIRST_USE), 123)
+  markOwnerRetry(s, OWNER_RETRY_KIND.WORKSPACE_REPAIR, 456); assert.equal(getOwnerRetryAt(s.d.state, OWNER_RETRY_KIND.WORKSPACE_REPAIR), 456)
+  clearOwnerRetry(s, OWNER_RETRY_KIND.FIRST_USE); assert.equal(getOwnerRetryAt(s.d.state, OWNER_RETRY_KIND.FIRST_USE), 0); assert.equal(getOwnerRetryAt(s.d.state, OWNER_RETRY_KIND.WORKSPACE_REPAIR), 456)
+  clearOwnerRetry(s, OWNER_RETRY_KIND.WORKSPACE_REPAIR); assert.equal(getOwnerRetryAt(s.d.state, OWNER_RETRY_KIND.WORKSPACE_REPAIR), 0); assert.equal(getOwnerRetryAt(s.d.state, OWNER_RETRY_KIND.FIRST_USE), 0)
+  const t = 10_000_000
+  noteOwnerArchiveFailure(s, { sessionId: 'old-fail', error: new Error('disk issue'), now: t })
+  noteOwnerArchiveFailure(s, { sessionId: 'old-fail', error: new Error('disk again'), now: t + 1000 })
+  let aa = s.d.audit.filter((a) => a.type === 'owner_session_archive_failed')
+  assert.equal(aa.length, 1, 'archive failure audit is throttled inside 10 minutes')
+  assert.equal(getOwnerArchiveFailures(s.d.state)['old-fail'].attempts, 2); assert.equal(aa[0].attempts, 1)
+  assert.ok(ownerLifecycleIssueText(s.d.state).includes('旧会话清理暂时失败 1 个') && ownerLifecycleIssueText(s.d.state).includes('disk again'))
+  noteOwnerArchiveFailure(s, { sessionId: 'old-fail', error: 'disk third', now: t + 11 * 60000 })
+  aa = s.d.audit.filter((a) => a.type === 'owner_session_archive_failed')
+  assert.equal(aa.length, 2, 'audit repeats after the 10-minute window')
+  assert.equal(getOwnerArchiveFailures(s.d.state)['old-fail'].attempts, 3)
+  markOwnerArchiveSuccess(s, ['old-fail']); assert.deepEqual(getOwnerArchiveFailures(s.d.state), {})
+  assert.ok(!ownerLifecycleIssueText(s.d.state).includes('旧会话清理'))
+  noteOwnerBacklogFailure(s, { sessionId: 'owner-1', error: 'send failed', now: t })
+  noteOwnerBacklogFailure(s, { sessionId: 'owner-1', error: 'send failed 2', now: t + 1000 })
+  let ba = s.d.audit.filter((a) => a.type === 'owner_backlog_delivery_failed')
+  assert.equal(ba.length, 1, 'backlog failure audit is throttled inside 10 minutes')
+  assert.equal(getOwnerBacklogFailure(s.d.state).attempts, 2)
+  assert.ok(ownerLifecycleIssueText(s.d.state).includes('未读积压投递失败 2 次') && ownerLifecycleIssueText(s.d.state).includes('send failed 2'))
+  clearOwnerBacklogFailure(s); assert.equal(getOwnerBacklogFailure(s.d.state), null); assert.equal(ownerLifecycleIssueText(s.d.state), '')
+  noteOwnerArchiveFailure(s, { sessionId: 'x', error: 'x', now: t }); clearOwnerArchiveFailures(s); assert.deepEqual(getOwnerArchiveFailures(s.d.state), {})
+  assert.equal(ownerLifecycleIssueText({}), '')
 })
 
 console.log(`\n${passed} session rollover checks passed`)
