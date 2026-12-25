@@ -2,6 +2,14 @@
 
 ## 未发版（2026-12-25）
 
+### N17：同一个大总管的新会话续接（不换人、不压缩、读持久配置按需接手）
+
+- **依据与边界**：老板指出会话很长不能一直用，又不希望通过会话压缩/旧摘要，新会话直接按需读自己配置（了解我、任务等）即可，甚至不必读完；「开干，但是不是换新大总管，是开一个新的大总管会话，大总管还是同一个，只是会话太长需要新开会话」。实现不换人/不继任、不压缩、不复制旧聊天/旧摘要、不 fork、不删除旧会话、不并发两个 owner。
+- **触发（`lib/session-rollover.js`、`habitInjectionPreStep`、`dazongguan_session`）**：`OWNER_ROLLOVER_RATIO=0.75`、`OWNER_ROLLOVER_COOLDOWN_MS=10min`；`tokenMeter.contextPressure(session)` 的 `pressureTokens/contextWindow` 达阈值、且仅 owner 会话、settings.enabled、onboarding ready 时自动写一次 `state.ownerSessionRotation={status:'requested',fromSessionId,reason:'context_pressure',ratio}`；已有请求/失败记录在案时不每步重复/自动重试，成功后10分钟冷却；tokenMeter 不可用静默跳过。手动工具 `dazongguan_session action=status|rotate`：老板说换会话或大总管认为需要时只登记请求，不打断当前回复；`force` 可重试上次失败；不叠已有 requested。审计 `owner_session_rollover_requested`。
+- **执行（`engine.tick` → `tryRequestedOwnerSessionRollover`）**：在 ready 阶段、夜间盘点 active 之后（保护盘点冻结）、自动巡检/备份之前；请求存在时用 `sessionController.state(old)` 查旧会话，`running`/`pendingInput`/`queue` 任一非空即等下一 tick（返回 `owner-session-rollover-waiting`，旧会话不再接自动消息，备份/自动动作暂缓）。空闲后在同一工作区 `create` 新会话→`rename` 为「大总管」；**先把 `settings.channels.sessionId` 切到新会话**（让新会话 pre-step 正确注入大总管专属说人话规则/用户习惯），再投递 `buildOwnerRolloverBootstrap(oldSid)`；成功后写 `lastOwnerRotation`、清请求、审计 `owner_session_context_rotated`，旧会话尝试 `archiveSession`（失败留 `previousOwnerSessions` 让 housekeeping 兜底），未读积压 `deliverOwnerBacklog` 转投新会话。创建/重命名/投递任何失败：`settings.channels.sessionId` 回滚旧会话、尝试归档新建空白会话、`ownerSessionRotation.status='failed'` 留 error（自动不重试；老板明确要求可 force），审计 `owner_session_rollover_failed`；过期请求（from 与当前不一致）清理并审计 stale，不误切。旧会话只读留查不删除。
+- **新会话上岗提示**：明确「同一个大总管，老板没有换人，不是新任或继任」；旧会话 id 只作历史查证，不把旧会话摘要或旧记忆当任务事实。无需把旧聊天/全部资料读一遍：先 `dazongguan_task action=list`（看板/待核对）、`dazongguan_habits`（了解我/用户习惯）；仅 doing/waiting/paused/todo 按需 `dazongguan_dossier action=get taskId=<id>`，已完成/归档无要查疑点不必全读；以后心跳/每晚盘点会带最新摘要；职责照旧，先一句「还是我，大总管；新会话已就绪，后续照常」即可，不重做欢迎/历史汇报；以后再长可用 `dazongguan_session action=rotate`。
+- **验证**：新增 `test/session-rollover.mjs` 3项（压力/阈值边界/冷却/已有请求或失败不自动；请求绑定当前会话/不叠加强制重试/失败后force；bootstrap同人+按需读工具说明+旧会话只作历史）；engine 增2项（旧会话 running 时等待→空闲后新建同标题/先切后投/旧归档/状态审计；投递失败回滚+归档空白+failed；pre-step 压力自动请求一次不重复）；全量 **13套全绿**（session-rollover3、nightly5、engine39、runtime9、smoke11、backup9及其他全过）、diff check0。未在真实大总管会话执行切换（老板当前对话未动）；热重载不重启DSH；备份/凭据未动。边界：未落盘的口头小事新会话看不到（需及时写入任务/档案/习惯）；压力依赖 DSH tokenMeter 可用性；压缩仍由 DSH 自身管理旧会话，不作为交接依赖。
+
 ### N16 循环审计：标记原子性、待核对快照、备份独立性、runId/taskId 防串轮
 
 - **依据**：老板要求「检查循环检查到没有bug或者逻辑漏洞」，对 N16 夜间盘点/漏项找回/还原自动触发/手动触发/引擎接入做循环审计；发现并修复以下确认问题，持续复查到无新问题。

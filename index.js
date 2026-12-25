@@ -13,6 +13,7 @@ import { createBackupService } from './lib/backup.js'
 import { buildTaskUpdate, buildDispatchLink } from './lib/resume.js'
 import { sanitizeProbe, probeLabel, receiptWorkItem, listOpenWorkItems, reconcileRuntimeWorkItems } from './lib/task-runtime.js'
 import { finishNightlyReconcile, markNightlyReview, clearNightlyReview, requestNightlyReconcile, decideMissingCandidate, pendingMissingReviews, matchesNightlyRun } from './lib/nightly-reconcile.js'
+import { requestOwnerSessionRollover } from './lib/session-rollover.js'
 
 export const name = 'dazongguan'
 
@@ -501,6 +502,27 @@ export function apply(ctx, config = {}) {
           return { text: `每晚任务盘点已结束并解除冻结；下一 tick 自动恢复巡检与备份。${r.rec.summary ? '记录：' + r.rec.summary : ''}` }
         }
         return { text: 'action 只能是 status / trigger / mark_review / clear_review / missing_added / missing_ignore / missing_review / finish' }
+      },
+    },
+    {
+      name: 'dazongguan_session',
+      description: '同一个大总管换一个干净的工作会话（不是换人、不是继任）：旧会话太长/上下文压力大，或老板说「换一个新会话」时，用 action=rotate 请求。系统会在当前这轮回复结束、旧会话空闲后，新建另一个名为「大总管」的会话，让它按需读任务看板/了解我/档案等持久配置后继续；旧会话归档留查。action=status 看当前切换请求/上次结果。',
+      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['status', 'rotate'] }, reason: { type: 'string', description: '可选：为什么需要换会话（默认由老板要求）' } }, required: ['action'], additionalProperties: false },
+      output: textOut, timeoutMs: 5000, isConcurrencySafe: () => false,
+      async execute(args = {}) {
+        const st = store.loadState()
+        if (args.action === 'status') {
+          const r = st.ownerSessionRotation; const last = st.lastOwnerRotation
+          const lastText = last ? `上次换会话：${new Date(Number(last.at)).toLocaleString('zh-CN', { hour12: false })}｜${last.fromSessionId || '—'} → ${last.toSessionId || '—'}｜原因 ${last.reason || 'manual'}` : '还没有换过新会话。'
+          if (r) return { text: `换会话状态：${r.status}${r.error ? '｜' + r.error : ''}｜请求时间 ${new Date(Number(r.requestedAt)).toLocaleString('zh-CN', { hour12: false })}｜原因 ${r.reason || 'manual'}｜旧会话 ${r.fromSessionId || '—'}。${lastText}` }
+          return { text: `当前没有待执行的换会话请求。${lastText}` }
+        }
+        if (args.action === 'rotate') {
+          const r = requestOwnerSessionRollover(store, { reason: String(args.reason || '老板要求换新会话'), force: true, requestedBy: 'owner' })
+          if (!r.ok) return { text: r.error }
+          return { text: '已经安排好：这轮回复结束后，系统会自动开一个名为「大总管」的新会话，还是同一个大总管，只是换个干净的工作上下文；新会话会按需读任务、档案和了解我，不会把旧聊天硬搬过去。就绪后请老板切到新的「大总管」会话继续。' }
+        }
+        return { text: 'action 只能是 status 或 rotate' }
       },
     },
     {

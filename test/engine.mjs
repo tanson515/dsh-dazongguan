@@ -8,6 +8,7 @@ import { createStore, localDateString } from '../lib/store.js'
 import { createEngine, batchNewResults } from '../lib/engine.js'
 import { createLlm } from '../lib/llm.js'
 import { finishNightlyReconcile, requestNightlyReconcile, writeRestoreReconcileMarker, peekRestoreReconcileMarker } from '../lib/nightly-reconcile.js'
+import { requestOwnerSessionRollover } from '../lib/session-rollover.js'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-engine-'))
 const store = createStore(dir)
@@ -1011,6 +1012,84 @@ await ok('N16 ready-stage backup scheduling stays independent of nonessential ow
     Date.now = origNow
     store.saveSettings(prevSettings); store.saveState(prevState); store.saveTriggers(prevTriggers)
   }
+})
+
+await ok('N17 same-owner new-session rollover waits for old session idle, creates/renames a new 大总管 session, bootstraps lazy reading, archives old; delivery failure rolls back to old', async () => {
+  const prevSettings = store.loadSettings()
+  const prevState = store.loadState()
+  const prevTriggers = store.loadTriggers()
+  const prevEvents = store.loadEvents()
+  const origNow = Date.now
+  const prompts = []; const archived = []
+  let running = true; let seq = 0; let failPrompt = false
+  const ws = { id: 'ws-rollover', title: 'DSH 工作区', path: 'D:\\DSH Workspace', sessionIds: ['session-rollover-old'], async attachSession(id) { this.sessionIds.push(id) } }
+  const sc = {
+    async create() { seq += 1; return { sessionId: 'session-rollover-new-' + seq } },
+    async rename() {}, async prompt(req) { if (failPrompt) throw new Error('模拟上任提示投递失败'); prompts.push(req) },
+    async state() { return { running, pendingInput: [], queue: [] } }, async list() { return { items: [] } },
+    async archiveSession(id) { archived.push(id) },
+  }
+  const wr = { list() { return [ws] }, async archiveSession(id) { archived.push(id) } }
+  const rctx = { get(name) { if (name === 'sessionController') return sc; if (name === 'workspaceRegistry') return wr; return ctx.get(name) } }
+  const eng = createEngine({ ctx: rctx, store })
+  try {
+    const fixed = new Date(2026, 11, 26, 12, 0, 0).getTime()
+    Date.now = () => fixed
+    store.saveTriggers([]); store.saveEvents([])
+    store.saveSettings({ ...prevSettings, enabled: true, onboardingDone: true, onboardingStage: 'ready', llm: { ...prevSettings.llm, enabled: false }, channels: { ...prevSettings.channels, sessionId: 'session-rollover-old' } })
+    const clean = { ...prevState }; delete clean.ownerSessionRotation; delete clean.lastOwnerRotation; delete clean.previousOwnerSessions; store.saveState(clean)
+    assert.equal(requestOwnerSessionRollover(store, { reason: '老板说换一个新会话', requestedBy: 'owner' }).ok, true)
+    running = true
+    const r1 = await eng.tick()
+    assert.equal(r1.skipped, 'owner-session-rollover-waiting')
+    assert.equal(store.loadSettings().channels.sessionId, 'session-rollover-old'); assert.equal(seq, 0); assert.equal(prompts.length, 0)
+    running = false
+    const r2 = await eng.tick()
+    assert.notEqual(r2.skipped, 'owner-session-rollover-waiting')
+    assert.equal(store.loadSettings().channels.sessionId, 'session-rollover-new-1', 'target switched only after new session is ready')
+    assert.equal(seq, 1); assert.ok(prompts.some((p) => p.sessionId === 'session-rollover-new-1'))
+    const bootstrap = prompts.find((p) => p.sessionId === 'session-rollover-new-1').content[0].text
+    assert.ok(bootstrap.includes('同一个大总管') && bootstrap.includes('不是新任或继任') && bootstrap.includes('session-rollover-old') && bootstrap.includes('dazongguan_task action=list') && bootstrap.includes('dazongguan_habits') && bootstrap.includes('不用把旧聊天或全部资料读一遍'))
+    assert.ok(archived.includes('session-rollover-old'), 'old long conversation archived, not deleted')
+    let st = store.loadState()
+    assert.equal(st.ownerSessionRotation, undefined); assert.equal(st.lastOwnerRotation.fromSessionId, 'session-rollover-old'); assert.equal(st.lastOwnerRotation.toSessionId, 'session-rollover-new-1'); assert.ok(!(st.previousOwnerSessions || []).includes('session-rollover-old'))
+    assert.ok(store.loadAudit(30).some((a) => a.type === 'owner_session_context_rotated' && a.to === 'session-rollover-new-1'))
+    // 投递新会话上任提示失败：目标回滚回旧会话，标 failed（自动不重试），新会话尝试归档。
+    store.saveSettings({ channels: { sessionId: 'session-rollover-old-2' } })
+    const s2 = store.loadState(); delete s2.ownerSessionRotation; delete s2.lastOwnerRotation; store.saveState(s2)
+    assert.equal(requestOwnerSessionRollover(store, { reason: '手动重试' }).ok, true)
+    failPrompt = true; prompts.length = 0; archived.length = 0
+    await eng.tick()
+    assert.equal(store.loadSettings().channels.sessionId, 'session-rollover-old-2', 'failed new-session delivery keeps old owner target')
+    assert.equal(store.loadState().ownerSessionRotation.status, 'failed')
+    assert.ok(store.loadAudit(30).some((a) => a.type === 'owner_session_rollover_failed' && /模拟上任提示投递失败/.test(a.error)))
+    assert.ok(archived.includes('session-rollover-new-2'))
+  } finally {
+    Date.now = origNow
+    store.saveSettings(prevSettings); store.saveState(prevState); store.saveTriggers(prevTriggers); store.saveEvents(prevEvents)
+  }
+})
+
+await ok('N17 owner pre-step requests a rollover automatically once context pressure reaches threshold (no duplicate request while pending)', async () => {
+  const prevSettings = store.loadSettings(); const prevState = store.loadState()
+  let handler = null
+  const hctx = { get(name) { if (name === 'tokenMeter') return { contextPressure() { return { pressureTokens: 80000, contextWindow: 100000 } } }; return ctx.get(name) }, on(name, fn) { if (name === 'agent/pre-step') handler = fn } }
+  createEngine({ ctx: hctx, store })
+  try {
+    assert.ok(handler)
+    store.saveSettings({ ...prevSettings, enabled: true, onboardingDone: true, onboardingStage: 'ready', channels: { ...prevSettings.channels, sessionId: 'session-pressure-owner' } })
+    const clean = { ...prevState }; delete clean.ownerSessionRotation; delete clean.lastOwnerRotation; store.saveState(clean)
+    const res = await handler({ agent: { session: { id: 'session-pressure-owner', fakeSession: true } } }, async () => ({ kind: 'allow', messages: [] }))
+    assert.equal(res.kind, 'allow')
+    const req = store.loadState().ownerSessionRotation
+    assert.equal(req.status, 'requested'); assert.equal(req.reason, 'context_pressure'); assert.equal(req.fromSessionId, 'session-pressure-owner'); assert.equal(req.ratio, 0.8)
+    const pressureReqs = () => store.loadAudit(30).filter((a) => a.type === 'owner_session_rollover_requested' && a.from === 'session-pressure-owner').length
+    assert.equal(pressureReqs(), 1)
+    const at1 = req.requestedAt
+    await handler({ agent: { session: { id: 'session-pressure-owner', fakeSession: true } } }, async () => ({ kind: 'allow', messages: [] }))
+    assert.equal(store.loadState().ownerSessionRotation.requestedAt, at1, 'no duplicate reset while a rollover is already pending')
+    assert.equal(pressureReqs(), 1)
+  } finally { store.saveSettings(prevSettings); store.saveState(prevState) }
 })
 
 globalThis.fetch = origFetch
