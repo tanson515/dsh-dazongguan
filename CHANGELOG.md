@@ -4,8 +4,14 @@
 
 ### 派活前置说明 + 缺 agent-mesh 时的明确提示（老板确认「需要」）
 - README 新增「派活前置：agent-mesh」：大总管本体的巡检、任务/档案、关注、主动建议和会话投递仍直接用 DSH 宿主；只有 `dazongguan_dispatch` 派活/续接/查询依赖另外安装并启用的 `@tanson515/agent-mesh`（0.2.1+）。写明 health 检查、`ipc:true`、不要另起旧外部 gateway，以及没装时仍可安装运行。
-- `lib/mesh.js` 把网关不可达的 `fetch failed` 统一转成可照做的提示：`agent-mesh 网关不可用（地址）：请先安装并启用 @tanson515/agent-mesh@0.2.1 或更新版本；已安装则检查它的网关是否在运行。原始错误：…`（code=`MESH_UNAVAILABLE`）。`dazongguan_dispatch` 工具说明补前置条件；`action=agents` 未连网时仍显示大总管记的静态分工和任务归口，同时明确提示未连上网关；`send` 等调用直接返回该提示，不会创建虚假派活任务。
+- `lib/mesh.js` 把网关不可达的 `fetch failed` 统一转成可照做的提示（code=`MESH_UNAVAILABLE`）；`dazongguan_dispatch` 工具说明补前置条件；`action=agents` 未连网时仍显示大总管记的静态分工和任务归口，同时明确提示未连上网关；`send` 等调用直接返回该提示，不会创建虚假派活任务。随后随包自动加载落地，最终错误提示改成「大总管已随包依赖…但网关没有启动；请检查插件管理器，或单独安装并启用它后重试。原始错误：…」，见下一节。
 - 测试：`test/mesh.mjs` 新增无网关回归（用不可达端口调 `meshFetch`，断言中文安装提示、版本、原始错误与 code）；9 套测试通过。依据：老板问「装大总管的人没装 agent-mesh 会怎样」，并确认补前置说明和明确提示。自动随装依赖的可行性与取舍另行说明，未在本次改动中偷偷安装其他插件。
+
+### agent-mesh 随包依赖 + 自动加载（老板确认「可以做到装大总管时把这个工具也装了」后收尾）
+- `package.json` 增加 `dependencies: { "@tanson515/agent-mesh": "^0.2.1" }` 并更新 `package-lock.json`；安装大总管会一并装下 agent-mesh，不再要求用户先找到并单独安装。
+- `lib/mesh.js` 新增 `profileUsesStandaloneAgentMesh(profileDir)`：读取 profile 的 `package.json`，检查 `@tanson515/agent-mesh` 在 `dependencies/optionalDependencies` 中且列在 `dsh.profile.bundles`。新增 `attachBundledAgentMesh(ctx, ...)`: 独立版已启用就直接沿用（避免两个网关）；未单独启用时动态 import 随包包并用 `ctx.plugin(mod, {})` 加载为子插件，由它启动 4317 网关；profile 清单读不到时不自动加载；dispose 时释放子插件，异步加载已完成但已 dispose 时不再挂载；加载失败只记 `mesh_autoload_error` 审计和日志，不向宿主抛异常。`index.js` 的 `apply` 用 `ctx.effect` 挂上并在卸载时清理；缺网关提示和工具说明改成「大总管已随包依赖…但网关没有启动；请检查插件管理器，或单独安装并启用它后重试」。
+- `test/mesh.mjs` 增加真实依赖解析、profile 清单四分支（fresh/独立启用/禁用/optional）、重复加载跳过、dispose 释放、异步加载竞态、加载失败审计与清理断言；全量 9 套测试通过（smoke 9 / engine 31 / insight 22 / watch 12 等）。
+- **真机隔离验证（事故后补）**：临时 `DSH_HOME` 新建 web profile，只安装本地 `dsh-dazongguan`（package.json 没有 `@tanson515/agent-mesh` 依赖），用当前 DSH 0.3.0-rc.5 启动在独立随机 Web 端口、测试网关端口 14317；`/health` 返回 `ok:true, version:0.2.1, ipc:true`，网关子进程命令来自 `D:\DSH Workspace\dsh-dazongguan\node_modules\@tanson515\agent-mesh\gateway.mjs`，证明自动加载分支真实可用。测试实例已停止；现用 profile 的网关(4317)保持 0.2.1/ipc true。
 
 ## 未发版（2026-12-23 ～ 2026-12-24）
 

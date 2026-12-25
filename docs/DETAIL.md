@@ -79,8 +79,9 @@
 - 规则最高优先：同一条任务回原负责 agent 原会话续接（`send` 带 `session`）；禁止因为开发类改派其他 agent；仅原会话过长/不可用才在原 agent 新建会话并附任务总结、目录、已有文档、验收。
 - `action=sessions` 仅 opencode 支持列表；dsh/hermes 用任务归口给的原会话候选 id。
 - 派单记录 `session`/`continued`；`trackDispatchTasks` 用 `upsertTask` 逐条更新（不覆盖并发改动）；完成/失败通知失败会保留 `notified=false` 下轮重试。
-- **前置依赖**：派活依赖独立 DSH 插件 `@tanson515/agent-mesh`（0.2.1 或更新版本）自动启动的网关（默认 `http://127.0.0.1:4317`，health 需 `ipc:true`）。大总管自己的巡检/会话投递走宿主 `sessionController`，不依赖它；只装大总管不会自动带 agent-mesh。
-- **缺网关口径**：`agents` 仍显示大总管内部的静态分工与任务归口，但标明未连上网关；`send`/`tasks`/`sessions`/`status` 的失败统一为「agent-mesh 网关不可用（…）：请先安装并启用 @tanson515/agent-mesh@0.2.1 或更新版本…原始错误：…」，附可照做的安装提示，不建派活任务、不当作成功；巡检里的派活跟踪同样只记 `mesh_track_error` 不拖垮其它规则。
+- **前置依赖**：派活依赖 `@tanson515/agent-mesh`（0.2.1 或更新版本）提供网关（默认 `http://127.0.0.1:4317`，health 需 `ipc:true`）。大总管自己的巡检/会话投递走宿主 `sessionController`，不依赖它。大总管已在 `package.json` 随包依赖 `@tanson515/agent-mesh@^0.2.1`，安装时一并装下。
+- **随包自动加载**：`index.js` 的 `ctx.effect` 调 `attachBundledAgentMesh`。`profileUsesStandaloneAgentMesh(profileDir)` 读取 profile 的 `package.json`：若 `dependencies/optionalDependencies` 声明了 agent-mesh 且 `dsh.profile.bundles` 已启用独立版 → 沿用、不加载随包副本；没有单独启用（false）→ 动态 `import('@tanson515/agent-mesh')` 后用 `ctx.plugin(mod, {})` 作为子插件加载随包依赖并启动网关；profile 清单读不到（null）→ 不自动加载，避免与未知状态的独立网关撞端口。卸载大总管或子插件加载完成前已 dispose 时不会残留网关；加载失败只记 `mesh_autoload_error` 审计/日志，不向宿主抛出。当前大总管链接到本地源码，独立版存在时沿用之，故另起干净 profile（隔离 DSH_HOME）仅装大总管的场景验证了自动加载分支。
+- **缺网关口径**：`agents` 仍显示大总管内部的静态分工与任务归口，但标明未连上网关；`send`/`tasks`/`sessions`/`status` 的失败统一为「agent-mesh 网关不可用（…）：大总管已随包依赖 @tanson515/agent-mesh@0.2.1+，但网关没有启动；请检查插件管理器，或单独安装并启用它后重试。原始错误：…」，不建派活任务、不当作成功；巡检里的派活跟踪同样只记 `mesh_track_error` 不拖垮其它规则。
 
 ## 了解你数据与安全边界
 
@@ -128,3 +129,4 @@
 - 2026-12-24（N11：首次了解你与归档过滤）：老板要求首次必须先做「了解你」、期间只回等待+进度、完成发报告再工作，并指出 N10 不该去掉表格；新增 onboardingStage 三阶段、固定回执 llm/stream、buildLearningReport 表格报告自动解锁、恢复 REPORT_GUIDE 表格版式；随后老板确认了解你无需读取已归档会话，新增 DSH workspace archivedSessionIds 排除、Hermes archived 过滤与旧 ledger 缓存清理（insight 22 项，全量 9 套全绿）。依据：老板 22:05 反馈、四问选择及「了解你不需要读取归档会话，这些都是过时信息」的明确确认。
 
 - 2026-12-25（派活前置与缺网关提示）：派活与任务归口补前置条件与失败口径——@tanson515/agent-mesh（0.2.1+）是 dazongguan_dispatch 的独立依赖，大总管自己的巡检/消息投递不依赖它；缺网关时 agents 降级显示静态分工，send/tasks/sessions/status 返回可照做的安装提示且不建任务。lib/mesh.js 统一 MESH_UNAVAILABLE 错误，test/mesh.mjs 加无网关回归。依据：老板询问未装 agent-mesh 的后果并确认「需要」补说明/提示。
+- 2026-12-25（随包 agent-mesh 0.2.1 + 自动加载，收尾）：package.json 增加 dependencies `@tanson515/agent-mesh@^0.2.1` 与 lockfile；lib/mesh.js 新增 `profileUsesStandaloneAgentMesh` / `attachBundledAgentMesh`（独立启用→沿用；未单独启用→动态加载随包作为子插件；profile 不可读→不自动加载；dispose 清理；加载失败审计不抛），并更新缺网关提示；index.js 在 apply 时通过 ctx.effect 挂载。test/mesh.mjs 增加真实依赖/清单解析/四分支/清理与失败审计断言；全量 9 套测试通过。隔离验证：临时 DSH_HOME 新建 web profile 只安装 dsh-dazongguan（package.json 无 agent-mesh 依赖），另用 DSH 安装自带的 0.3.0-rc.5 启动测试实例，127.0.0.1:14317/health 返回 ok=true/version=0.2.1/ipc=true，子进程命令确认网关来自 `dsh-dazongguan/node_modules/@tanson515/agent-mesh/gateway.mjs`；测试实例停止后现用网关(4317)仍为 0.2.1/ipc true。依据：老板确认「需要，并且是否可以做到装大总管的时候把这个工具也装了」，事故后要求收口；此前未提交草稿由本次收尾。

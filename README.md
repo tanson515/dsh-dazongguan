@@ -19,7 +19,7 @@
 | 心跳巡检（E2） | 每小时唤醒大总管自己判断这一轮做点主动的事；对 doing 超 6 小时无新会话的任务加「⏳ 停滞提醒」要求核实处置（派活/暂停/关闭） |
 | 会话/任务巡检（E6/E7/E9） | E6：会话卡在等确认、opencode 失败/未收尾；E7：任务会话完成/失败、DSH 定时任务过期（「即将执行」倒计时预告已预筛，不问 LLM）；E9：任务到期/卡住提醒（窗口+toast） |
 | 任务看板工具 | `dazongguan_task`（add/list/update/archive/remove，状态 todo/doing/waiting/review/paused/done，暂停写 `resumeWhen`；archive 只隐藏并保留数据）；`dazongguan_dossier` 写/读档案；`dazongguan_insight` 查看洞察台账 |
-| 派活（agent-mesh） | `dazongguan_dispatch`：`agents` 看分工、忙闲、**任务归口（原 agent + 原会话候选）**与派活规则；`send` 派给 opencode/hermes/dsh（带 `session` 续接原会话）；`status`/`tasks`/`sessions` 查进度与会话（sessions 列表仅 opencode 支持） |
+| 派活（agent-mesh） | `dazongguan_dispatch`：`agents` 看分工、忙闲、**任务归口（原 agent + 原会话候选）**与派活规则；`send` 派给 opencode/hermes/dsh（带 `session` 续接原会话）；`status`/`tasks`/`sessions` 查进度与会话（sessions 列表仅 opencode 支持）。依赖 `@tanson515/agent-mesh@^0.2.1` **随包附带**：未单独启用时自动加载并启动网关，单独启用时沿用那一份 |
 | 关注/建议工具 | `dazongguan_watch`（list/add/update/remove/record 关注项与回写查看结果）、`dazongguan_suggestions`（list/respond 老板同意或拒绝主动建议）；`dazongguan_prefs` 可改 `discoveryEnabled/discoveryHours/discoveryMode（ask/research/do）` |
 | 用户习惯 | 从会话提炼的长期习惯（分工、流程、身份安排、工作内容），常驻注入「大总管」会话；洞察页按 1/2/3 编号列清每条是什么、类别、依据与置信度 |
 
@@ -30,8 +30,10 @@
 ## 派活前置：agent-mesh
 
 - 大总管本体可以直接安装运行：**巡检、任务看板、任务档案、关注、主动建议、给老板发消息**都由 DSH 宿主提供，不依赖 agent-mesh。
-- 但要使用 `dazongguan_dispatch` 给 opencode / Hermes / DSH 派活、续接原会话、查任务进度，需要另外安装并启用 **`@tanson515/agent-mesh`（0.2.1 或更新版本）**。它作为 DSH 插件加载时会自动在 `127.0.0.1:4317` 启动网关；装完可查 `http://127.0.0.1:4317/health`，确认 `ok: true`、`ipc: true`（以及 `agents` 里有要派活的助手）。
-- 没装或没启用时，大总管仍能安装和正常工作；`dazongguan_dispatch action=agents` 只显示大总管内部记的静态分工/任务归口，并明确提示未连上网关；`send`、`tasks`、`sessions`、`status` 会返回「agent-mesh 网关不可用（…）：请先安装并启用 `@tanson515/agent-mesh@0.2.1` 或更新版本…」，不会假装派活成功。装好 agent-mesh 后重试即可。
+- 要使用 `dazongguan_dispatch` 给 opencode / Hermes / DSH 派活、续接原会话、查任务进度，需要 **`@tanson515/agent-mesh`（0.2.1 或更新版本）**。大总管已把它声明为随包依赖（`^0.2.1`），**安装大总管时会一起装下，不需要用户另外找这个插件**。
+- 加载规则：如果 profile 已经单独安装并启用独立版 `@tanson515/agent-mesh`，大总管直接沿用你那一份；没有单独启用时，大总管会自动把随包的 `agent-mesh` 作为子插件加载并在 `127.0.0.1:4317` 启动网关，避免重复网关。profile 清单读不到时宁可不自动加载，也不和未知状态抢端口。
+- 启动后可查 `http://127.0.0.1:4317/health`，确认 `ok: true`、`ipc: true`（以及 `agents` 里有要派活的助手）。已有独立版时仍按它自己的版本运行；升级随包依赖后由大总管加载的版本也会随之更新。
+- 缺网关时（例如随包文件加载失败或单独安装的版本没启动），大总管仍能正常巡检和工作；`dazongguan_dispatch action=agents` 只显示大总管内部记的静态分工/任务归口，并明确提示未连上网关；`send`、`tasks`、`sessions`、`status` 会返回「agent-mesh 网关不可用（…）：大总管已随包依赖 `@tanson515/agent-mesh@0.2.1+`，但网关没有启动；请检查插件管理器，或单独安装并启用它后重试。原始错误：…」，不会假装派活成功。
 - 不要另起旧的外部 `gateway` 占用 4317；否则 DSH 插件无法通过 IPC 续接桌面会话。可派活的助手本身还需在 agent-mesh 配置里登记（opencode 需启动其 HTTP 服务；Hermes/Codex 走各自 CLI 登录态）。
 
 ## 安装与开发
@@ -84,3 +86,4 @@ npm test            # 9 套：smoke / engine / session-flow / insight / watch / 
 - 2026-12-24（N11 追加：了解你只读未归档会话）：DSH 读取会排除 `storages/workspace.json.global.archivedSessionIds`（在解压前跳过），Hermes 查询加 `archived/auto_archived` 过滤，opencode 原有 `time_archived is null`；同时把旧 ledger 缓存/索引里的归档会话清掉并强制重算受影响工作项。新增 insight 测试后共 22 项，全量 9 套全绿。
 
 - 2026-12-25：新增「派活前置：agent-mesh」安装说明（0.2.1+、health/ipc 检查、不要另起外部 gateway）及未安装时的行为；依据：老板问只装大总管会怎样，并确认「需要」补前置说明和缺网关提示。
+- 2026-12-25（收尾）：大总管随包依赖 `@tanson515/agent-mesh@^0.2.1` 并在未单独启用时自动加载；单独启用时沿用、profile 不可读时不自动加载；测试补充依赖解析/分支/清理断言，并在隔离的全新 DSH profile 中真机验证自动起网关成功。依据：老板确认「需要，并且是否可以做到装大总管的时候把这个工具也装了」，并在事故后确认「要」完成收尾。
