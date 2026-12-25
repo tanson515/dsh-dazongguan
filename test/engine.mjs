@@ -1065,7 +1065,8 @@ await ok('N17 same-owner new-session rollover waits for old session idle, create
     const beforeSeq = seq
     await eng.tick()
     assert.equal(store.loadSettings().channels.sessionId, 'session-rollover-old-stuck'); assert.equal(seq, beforeSeq)
-    assert.equal(store.loadState().ownerSessionRotation.status, 'failed'); assert.ok(store.loadState().ownerSessionRotation.error.includes('15分钟'))
+    assert.equal(store.loadState().ownerSessionRotation.status, 'expired'); assert.ok(store.loadState().ownerSessionRotation.error.includes('15分钟'))
+    assert.ok(store.loadAudit(80).some((a) => a.type === 'owner_session_rollover_expired'))
     // 投递新会话上任提示失败：目标回滚回旧会话，标 failed（自动不重试），新会话尝试归档。
     store.saveSettings({ channels: { sessionId: 'session-rollover-old-2' } })
     const s2 = store.loadState(); delete s2.ownerSessionRotation; delete s2.lastOwnerRotation; store.saveState(s2)
@@ -1134,7 +1135,7 @@ await ok('N17 new-session rollover forces exactly one immediate E2 patrol on the
   try {
     const fixed = new Date(2026, 11, 26, 12, 30, 0).getTime(); Date.now = () => fixed
     const e2 = prevTriggers.find((t) => t.id === 'E2') || { id: 'E2', name: '心跳巡检', kind: 'schedule', schedule: { type: 'interval', minutes: 60 }, params: { patrol: true }, action: 'A1', enabled: true }
-    store.saveTriggers([{ ...e2, enabled: true }]); store.saveEvents([])
+    store.saveTriggers([{ ...e2, enabled: true, params: { ...(e2.params || {}), sessionId: 'session-check-stale-target' } }]); store.saveEvents([])
     store.saveSettings({ ...prevSettings, enabled: true, onboardingDone: true, onboardingStage: 'ready', llm: { ...prevSettings.llm, enabled: false }, channels: { ...prevSettings.channels, sessionId: 'session-check-old' } })
     const clean = { ...prevState }; delete clean.ownerSessionRotation; delete clean.lastOwnerRotation; delete clean.previousOwnerSessions; store.saveState(clean)
     assert.equal(requestOwnerSessionRollover(store, { reason: '测试切换后立刻巡检' }).ok, true)
@@ -1194,6 +1195,101 @@ await ok('N17 rollover distills old-chat oral clues with the LLM into the new-se
     if (oldHome === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = oldHome
     store.saveSettings(prevSettings); store.saveState(prevState); store.saveTriggers(prevTriggers); store.saveEvents(prevEvents)
     if (home.startsWith(os.tmpdir()) && path.basename(home).startsWith('dzg-n17-oral-home-')) fs.rmSync(home, { recursive: true, force: true })
+  }
+})
+
+await ok('N17 abandoned candidates are archived (or queued for tick retry), and owner switch aborts if old becomes busy again before switch', async () => {
+  const prevSettings = store.loadSettings(); const prevState = store.loadState(); const prevTriggers = store.loadTriggers(); const prevEvents = store.loadEvents()
+  const origNow = Date.now
+  let seq = 0; let stateCalls = 0; let busyAt = 0; let renameFails = false; let archiveThrows = false
+  const prompts = []; const archived = []
+  const ws = { id: 'ws-cleanup', title: 'DSH 工作区', path: 'D:\\DSH Workspace', sessionIds: ['session-cleanup-old'], async attachSession(id) { this.sessionIds.push(id) } }
+  const sc = {
+    async create() { seq += 1; return { sessionId: 'session-cleanup-new-' + seq } },
+    async rename() { if (renameFails) throw new Error('模拟 rename 失败') },
+    async prompt(req) { prompts.push(req) },
+    async state() { stateCalls += 1; return { running: stateCalls === busyAt, pendingInput: [], queue: [] } }, async list() { return { items: [] } },
+  }
+  const wr = { list() { return [ws] }, async archiveSession(id) { if (archiveThrows) throw new Error('模拟 archive 暂不可用'); archived.push(id) } }
+  const rctx = { get(name) { if (name === 'sessionController') return sc; if (name === 'workspaceRegistry') return wr; return ctx.get(name) } }
+  const eng = createEngine({ ctx: rctx, store })
+  try {
+    const fixed = new Date(2026, 11, 26, 14, 0, 0).getTime(); Date.now = () => fixed
+    store.saveTriggers([]); store.saveEvents([])
+    store.saveSettings({ ...prevSettings, enabled: true, onboardingDone: true, onboardingStage: 'ready', llm: { ...prevSettings.llm, enabled: false }, channels: { ...prevSettings.channels, sessionId: 'session-cleanup-old' } })
+    const clean = { ...prevState }; delete clean.ownerSessionRotation; delete clean.lastOwnerRotation; delete clean.previousOwnerSessions; store.saveState(clean)
+    // ① 新建后 rename 失败且归档暂不可用：目标回滚旧会话，失败，候选 id 进 previousOwnerSessions 等 tick 兜底。
+    renameFails = true; archiveThrows = true
+    assert.equal(requestOwnerSessionRollover(store, { reason: '测试候选清理' }).ok, true)
+    await eng.tick()
+    assert.equal(store.loadSettings().channels.sessionId, 'session-cleanup-old')
+    assert.equal(store.loadState().ownerSessionRotation.status, 'failed')
+    assert.ok((store.loadState().previousOwnerSessions || []).includes('session-cleanup-new-1'))
+    assert.ok(!archived.includes('session-cleanup-new-1'))
+    // 归档恢复：下一 tick 的 housekeeping 重试并清掉待归档记录。
+    archiveThrows = false
+    await eng.tick()
+    assert.ok(archived.includes('session-cleanup-new-1'))
+    assert.ok(!(store.loadState().previousOwnerSessions || []).includes('session-cleanup-new-1'))
+    // ② 新建成功后、切换前的最后复核发现旧会话刚刚变忙：废弃新建空白候选并回等待，不切目标。
+    renameFails = false; prompts.length = 0
+    store.saveSettings({ channels: { sessionId: 'session-cleanup-old' } })
+    const c2 = { ...store.loadState() }; delete c2.ownerSessionRotation; delete c2.lastOwnerRotation; delete c2.previousOwnerSessions; store.saveState(c2)
+    assert.equal(requestOwnerSessionRollover(store, { reason: '测试切换前旧会话又变忙' }).ok, true)
+    stateCalls = 0; busyAt = 3
+    const rBusy = await eng.tick()
+    assert.equal(rBusy.skipped, 'owner-session-rollover-waiting')
+    assert.equal(store.loadSettings().channels.sessionId, 'session-cleanup-old')
+    assert.equal(store.loadState().ownerSessionRotation.status, 'requested')
+    assert.ok(archived.includes('session-cleanup-new-2'), 'newly created blank candidate archived when old resumes')
+    assert.equal(prompts.filter((p) => p.sessionId === 'session-cleanup-new-2').length, 0)
+    // ③ 旧会话再次空闲后正常轮换到新候选。
+    stateCalls = 0; busyAt = 0
+    await eng.tick()
+    assert.equal(store.loadSettings().channels.sessionId, 'session-cleanup-new-3')
+    assert.ok(prompts.some((p) => p.sessionId === 'session-cleanup-new-3' && p.content[0].text.includes('[大总管 · 新会话上岗]')))
+    assert.ok(archived.includes('session-cleanup-old'))
+  } finally {
+    Date.now = origNow
+    store.saveSettings(prevSettings); store.saveState(prevState); store.saveTriggers(prevTriggers); store.saveEvents(prevEvents)
+  }
+})
+
+await ok('N17 failed immediate E2 patrol is audited as failed, clears triggerLastRun and retries on the very next tick', async () => {
+  const prevSettings = store.loadSettings(); const prevState = store.loadState(); const prevTriggers = store.loadTriggers(); const prevEvents = store.loadEvents()
+  const prevTasks = store.loadTasks(); const prevWatches = store.loadWatches()
+  const origNow = Date.now
+  let seq = 0; let failPatrol = true
+  const prompts = []
+  const ws = { id: 'ws-patrol-retry', title: 'DSH 工作区', path: 'D:\\DSH Workspace', sessionIds: ['session-patrol-old'], async attachSession(id) { this.sessionIds.push(id) } }
+  const sc = {
+    async create() { seq += 1; return { sessionId: 'session-patrol-new-' + seq } }, async rename() {},
+    async prompt(req) { const txt = String(req.content?.[0]?.text || ''); if (failPatrol && txt.includes('[大总管 · 主动巡检]')) { failPatrol = false; throw new Error('模拟巡检投递失败') } prompts.push(req) },
+    async state() { return { running: false, pendingInput: [], queue: [] } }, async list() { return { items: [] } },
+  }
+  const wr = { list() { return [ws] }, async archiveSession() {} }
+  const rctx = { get(name) { if (name === 'sessionController') return sc; if (name === 'workspaceRegistry') return wr; return ctx.get(name) } }
+  const eng = createEngine({ ctx: rctx, store })
+  try {
+    const fixed = new Date(2026, 11, 26, 15, 0, 0).getTime(); Date.now = () => fixed
+    const e2 = prevTriggers.find((t) => t.id === 'E2') || { id: 'E2', name: '心跳巡检', kind: 'schedule', schedule: { type: 'interval', minutes: 60 }, params: { patrol: true }, action: 'A1', enabled: true }
+    store.saveTriggers([{ ...e2, enabled: true }]); store.saveEvents([])
+    store.saveSettings({ ...prevSettings, enabled: true, onboardingDone: true, onboardingStage: 'ready', llm: { ...prevSettings.llm, enabled: false }, channels: { ...prevSettings.channels, sessionId: 'session-patrol-old' } })
+    const clean = { ...prevState }; delete clean.ownerSessionRotation; delete clean.lastOwnerRotation; delete clean.previousOwnerSessions; store.saveState(clean)
+    assert.equal(requestOwnerSessionRollover(store, { reason: '测试巡检失败重试' }).ok, true)
+    await eng.tick()
+    assert.equal(store.loadSettings().channels.sessionId, 'session-patrol-new-1')
+    assert.ok(prompts.some((p) => p.sessionId === 'session-patrol-new-1' && p.content[0].text.includes('[大总管 · 新会话上岗]')))
+    assert.equal(prompts.filter((p) => p.sessionId === 'session-patrol-new-1' && p.content[0].text.includes('[大总管 · 主动巡检]')).length, 0)
+    assert.equal(store.loadState().triggerLastRun?.E2, undefined, 'failed patrol must not leave a lastRun stamp')
+    assert.ok(store.loadAudit(100).some((a) => a.type === 'owner_session_rollover_immediate_check' && a.ok === false))
+    await eng.tick()
+    assert.equal(prompts.filter((p) => p.sessionId === 'session-patrol-new-1' && p.content[0].text.includes('[大总管 · 主动巡检]')).length, 1, 'next tick retries and succeeds')
+    assert.ok(Number(store.loadState().triggerLastRun?.E2) >= fixed)
+    assert.ok(store.loadAudit(100).some((a) => a.type === 'owner_session_rollover_immediate_check' && a.ok === true))
+  } finally {
+    Date.now = origNow
+    store.saveSettings(prevSettings); store.saveState(prevState); store.saveTriggers(prevTriggers); store.saveEvents(prevEvents); store.saveTasks(prevTasks); store.saveWatches(prevWatches)
   }
 })
 

@@ -506,7 +506,7 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_session',
-      description: '同一个大总管换一个干净的工作会话（不是换人、不是继任）：旧会话太长/上下文压力大，或老板说「换一个新会话」时，用 action=rotate 请求。系统会在当前这轮回复结束、旧会话空闲后，新建另一个名为「大总管」的会话，让它按需读任务看板/了解我/档案等持久配置后继续；旧会话归档留查。action=status 看当前切换请求/上次结果。',
+      description: '同一个大总管换一个干净的工作会话（不是换人、不是继任）：旧会话太长/上下文压力大，或老板说「换一个新会话」时，用 action=rotate 请求。系统会在当前这轮回复结束、旧会话空闲后，新建另一个名为「大总管」的会话，让它按需读任务看板/了解我/档案等持久配置，并把旧聊天里没落盘的口头小事提炼成待核实线索带入，切换后立即做一次巡检；旧会话归档留查。action=status 看当前切换请求/上次结果。',
       parameters: { type: 'object', properties: { action: { type: 'string', enum: ['status', 'rotate'] }, reason: { type: 'string', description: '可选：为什么需要换会话（默认由老板要求）' } }, required: ['action'], additionalProperties: false },
       output: textOut, timeoutMs: 5000, isConcurrencySafe: () => false,
       async execute(args = {}) {
@@ -520,7 +520,7 @@ export function apply(ctx, config = {}) {
         if (args.action === 'rotate') {
           const r = requestOwnerSessionRollover(store, { reason: String(args.reason || '老板要求换新会话'), force: true, requestedBy: 'owner' })
           if (!r.ok) return { text: r.error }
-          return { text: '已经安排好：这轮回复结束后，系统会自动开一个名为「大总管」的新会话，还是同一个大总管，只是换个干净的工作上下文；新会话会按需读任务、档案和了解我，不会把旧聊天硬搬过去。就绪后请老板切到新的「大总管」会话继续。' }
+          return { text: '已经安排好：这轮回复结束后，系统会自动开一个名为「大总管」的新会话，还是同一个大总管，只是换个干净的工作上下文；新会话会按需读任务、档案和了解我，并带上旧聊天里未落盘的口头小事线索（只是提醒、需核实），切换后立即巡检一次。就绪后请老板切到新的「大总管」会话继续。' }
         }
         return { text: 'action 只能是 status 或 rotate' }
       },

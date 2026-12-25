@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { OWNER_ROLLOVER_RATIO, OWNER_ROLLOVER_COOLDOWN_MS, ownerPressureRatio, shouldAutoRequestOwnerRollover, requestOwnerSessionRollover, buildOwnerRolloverBootstrap, readOwnerDialogue, buildOralClueExtractionPrompt, parseOralClues, fallbackOralClues } from '../lib/session-rollover.js'
+import { OWNER_ROLLOVER_RATIO, OWNER_ROLLOVER_COOLDOWN_MS, ownerPressureRatio, ownerSessionBusy, shouldAutoRequestOwnerRollover, requestOwnerSessionRollover, buildOwnerRolloverBootstrap, readOwnerDialogue, buildOralClueExtractionPrompt, parseOralClues, fallbackOralClues } from '../lib/session-rollover.js'
 
 let passed = 0
 async function ok(name, fn) {
@@ -19,11 +19,18 @@ await ok('N17 rollover pressure helper: threshold, clamping, existing request/la
   assert.equal(ownerPressureRatio({ pressureTokens: -1, contextWindow: 100000 }), 0)
   assert.equal(ownerPressureRatio({ pressureTokens: 3, contextWindow: 0 }), 0)
   assert.equal(ownerPressureRatio(null), 0)
+  assert.equal(ownerSessionBusy(null), true)
+  assert.equal(ownerSessionBusy({ running: false, pendingInput: [], queue: null }), false)
+  assert.equal(ownerSessionBusy({ running: false, pendingInput: [], queue: [{ placement: 'context' }] }), false, 'context-only queue is not a user turn and must not block rollover')
+  assert.equal(ownerSessionBusy({ running: false, pendingInput: [], queue: [{ placement: 'queued' }] }), true)
+  assert.equal(ownerSessionBusy({ running: false, pendingInput: ['question'], queue: [] }), true)
+  assert.equal(ownerSessionBusy({ running: true, pendingInput: [], queue: [] }), true)
   const now = 1000000
   assert.equal(shouldAutoRequestOwnerRollover({}, { pressureTokens: Math.floor(100000 * (OWNER_ROLLOVER_RATIO - 0.001)), contextWindow: 100000 }, now), false)
   assert.equal(shouldAutoRequestOwnerRollover({}, { pressureTokens: Math.floor(100000 * OWNER_ROLLOVER_RATIO), contextWindow: 100000 }, now), true)
   assert.equal(shouldAutoRequestOwnerRollover({ ownerSessionRotation: { status: 'requested' } }, { pressureTokens: 99000, contextWindow: 100000 }, now), false)
   assert.equal(shouldAutoRequestOwnerRollover({ ownerSessionRotation: { status: 'failed' } }, { pressureTokens: 99000, contextWindow: 100000 }, now), false, 'failure waits for a boss/manual retry, not an auto loop')
+  assert.equal(shouldAutoRequestOwnerRollover({ ownerSessionRotation: { status: 'expired' } }, { pressureTokens: 99000, contextWindow: 100000 }, now), true, 'waiting too long is not a hard failure: once high pressure is seen again the auto request may retry')
   assert.equal(shouldAutoRequestOwnerRollover({ lastOwnerRotation: { at: now - 1000 } }, { pressureTokens: 99000, contextWindow: 100000 }, now), false)
   assert.equal(shouldAutoRequestOwnerRollover({ lastOwnerRotation: { at: now - OWNER_ROLLOVER_COOLDOWN_MS - 1 } }, { pressureTokens: 99000, contextWindow: 100000 }, now), true)
 })
@@ -39,6 +46,9 @@ await ok('N17 rollover request is tied to the current owner session; manual forc
   assert.equal(requestOwnerSessionRollover(s, { now: 300 }).ok, false)
   assert.equal(requestOwnerSessionRollover(s, { now: 400, force: true, reason: 'boss retry' }).ok, true)
   assert.equal(s.d.state.ownerSessionRotation.fromSessionId, 's-owner-current'); assert.equal(s.d.state.ownerSessionRotation.reason, 'boss retry')
+  s.d.state.ownerSessionRotation = { ...s.d.state.ownerSessionRotation, status: 'expired', error: 'waited too long' }
+  assert.equal(requestOwnerSessionRollover(s, { now: 500, reason: 'context_pressure', ratio: 0.8, requestedBy: 'context_pressure' }).ok, true, 'expired request can be re-requested automatically without force')
+  assert.equal(s.d.state.ownerSessionRotation.status, 'requested'); assert.equal(s.d.state.ownerSessionRotation.requestedAt, 500)
   const empty = mem({ channels: {} })
   assert.equal(requestOwnerSessionRollover(empty, { now: 1 }).ok, false)
   assert.equal(empty.d.state.ownerSessionRotation, undefined)
@@ -76,15 +86,16 @@ await ok('N17 old-chat oral clues: reads only real owner user/assistant text, re
     assert.equal(readOwnerDialogue('missing-session', { dshHome: root }).messages.length, 0)
     const prompt = buildOralClueExtractionPrompt({
       dialogue: d.messages,
-      tasks: [{ title: '已有任务', status: 'doing', nextStep: '下一步' }],
+      tasks: [{ title: '已有任务', status: 'doing', nextStep: '下一步' }, { title: '已归档历史任务', status: 'done', archived: true, updatedAt: 10 }],
       habits: [{ statement: '喜欢表格', status: 'active' }],
       watches: [{ topic: '内存价格', enabled: true }],
     })
-    assert.ok(prompt.includes('会议材料') && prompt.includes('已有任务') && prompt.includes('喜欢表格') && prompt.includes('内存价格'))
+    assert.ok(prompt.includes('会议材料') && prompt.includes('已有任务') && prompt.includes('[已归档/done] 已归档历史任务') && prompt.includes('喜欢表格') && prompt.includes('内存价格'))
     assert.ok(prompt.includes('不要把这些线索说成已批准/已分配/已完成的正式任务') && prompt.includes('只输出严格 JSON') && prompt.includes('绝不转述密码、token、密钥'))
     assert.deepEqual(parseOralClues('说明\n{"items":["每周五提醒会议材料归档","每周五提醒会议材料归档","已落盘任务重复"]}'), ['每周五提醒会议材料归档', '已落盘任务重复'])
     assert.deepEqual(parseOralClues('{"items":[]}'), []); assert.deepEqual(parseOralClues('不是 JSON'), [])
     assert.deepEqual(parseOralClues('{"items":["密码是 abcd1234"]}'), ['密码是 [已隐藏]'])
+    assert.deepEqual(parseOralClues('{"items":["password is hunter22"]}'), ['password is [已隐藏]'])
     const fb = fallbackOralClues(d.messages, { maxItems: 5 })
     assert.equal(fb.length, 2); assert.ok(fb.every((x) => x.includes('会议材料') || x.includes('[已隐藏]')))
     const boot = buildOwnerRolloverBootstrap('old', 'manual', ['每周五提醒会议材料归档'])
