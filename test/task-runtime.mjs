@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import path from 'node:path'
-import { sanitizeProbe, probeLabel, runProbe, sweepTaskRuntime, workItemsDue, buildRuntimeWorkBlock, markWorkDispatched, receiptWorkItem, listOpenWorkItems } from '../lib/task-runtime.js'
+import { sanitizeProbe, probeLabel, runProbe, sweepTaskRuntime, workItemsDue, buildRuntimeWorkBlock, markWorkDispatched, receiptWorkItem, listOpenWorkItems, ensureWorkItem, reconcileRuntimeWorkItems } from '../lib/task-runtime.js'
 import { buildResumeReviewBlock } from '../lib/resume.js'
 
 let passed = 0
@@ -129,20 +129,25 @@ await ok('N15 not_met stays paused with next check/backoff; error backs off; man
 })
 
 await ok('N15 doneProbe verification passes only on met; failure reopens task and creates verification work; retry after re-done', async () => {
+  const now = Date.now()
   const store = memStore([{ id: 'rt-v', title: '完成验收测试', status: 'done', doneProbe: { kind: 'file', path: path.resolve('package.json') } }])
-  const fail = await sweepTaskRuntime(store, Date.now(), { probe: async () => ({ state: 'not_met', summary: '验收文件还不存在' }) })
+  const fail = await sweepTaskRuntime(store, now, { probe: async () => ({ state: 'not_met', summary: '验收文件还不存在' }) })
   assert.equal(fail.reopened, 1); assert.equal(fail.verified, 0)
   let t = store.loadTasks().find((x) => x.id === 'rt-v')
   assert.equal(t.status, 'doing'); assert.equal(t.verification.status, 'failed'); assert.ok(t.nextStep.includes('自动验收未通过'))
   assert.ok(t.nextStep.includes('验收文件还不存在'))
   const wi = listOpenWorkItems(store).find((x) => x.taskId === 'rt-v')
   assert.equal(wi.kind, 'verification_fix')
+  assert.equal(t.activeWorkId, wi.id, 'verification failure work is linked to reopened task')
   await new Promise((r) => setTimeout(r, 5))
   store.upsertTask({ id: 'rt-v', status: 'done', nextStep: '重新说做完了' })
-  const pass = await sweepTaskRuntime(store, Date.now(), { probe: async () => ({ state: 'met', summary: '验收文件存在且有效' }) })
+  const pass = await sweepTaskRuntime(store, now + 10, { probe: async () => ({ state: 'met', summary: '验收文件存在且有效' }) })
   assert.equal(pass.verified, 1); assert.equal(pass.reopened, 0)
   t = store.loadTasks().find((x) => x.id === 'rt-v')
   assert.equal(t.status, 'done'); assert.equal(t.verification.status, 'passed'); assert.equal(t.verification.summary, '验收文件存在且有效')
+  assert.equal(t.activeWorkId, '')
+  assert.equal(listOpenWorkItems(store).filter((x) => x.taskId === 'rt-v').length, 0, 'passing verification cancels stale fix work item')
+  assert.equal(store.loadRuntime().items.find((x) => x.id === wi.id).status, 'cancelled')
   assert.ok(store.data.audit.some((a) => a.type === 'task_verified' && a.ok === true))
   assert.ok(store.data.audit.some((a) => a.type === 'task_reopened'))
   const noProbe = memStore([{ id: 'rt-legacy', title: '旧任务', status: 'done' }])
@@ -151,6 +156,14 @@ await ok('N15 doneProbe verification passes only on met; failure reopens task an
   const manualDone = memStore([{ id: 'rt-manual-done', title: '人工验收项', status: 'done', doneProbe: { kind: 'manual', question: '老板验收' } }])
   const md = await sweepTaskRuntime(manualDone, Date.now(), { probe: async () => { throw new Error('manual doneProbe must not auto probe') } })
   assert.equal(md.verified, 0); assert.equal(md.reopened, 0); assert.equal(manualDone.loadTasks()[0].status, 'done', 'manual doneProbe ignored, human review stays boss-owned')
+  const blockedFix = memStore([{ id: 'rt-v-block', title: '验收修复受阻', status: 'done', doneProbe: { kind: 'file', path: path.resolve('package.json') }, resumeEveryMinutes: 15 }])
+  await sweepTaskRuntime(blockedFix, now, { probe: async () => ({ state: 'not_met', summary: '还没修好' }) })
+  const fixWi = listOpenWorkItems(blockedFix).find((x) => x.taskId === 'rt-v-block')
+  assert.equal(receiptWorkItem(blockedFix, fixWi.id, 'blocked', '原会话暂时联系不上', now).ok, true)
+  const bt = blockedFix.loadTasks().find((x) => x.id === 'rt-v-block')
+  assert.equal(bt.status, 'paused'); assert.equal(bt.activeWorkId, ''); assert.ok(bt.nextStep.includes('修复受阻'))
+  assert.equal(bt.resumeNextCheckAt, now + 15 * 60000)
+  assert.ok(blockedFix.data.audit.some((a) => a.type === 'runtime_verification_reverted'))
 })
 
 await ok('N15 blocked resume receipt rolls back a doing task to paused with delayed retry, never leaves fake running or hot-loops', async () => {
@@ -187,6 +200,52 @@ await ok('N15 structured probe paused tasks leave N14 manual block, if probe is 
   assert.ok(b.text.includes('结构化探针暂停任务') && b.text.includes('rt-manual-probe'))
   assert.ok(b.text.includes('未满足：文件还不存在') && b.text.includes('不要编造已实测或重复手查'), 'structured result shown; model must not fabricate/redo manual check')
   assert.ok(!b.text.includes('没有结构化探针的暂停任务'))
+  const bad = buildResumeReviewBlock([{ id: 'rt-bad-probe', title: '伪结构化任务', status: 'paused', resumeProbe: { kind: 'http', url: 'http://example.com/' } }])
+  assert.equal(bad.structuredPaused, 0); assert.equal(bad.paused, 1)
+  assert.ok(bad.text.includes('没有结构化探针的暂停任务') && bad.text.includes('rt-bad-probe'), 'invalid/out-of-whitelist probe must fall back to N14 manual review, never be ignored by both paths')
+})
+
+await ok('N15 runtime capacity: probes run in bounded parallel pool with deadline guard; terminal pruning never drops queued work items', async () => {
+  const now = Date.now()
+  const tasks = [1, 2, 3, 4].map((n) => ({ id: 'rt-pool-' + n, title: '并发探针' + n, status: 'paused', resumeProbe: { kind: 'file', path: path.resolve('package.json') }, updatedAt: n }))
+  const store = memStore(tasks)
+  let active = 0, maxActive = 0
+  const r = await sweepTaskRuntime(store, now, {
+    concurrency: 2,
+    probe: async () => {
+      active += 1; maxActive = Math.max(maxActive, active)
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      active -= 1
+      return { state: 'met', summary: '并行探针满足' }
+    },
+  })
+  assert.equal(r.resumed, 4); assert.equal(maxActive, 2, 'bounded pool uses at most concurrency 2')
+  assert.equal(listOpenWorkItems(store).length, 4)
+  const rtStore = memStore([])
+  for (let i = 0; i < 505; i++) ensureWorkItem(rtStore, { dedupeKey: 'burst-' + i, taskId: 't-' + i, kind: 'manual_check', title: 'w' + i, instruction: 'x' }, now + i)
+  assert.equal(listOpenWorkItems(rtStore).length, 505, 'all queued items retained even above 500; pruning only removes terminal items')
+})
+
+await ok('N15 orphan work orders are cancelled when their task is archived, deleted or already done, so E2 never chases a stale target', async () => {
+  const now = Date.now()
+  const store = memStore([
+    { id: 'rt-arch', title: '将被归档', status: 'paused', resumeProbe: { kind: 'file', path: path.resolve('package.json') } },
+    { id: 'rt-gone', title: '将被删除', status: 'paused', resumeProbe: { kind: 'file', path: path.resolve('package.json') } },
+    { id: 'rt-finished', title: '已完成任务', status: 'paused', resumeProbe: { kind: 'file', path: path.resolve('package.json') } },
+  ])
+  await sweepTaskRuntime(store, now, { probe: async () => ({ state: 'met', summary: '都满足' }) })
+  assert.equal(listOpenWorkItems(store).length, 3)
+  store.patchTask('rt-arch', { archived: true }, { touch: true, at: now + 1 })
+  store.patchTask('rt-finished', { status: 'done' }, { touch: true, at: now + 1 })
+  store.data.tasks = store.data.tasks.filter((t) => t.id !== 'rt-gone')
+  assert.equal(reconcileRuntimeWorkItems(store, now + 2), 3)
+  assert.equal(listOpenWorkItems(store).length, 0); assert.equal(workItemsDue(store, now + 1000).length, 0)
+  assert.equal(store.loadTasks().find((t) => t.id === 'rt-finished').activeWorkId, '', 'cancelled orphan clears activeWorkId on a still-present completed task')
+  const all = store.loadRuntime().items
+  assert.ok(all.every((x) => x.status === 'cancelled'))
+  const audits = store.data.audit.filter((a) => a.type === 'runtime_work_cancelled')
+  assert.equal(audits.length, 3); assert.ok(audits.every((a) => a.reason.includes('工作单自动作废')))
+  assert.equal(receiptWorkItem(store, all[0].id, 'done', '迟到回执').ok, false)
 })
 
 console.log(`\n${passed} task-runtime checks passed`)

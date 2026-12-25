@@ -11,7 +11,7 @@ import { watchFrequencyLabel } from './lib/watch.js'
 import { dispatchBoardCopy } from './lib/plain.js'
 import { createBackupService } from './lib/backup.js'
 import { buildTaskUpdate, buildDispatchLink } from './lib/resume.js'
-import { sanitizeProbe, probeLabel, receiptWorkItem, listOpenWorkItems } from './lib/task-runtime.js'
+import { sanitizeProbe, probeLabel, receiptWorkItem, listOpenWorkItems, reconcileRuntimeWorkItems } from './lib/task-runtime.js'
 
 export const name = 'dazongguan'
 
@@ -409,6 +409,7 @@ export function apply(ctx, config = {}) {
         if (args.action === 'remove') {
           if (!args.id) return { text: 'remove 需要 id' }
           store.removeTask(args.id)
+          reconcileRuntimeWorkItems(store)
           return { text: `已删除任务 ${args.id}` }
         }
         if (args.action === 'archive') {
@@ -416,6 +417,7 @@ export function apply(ctx, config = {}) {
           const cur = store.loadTasks().find((t) => t.id === args.id)
           if (!cur) return { text: '没有找到这个任务' }
           store.upsertTask({ id: cur.id, archived: true })
+          reconcileRuntimeWorkItems(store)
           store.appendAudit({ type: 'task_archived', taskId: cur.id, title: cur.title, via: 'tool' })
           return { text: `已归档任务 ${cur.id}：${cur.title}` }
         }

@@ -2,6 +2,23 @@
 
 ## 未发版（2026-12-25）
 
+### N15 循环审计第3轮：非法伪探针双跳过、悬空 activeWorkId
+
+- **非法 `resumeProbe` 会被两边跳过**：N14 的 `hasProbe` 只检查 kind 在白名单，没校验整个探针；若任务是外网 HTTP/相对路径等脏数据，N14 认为“结构化已交运行时”，运行时 `sanitizeProbe` 拒绝并跳过，任务永远静默暂停。修复：N14 复用 `sanitizeProbe` 完整校验，只有完全合法的才归运行时，非法回退 N14 人工复查；新增断言。
+- **孤儿取消遗留 activeWorkId**：归档/删除/已完成任务取消排队单时，对仍存在的完成态任务清除 `activeWorkId`，不留下指向已取消工作单的悬空指针；补回归。
+- **验证**：`test/task-runtime.mjs` 9项、engine35、smoke11，`npm test` 11套全绿；确定性随机状态机200步（随机探针/回执/完成/归档）校验无孤儿 queued、无悬空 activeWorkId，通过。未动现网真实任务/备份/凭据。
+
+### N15 循环审计第2轮：并发预算、批量上限、孤儿单与投递后故障隔离
+
+- **依据**：老板要求「循环检测到没有问题为止」。继续对运行时、engine 接入与故障路径自查，修 6 处：
+  1. **慢探针会拖长整个 tick**：原 paused 探针逐个串行 await，单次最长15秒。现生产使用 4 路有界并发池，整轮预算 8 秒；到预算时未开始的任务保持到期、下一 tick 再做。测试注入 probe 默认仍串行（可显式并发），新增并发上限断言。
+  2. **一次 E2 可带无限工作单**：现在每次最多8张，余下仍到期并在下个 tick urgent 继续；engine 测试构造10张验证只投前8，后2张保持未投递。
+  3. **队列超限会丢 queued**：原裁剪超过500时 `slice(-500)` 可能删掉排队单。现在只裁最旧终态（done/blocked/cancelled），全部 queued 时保留不丢；505项排队回归。
+  4. **孤儿工作单**：归档/删除/已完成任务可能留下 queued 单继续催。新增 `reconcileRuntimeWorkItems`（sweep 每轮 + archive/remove 工具立即）取消并审计 `runtime_work_cancelled`；自动验收通过也取消同任务所有排队旧单。
+  5. **验收修复 blocked 后任务卡在 doing**：doneProbe 失败重开现在绑定 `activeWorkId=verification_fix`；收到 blocked 回执把 doing/paused 任务安全退回 paused、写「修复受阻」、清 activeWorkId、延后 `resumeNextCheckAt` 并审计 `runtime_verification_reverted`；新验收失败会先作废旧修复单；通过时不误留旧单。
+  6. **投递成功后的记账异常被误报唤醒失败**：送达后 commit 报表/写 stall 标记/mark runtime 工作单分别 try/catch，只记 `post_delivery_error`，不撤销已经送达的关注队列、不丢派单记账，summary 仍成功；engine 注入 saveState 失败验证。receipt 清理异常写 `runtime_work_cleanup_error` 不再静默。
+- **验证**：`test/task-runtime.mjs` 9项、engine 35项、smoke11，`npm test` **11套全绿**；其余套件无回归。热重载不重启 DSH；只读复核无 runtime_error，现网任务/凭据/备份未动。
+
 ### N15 审计修复：运行时状态、回执与提示的 8 处隐患
 
 - **依据**：老板要求「检查bug和逻辑是否有问题或者隐患」。逐段检查 N15 的 runtime/store/engine/resume/task 工具并补边界用例，发现并修复：

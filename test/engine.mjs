@@ -863,7 +863,7 @@ await ok('N15 runtime work items force an E2 work block with receipt instruction
   try {
     store.saveSettings({ ...prevSettings, enabled: true, onboardingDone: true, onboardingStage: 'ready' })
     store.saveTasks([{ id: 'task-n15-rt', title: '运行时测试任务', status: 'doing', agent: 'opencode', nextStep: '等原会话续跑' }])
-    store.saveRuntime({ version: 1, updatedAt: Date.now(), items: [{ id: 'wk-n15-test', dedupeKey: 'resume:task-n15-rt', taskId: 'task-n15-rt', kind: 'resume', title: '续跑：运行时测试任务', agent: 'opencode', instruction: '自动探针已确认恢复条件满足；回原原会话续派并带 existingTaskId=task-n15-rt。', status: 'queued', createdAt: Date.now(), lastDispatchedAt: 0, dispatchCount: 0, completedAt: 0, receiptSummary: '' }] })
+    store.saveRuntime({ version: 1, updatedAt: Date.now(), items: Array.from({ length: 10 }, (_, i) => ({ id: 'wk-n15-test-' + i, dedupeKey: 'resume:task-n15-rt:' + i, taskId: 'task-n15-rt', kind: 'resume', title: '续跑：运行时测试任务 ' + i, agent: 'opencode', instruction: '自动探针已确认恢复条件满足；回原原会话续派并带 existingTaskId=task-n15-rt。', status: 'queued', createdAt: Date.now() + i, lastDispatchedAt: 0, dispatchCount: 0, completedAt: 0, receiptSummary: '' })) })
     const e2 = store.loadTriggers().find((t) => t.id === 'E2')
     const before = calls.prompt.length
     const r = await engine.runTrigger(e2, { manual: true, now: Date.now() })
@@ -871,13 +871,46 @@ await ok('N15 runtime work items force an E2 work block with receipt instruction
     assert.equal(calls.prompt.length, before + 1)
     const txt = calls.prompt[before].content[0].text
     assert.ok(txt.includes('【任务运行时工作单 · 必须处理，不能以「本轮无事」跳过】'), 'runtime work block appended at end')
-    assert.ok(txt.includes('id=wk-n15-test') && txt.includes('taskId=task-n15-rt') && txt.includes('existingTaskId=task-n15-rt'))
+    assert.ok(txt.includes('id=wk-n15-test-0') && txt.includes('taskId=task-n15-rt') && txt.includes('existingTaskId=task-n15-rt'))
+    assert.ok(txt.includes('id=wk-n15-test-7') && !txt.includes('id=wk-n15-test-8') && !txt.includes('id=wk-n15-test-9'), 'max 8 work items per wake to keep prompt bounded')
     assert.ok(txt.includes('dazongguan_work action=receipt') && txt.includes('outcome=done 或 blocked'))
     const rt = store.loadRuntime()
-    const item = rt.items.find((x) => x.id === 'wk-n15-test')
-    assert.ok(item.lastDispatchedAt > 0); assert.equal(item.dispatchCount, 1)
-    assert.equal(store.loadAudit(5000).find((a) => a.type === 'runtime_work_dispatched')?.count, 1)
+    for (const item of rt.items.slice(0, 8)) { assert.ok(item.lastDispatchedAt > 0); assert.equal(item.dispatchCount, 1) }
+    for (const item of rt.items.slice(8)) { assert.equal(item.lastDispatchedAt, 0); assert.equal(item.dispatchCount, 0) }
+    assert.equal(store.loadAudit(5000).find((a) => a.type === 'runtime_work_dispatched')?.count, 8)
   } finally {
+    store.saveTasks(prevTasks); store.saveState(prevState); store.saveSettings(prevSettings); store.saveRuntime(prevRuntime)
+  }
+})
+
+await ok('N15 post-delivery bookkeeping failure is logged without misreporting wake failure or losing runtime dispatch mark', async () => {
+  const prevTasks = store.loadTasks()
+  const prevState = store.loadState()
+  const prevSettings = store.loadSettings()
+  const prevRuntime = store.loadRuntime()
+  const origSaveState = store.saveState
+  try {
+    store.saveSettings({ ...prevSettings, enabled: true, onboardingDone: true, onboardingStage: 'ready' })
+    store.saveTasks([{ id: 'task-n15-post', title: '投递后记账失败测试', status: 'doing', agent: 'opencode' }])
+    store.saveRuntime({ version: 1, updatedAt: Date.now(), items: [{ id: 'wk-n15-post', dedupeKey: 'resume:task-n15-post', taskId: 'task-n15-post', kind: 'resume', title: '续跑投递后测试', agent: 'opencode', instruction: '正常处理并回执', status: 'queued', createdAt: Date.now(), lastDispatchedAt: 0, dispatchCount: 0, completedAt: 0, receiptSummary: '' }] })
+    let injected = false
+    store.saveState = (s) => {
+      if (!injected && s && s.lastTaskReport && s.lastTaskReport['task-n15-post']) { injected = true; throw new Error('simulated state disk error after delivery') }
+      return origSaveState(s)
+    }
+    const e2 = store.loadTriggers().find((t) => t.id === 'E2')
+    const before = calls.prompt.length
+    const r = await engine.runTrigger(e2, { manual: true, now: Date.now() })
+    assert.equal(calls.prompt.length, before + 1)
+    assert.ok(injected, 'post-delivery commit actually failed in test')
+    assert.match(r.summary, /已唤醒大总管/, 'already-delivered prompt must not be reported as wake failure')
+    const item = store.loadRuntime().items.find((x) => x.id === 'wk-n15-post')
+    assert.equal(item.dispatchCount, 1, 'post-delivery bookkeeping error must not lose dispatch accounting')
+    const audit = store.loadAudit(5000)
+    assert.ok(audit.some((a) => a.type === 'post_delivery_error' && a.stage === 'commit_board_report'))
+    assert.ok(audit.some((a) => a.type === 'runtime_work_dispatched' && a.ids?.includes('wk-n15-post')))
+  } finally {
+    store.saveState = origSaveState
     store.saveTasks(prevTasks); store.saveState(prevState); store.saveSettings(prevSettings); store.saveRuntime(prevRuntime)
   }
 })
