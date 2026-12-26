@@ -1,6 +1,6 @@
 {
   "name": "dsh-dazongguan",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "大总管（管家）——把 DSH 变成贾维斯式自主代理：统一管理、调度本机的 DSH、opencode、Hermes 等多 agent（智能体），了解你的工作习惯、兴趣和每个 agent 的分工；按分工自动巡检、主动派活、续接、跟进并验收任务，用任务看板、项目进度与任务档案随时掌握进展；还能按你的做事风格和主动程度推荐新工作，乃至自主开展。",
   "repository": {
     "type": "git",

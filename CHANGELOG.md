@@ -1,5 +1,14 @@
 # 变更记录
 
+## 0.2.1（2026-12-26）
+
+- 发布范围：GitHub `v0.2.1`、npm 官方 `dsh-dazongguan@0.2.1`、插件市场 `awesome-dsh-plugin`（条目 PR #26763 更新说明并关联最新 npm/GitHub 版本）。本版本无破坏性配置/数据变更，兼容既有数据。
+- 派活：`dazongguan_dispatch` 新增 `antigravity`（CLI）与 `antigravity-desktop` 目标；随包依赖升级为 `@tanson515/agent-mesh@^0.2.2`，README 中随包依赖说明同步改为 `^0.2.2`。
+- 无损省 token：owner 常驻规则（说人话 + 报表规范 + 用户习惯）改由 DSH 官方 `ctx.systemPrompt.section`（`dazongguan:owner-guidance`）首次/变更才写，修复旧 `agent/pre-step` 每步追加 `user/message` 导致历史持续膨胀的根因（真实 owner 日志曾累计 185 条、422,865 字）；旧宿主无 systemPrompt 时才回退 pre-step，并保留上下文压力换会话检查。owner E2/事件/任务调研/主动建议等消息不再重复附完整规范；任务看板快照不显示未变化旧完成项（全部 stamps 仍保留），报表模板移到常驻规范后补充适用范围（仅正式汇报，纯闲聊/简单确认不套用）。
+- 按需工具帮助：新增第 18 个工具 `dazongguan_help topic=<工具>` 与 `lib/tool-help.js`（原 17 个工具完整说明原文）；11 个长工具说明精简为要点 + help 指针，工具 JSON 参数 schema 12,875→11,687 字；工具名称、参数、枚举与原执行逻辑保持不变。
+- 文档：新增完整英文 README（`README.en.md`）并与中文 `README.md` 顶部互相语言切换；`package.json` files 加入英文 README；GitHub 仓库 About/Release 同步双语。
+- 验证：`npm test` 13 套全绿（engine 54、smoke 12、insight 22、watch 12、session-rollover 6、nightly 5、task-runtime 9、session-flow 5、backup 9 等）；`git diff --check`、`node --check` 通过；真实热重载审计 `owner_guidance_section_active` 无 error。
+
 ## 未发版（2026-12-25）
 
 ### GitHub 中英双语 README（2026-12-26）
