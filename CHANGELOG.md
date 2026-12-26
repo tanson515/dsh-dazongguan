@@ -2,6 +2,11 @@
 
 ## 未发版（2026-12-25）
 
+### 市场入口文案关键词优化（2026-12-26）
+
+- `README.md` 首段、`package.json` description 与 `CHANGELOG.md` 同步为老板确认的搜索优化文案：中文以“大总管（管家）——把 DSH 变成贾维斯式自主代理”开头，DSH 不再写全称；补入多 agent（智能体）、调度、派活、续接、跟进、验收、任务看板、项目进度、任务档案等真实功能词；英文以 DSH Butler 指称（不使用拼音/中文名），并补 multi-agent、task board、project timeline、task dossiers、follow up 等词。
+- 依据：实时市场索引中“大总管”命中 0 条、“管家”29 条不含本插件（原文缺这些词）；老板确认改动并要求英文名不用拼音。仅改描述/文档，不改功能代码、不改市场分类/url/name、不 bump 版本（npm 0.2.0 已发布，元数据不可变，新描述随未来版本生效）。市场条目同步通过 awesome-dsh-plugin 更新 PR 提交。
+
 ### npm 发布元数据（2026-12-26）
 
 - `package.json` 补齐 npm 发布/市场关联所需元数据：`repository` 指向 `https://github.com/tanson515/dsh-dazongguan`，补 `homepage`、`bugs`、`publishConfig.registry=https://registry.npmjs.org/`；`description` 同步为老板确认的“贾维斯式自主代理 / 统一管理 agent 与任务”定位；版本仍为首次发布的 `0.2.0`。
