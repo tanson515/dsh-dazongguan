@@ -112,7 +112,7 @@ ok('N10 plain-language guide: conclusion/impact/action, examples, self-check, fi
   assert.equal(dispatchBoardCopy({ agent: 'opencode', message: '帮我修复报价机器人报错' }).title, '帮我修复报价机器人报错')
 })
 
-ok('N43 tool help: full original usage stays available on demand; schema keeps only short descriptions', () => {
+ok('lossless token tool help: full original usage stays available on demand; schema keeps only short descriptions', () => {
   assert.equal(TOOL_HELP_NAMES.length, 17, 'all original tools retain a help entry')
   assert.equal(resolveToolHelpTopic('dispatch'), TOOL_HELP.dazongguan_dispatch)
   assert.equal(resolveToolHelpTopic('dazongguan_task'), TOOL_HELP.dazongguan_task)

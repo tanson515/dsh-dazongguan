@@ -745,6 +745,7 @@ await ok('owner agent pre-step always injects plain-language rules into direct c
   assert.ok(guide.includes('【说人话 · 必须遵守】') && guide.includes('写进界面的字也必须遵守') && guide.includes('发送前自检'))
   assert.ok(guide.includes('汇报规范 · 必须遵守（表格版式 + 白话内容）'), 'persistent guide carries the fixed report template')
   assert.ok(guide.includes('| 任务 | 负责 | 现状 | 要你定 | 时间节点 | 变化 |'), 'persistent guide carries the status tables template')
+  assert.ok(guide.includes('纯闲聊、简单确认不要套用本模板') && guide.includes('没有任务快照时不要凭空编表'), 'persistent report template is scoped to formal reports so direct chats are not forced into tables')
   const other = await handler({ agent: { session: { id: 'other-session' } } }, async () => ({ kind: 'allow', messages: [] }))
   assert.ok(!other.messages.some((m) => m.source?.kind === 'dazongguan-habits'), 'other agents sessions not injected')
 })
