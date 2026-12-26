@@ -1,5 +1,9 @@
 # 大总管 · dsh-dazongguan
 
+**简体中文** | [English](README.en.md)
+
+> **DSH Butler** turns DSH into a Jarvis-style autonomous agent that manages agents and their tasks for you. [Read the English README →](README.en.md)
+
 **大总管（管家）——把 DSH 变成贾维斯式自主代理。** 它统一管理、调度本机的 DSH、opencode、Hermes 等多 agent（智能体），了解你的工作习惯、兴趣和每个 agent 的分工；按分工自动巡检、主动派活、续接、跟进并验收任务，用任务看板、项目进度与任务档案随时掌握进展；还能按你的做事风格和主动程度推荐新工作，乃至自主开展。它负责统一管理、组织、调度、跟进和核实，具体执行仍交给各个 agent。
 
 ## 它做什么
@@ -89,11 +93,12 @@ npm test            # 当前 13 套：smoke / task-runtime / nightly / session-r
 
 ## 文档
 
-- 公开说明：本 README、[docs/DETAIL.md](docs/DETAIL.md)、[CHANGELOG.md](CHANGELOG.md)
+- 公开说明：[中文 README](README.md)、[English README](README.en.md)、[docs/DETAIL.md](docs/DETAIL.md)、[CHANGELOG.md](CHANGELOG.md)
 - 内部需求与实现记录：`D:\DSH Workspace\dsh-dazongguan-internal\`（PRD、需求确认、实现计划；不随包发布）
 
 ## 变更记录
 
+- 2026-12-26（GitHub 中英双语 README）：新增完整英文说明 [README.en.md](README.en.md)（功能总览、派活规则、agent-mesh 前置、备份还原、安装、开发、面板、文档）；本 README 顶部加中英文语言切换与英文简短介绍，文档列表加入英文版。依据：老板要求「github上需要写中英文双版面的说明」。只改文档，不改功能代码/数据。
 - 2026-12-24：文档对齐 v4 现状——删除已下线的邮件/RSS/社交/自定义 watch 描述与依赖；补充了解你增量、任务档案、项目进度表、`paused` 暂停态、新结果必报、停滞提醒、派活续接优先与任务归口、工作区归属；测试改为当前 9 套。依据：v3 瘦身与 v4 档案/本轮审计修复后实际代码。
 - 2026-12-24（晚）：面板根容器改为最大 72vh + 纵向滚动条，内容多（用户习惯/台账）可上下滚动；用户习惯提炼收紧为长期偏好/分工/流程/身份，禁止任务状态/进展类陈述并有代码过滤器兜底；现有习惯清理为 18 条长期项（退役 4 条任务状态/项目进展）。依据：老板反馈「内容太多没有上下滑动条」「第一条是任务状态不是习惯」。
 - 2026-12-24（二轮审计 N35）：修复归并兜底可能产出重复 id（保留旧项登记 id、不相交分组不得复用旧 id/标题、最终按组哈希重分配）；用户习惯过滤改先去否定/条件用法再判任务状态（不误伤「不重做已完成」「等 agent 已完成初稿」）；损坏 JSON 备份按内容哈希只留一份；旧会话轮换也补投积压事件，失败 10 分钟冷却（含 tick 不再每 30s 重试）；新一轮结果每消息最多 5 条、溢出留 pending 下一轮；paused+done 不再双份；newSessionCwd 指向未注册但存在的目录会自动建工作区；空 resultsSeen 当首轮基线；彻底清理邮件/RSS/社交遗留代码、旧设置字段与旧类别标签。依据：二轮全面审计报告，测试改为 smoke 7 项 + engine 10 项 + insight 16 项。
