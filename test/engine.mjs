@@ -818,6 +818,36 @@ await ok('lossless token fallback: non-owner trigger session still gets the full
   }
 })
 
+await ok('owner guidance uses a single DSH systemPrompt section (no per-step user/message accumulation)', async () => {
+  const prevSettings = store.loadSettings()
+  let sectionDef = null
+  let handler = null
+  const sp = { section(def) { sectionDef = def; return () => {} } }
+  const pCtx = {
+    get(name) { return ctx.get(name) },
+    inject(names, fn) { if (names.includes('systemPrompt')) fn({ systemPrompt: sp, effect(install) { return install() } }) },
+    on(name, fn) { if (name === 'agent/pre-step') handler = fn },
+  }
+  createEngine({ ctx: pCtx, store })
+  assert.ok(sectionDef, 'systemPrompt section registered')
+  assert.equal(sectionDef.name, 'dazongguan:owner-guidance')
+  assert.equal(sectionDef.order, 9500)
+  assert.equal(sectionDef.interpolate, false, 'habit text must be inserted literally, never parsed as prompt variables')
+  try {
+    store.saveSettings({ ...prevSettings, onboardingDone: true, onboardingStage: 'ready', channels: { ...prevSettings.channels, sessionId: 'session-tone-owner' } })
+    const guide = sectionDef.text({ session: { id: 'session-tone-owner' } })
+    assert.ok(guide.includes('【说人话 · 必须遵守】') && guide.includes('汇报规范 · 必须遵守（表格版式 + 白话内容）'))
+    assert.ok(guide.includes('纯闲聊、简单确认不要套用本模板'), 'section carries the report scope guard')
+    assert.equal(sectionDef.text({ session: { id: 'other-session' } }), '', 'non-owner agent gets no section text')
+    assert.equal(sectionDef.text({}), '', 'missing session gets no section text')
+    const out = await handler({ agent: { session: { id: 'session-tone-owner' } } }, async () => ({ kind: 'allow', messages: [] }))
+    assert.ok(Array.isArray(out.messages))
+    assert.ok(!out.messages.some((m) => m.source?.kind === 'dazongguan-habits'), 'no per-step user/message injection when system prompt section is active')
+  } finally {
+    store.saveSettings(prevSettings)
+  }
+})
+
 await ok('N11 learning stage: intro + fixed progress reply short-circuit model, wrong session passes through, report unlocks', async () => {
   const prevSettings = store.loadSettings()
   const prevState = store.loadState()
