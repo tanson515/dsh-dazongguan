@@ -8,6 +8,7 @@
 - 按需工具帮助：新增第 18 个工具 `dazongguan_help topic=<工具>` 与 `lib/tool-help.js`（原 17 个工具完整说明原文）；11 个长工具说明精简为要点 + help 指针，工具 JSON 参数 schema 12,875→11,687 字；工具名称、参数、枚举与原执行逻辑保持不变。
 - 文档：新增完整英文 README（`README.en.md`）并与中文 `README.md` 顶部互相语言切换；`package.json` files 加入英文 README；GitHub 仓库 About/Release 同步双语。
 - 验证：`npm test` 13 套全绿（engine 54、smoke 12、insight 22、watch 12、session-rollover 6、nightly 5、task-runtime 9、session-flow 5、backup 9 等）；`git diff --check`、`node --check` 通过；真实热重载审计 `owner_guidance_section_active` 无 error。
+- 发布结果（2026-12-26）：官方 npm `dsh-dazongguan@0.2.1` 已上线，`dist-tags.latest=0.2.1`，tarball 334,250 bytes / 36 files，SHA1 `0165cc4c768ce02c9575d4060dbf8f7e7f3691c5`、integrity `sha512-k1Q8p+uEHh0dS/2X96uR2ZAE8W5T6rh9NVJd6Q2sSNaWUY6if4jZqMkAgBZYYXKwzFGB8x8HB433mMf7Fl8SUw==` 与从 `d212ecc` 干净打包完全一致，下载 HTTP 200 复核 SHA1/SHA512 一致，stage 队列为空。GitHub `v0.2.1` 标签指向 `d212ecc`，Release id `498273744` 正式发布（双语正文）。插件市场 PR #26763 已更新为 v0.2.1 说明并评论发布证据（https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/26763#issuecomment-8091438912）；条目无 version 字段、市场自动映射 npm，PR 仍 open/mergeable clean/check 与 Submission gate 均 success，等待维护者合并。
 
 ## 未发版（2026-12-25）
 

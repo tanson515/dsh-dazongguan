@@ -2,6 +2,8 @@
 
 [简体中文](README.md) | **English**
 
+> Latest release: **v0.2.1** (2026-12-26) · [GitHub Release](https://github.com/tanson515/dsh-dazongguan/releases/tag/v0.2.1) · [npm dsh-dazongguan@0.2.1](https://www.npmjs.com/package/dsh-dazongguan/v/0.2.1)
+
 **DSH Butler turns DSH into a Jarvis-style autonomous agent.** It brings your local DSH, opencode, Hermes and other agents under one roof: it learns how you work, what you care about and who is responsible for what; patrols progress on schedule; dispatches work, resumes existing sessions and follows up; keeps a task board, project timeline and task dossiers up to date; and can recommend or even start useful new work according to your preferred level of initiative. DSH Butler owns coordination, organization, follow-up and verification — the actual work is still done by the individual agents.
 
 ## What it does
@@ -96,6 +98,7 @@ Plugin manager → DSH Butler:
 
 ## Change log
 
+- **2026-12-26 — v0.2.1 release**: bumped to 0.2.1; includes Antigravity (CLI/desktop) dispatch targets with bundled `@tanson515/agent-mesh@^0.2.2`, the root fix for lossless token savings (owner guidance now lives in one dynamic DSH systemPrompt section, with legacy pre-step fallback only; owner messages deduplicated and unchanged done items omitted from snapshots), on-demand tool help (`dazongguan_help`), and the bilingual README. Published GitHub tag/Release `v0.2.1` and npm `dsh-dazongguan@0.2.1` (latest; tarball shasum `0165cc4c768ce02c9575d4060dbf8f7e7f3691c5`, downloaded and verified). Marketplace PR #26763 now carries v0.2.1 wording and a release comment (entry has no version field and maps npm automatically; PR remains open with both checks green, awaiting maintainer merge).
 - **2026-12-26 — Bilingual GitHub README**: on the owner's request that GitHub carry both Chinese and English layouts, added this English README covering all public capabilities, delegation rules, agent-mesh prerequisites, backup/restore, installation, development, panel and docs; `README.md` now has a language switcher and links here. This is a documentation-only change.
 - **2026-12-26 — Lossless token optimization + root-cause fix**: owner-ready messages no longer repeat the owner's persistent guidance; snapshots omit unchanged done items while keeping all stamps; `REPORT_GUIDE_BODY` was moved into a single DSH `systemPrompt` section, `dazongguan:owner-guidance` (written once / updated only on change). A later audit found the old `agent/pre-step` injection appended one user message on *every* model step; switching to `systemPrompt.section` stops that repeated growth. On-demand tool help (`dazongguan_help`) keeps full tool instructions out of every tool schema (JSON parameters 12,875 → 11,687 chars). Added `owner_guidance_section_active/error` audits and engine tests; all 13 suites pass (engine 54).
 - For the complete chronological history (in Chinese, with evidence and test counts), see [CHANGELOG.md](CHANGELOG.md) and the change-log section of [README.md](README.md).

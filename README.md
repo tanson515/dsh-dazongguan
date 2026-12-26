@@ -2,6 +2,8 @@
 
 **简体中文** | [English](README.en.md)
 
+> 最新发布：**v0.2.1**（2026-12-26）· [GitHub Release](https://github.com/tanson515/dsh-dazongguan/releases/tag/v0.2.1) · [npm dsh-dazongguan@0.2.1](https://www.npmjs.com/package/dsh-dazongguan/v/0.2.1)
+
 > **DSH Butler** turns DSH into a Jarvis-style autonomous agent that manages agents and their tasks for you. [Read the English README →](README.en.md)
 
 **大总管（管家）——把 DSH 变成贾维斯式自主代理。** 它统一管理、调度本机的 DSH、opencode、Hermes 等多 agent（智能体），了解你的工作习惯、兴趣和每个 agent 的分工；按分工自动巡检、主动派活、续接、跟进并验收任务，用任务看板、项目进度与任务档案随时掌握进展；还能按你的做事风格和主动程度推荐新工作，乃至自主开展。它负责统一管理、组织、调度、跟进和核实，具体执行仍交给各个 agent。
@@ -98,6 +100,7 @@ npm test            # 当前 13 套：smoke / task-runtime / nightly / session-r
 
 ## 变更记录
 
+- 2026-12-26（v0.2.1 发布）：版本升至 0.2.1；纳入 Antigravity（CLI/桌面）派活目标与随包 `@tanson515/agent-mesh@^0.2.2`、无损省 token 根因修复（owner 常驻规则改 DSH systemPrompt 单份动态 section，旧 pre-step 仅兼容回退；owner 消息去重与旧完成不进快照）、按需工具帮助 `dazongguan_help`、中英双语 README。已发布 GitHub `v0.2.1` tag/Release、官方 npm `dsh-dazongguan@0.2.1`（latest；tarball shasum `0165cc4c768ce02c9575d4060dbf8f7e7f3691c5`，下载校验一致）；插件市场 PR #26763 已更新为 v0.2.1 说明并留发布评论（条目无 version 字段、自动映射 npm；PR 仍 open/双检查绿，待维护者合并）。
 - 2026-12-26（GitHub 中英双语 README）：新增完整英文说明 [README.en.md](README.en.md)（功能总览、派活规则、agent-mesh 前置、备份还原、安装、开发、面板、文档）；本 README 顶部加中英文语言切换与英文简短介绍，文档列表加入英文版。依据：老板要求「github上需要写中英文双版面的说明」。只改文档，不改功能代码/数据。
 - 2026-12-24：文档对齐 v4 现状——删除已下线的邮件/RSS/社交/自定义 watch 描述与依赖；补充了解你增量、任务档案、项目进度表、`paused` 暂停态、新结果必报、停滞提醒、派活续接优先与任务归口、工作区归属；测试改为当前 9 套。依据：v3 瘦身与 v4 档案/本轮审计修复后实际代码。
 - 2026-12-24（晚）：面板根容器改为最大 72vh + 纵向滚动条，内容多（用户习惯/台账）可上下滚动；用户习惯提炼收紧为长期偏好/分工/流程/身份，禁止任务状态/进展类陈述并有代码过滤器兜底；现有习惯清理为 18 条长期项（退役 4 条任务状态/项目进展）。依据：老板反馈「内容太多没有上下滑动条」「第一条是任务状态不是习惯」。
