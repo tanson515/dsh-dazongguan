@@ -14,6 +14,7 @@ import { buildTaskUpdate, buildDispatchLink } from './lib/resume.js'
 import { sanitizeProbe, probeLabel, receiptWorkItem, listOpenWorkItems, reconcileRuntimeWorkItems } from './lib/task-runtime.js'
 import { finishNightlyReconcile, markNightlyReview, clearNightlyReview, requestNightlyReconcile, decideMissingCandidate, pendingMissingReviews, matchesNightlyRun } from './lib/nightly-reconcile.js'
 import { requestOwnerSessionRollover, ownerRolloverStatusLabel, ownerActivationLabel, getOwnerRotation, getOwnerActivation, getOwnerLastRotation, ownerLifecycleIssueText } from './lib/owner-lifecycle-state.js'
+import { resolveToolHelpTopic, toolHelpTopicNames } from './lib/tool-help.js'
 
 export const name = 'dazongguan'
 
@@ -204,7 +205,7 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_backup',
-      description: '查看或立即执行大总管「Agent 数据备份」。备份开关默认关闭，需在设置页打开；打开后首次自动全量、之后每天定时增量，旧备份永不自动删除。action=status 看开关/上次结果/占用/下次时间；action=list 列最近备份时间点；action=run 立即做一次（首次全量、之后增量；开关没开时不会执行）。备份包含凭证，目录只允许当前用户访问；一键还原会结束并重启 DSH，只能由老板在设置页勾选类别并确认，不要用本工具触发。',
+      description: "查看/执行「Agent 数据备份」：action=status|list|run（开关在设置页；首次全量，之后每日增量，旧备份永不自动删）。备份含凭证、目录仅当前用户可访问；一键还原会重启 DSH，只能由老板在设置页勾选确认，不要用本工具触发。详见 dazongguan_help topic=backup。",
       parameters: { type: 'object', properties: { action: { type: 'string', enum: ['status', 'list', 'run'], description: 'status=状态，list=备份时间点，run=立即备份' } }, required: ['action'], additionalProperties: false },
       output: textOut, timeoutMs: 10000, isConcurrencySafe: () => false,
       async execute(args = {}) {
@@ -273,7 +274,7 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_dossier',
-      description: '任务档案（大总管深入调研后的任务理解）：action=get 读档案；write 写/更新档案（origin 初衷 / requirements 需求 / design 设计 / changes 变动 四节必填，另 criteria 完成标准 [{text, check:"auto"|"boss"}]、sources 出处；时间节点：startedAt 开始、due 截止/计划完成、nextAt 下一节点时间、nextNode 下一节点做什么）；list 列出建档情况。洞察发现任务后，先用工具调研（会话原文/文档/git/现状）再 write。档案会直接显示给老板：四节必须说人话，先白话讲清为什么做/做什么/做到哪一步，技术词当场解释，原始日志/路径/代码关键词放出处或明确标出的技术细节。',
+      description: "管理任务档案：action=get|write|list。write 必填 origin 初衷/requirements 需求/design 设计/changes 变动，可带 criteria/sources/时间节点（字段见参数）。先调研证据再写；档案直接显示给老板，四节必须说人话：先白话讲清为什么做/做什么/到哪一步，技术词当场解释，日志/路径/代码词放出处或标为技术细节。详见 dazongguan_help topic=dossier。",
       parameters: { type: 'object', properties: {
         action: { type: 'string', enum: ['get', 'write', 'list'] },
         taskId: { type: 'string' },
@@ -332,7 +333,7 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_task',
-      description: '管理大总管的任务看板（任务总账）：add/list/update/archive/remove。状态 todo/doing/waiting/review/paused/done。paused=已暂停（条件未达/等硬件/等外部结果/老板让冻结）：恢复条件写 resumeWhen；暂停期间不进「在跑/等你决定」、不催、不派活，等条件满足或老板说恢复再改回。每次心跳都要实测暂停任务的恢复条件并用 update 带 resumeCheckNote 记下结果；满足时同时把 status 改 doing，再回原 agent 原会话续跑。能自动检查的暂停条件请写 resumeProbe（白名单：pythonModules/http/tcp/file/manual）+ resumeEveryMinutes，由任务运行时确定性调度；done 任务可用 doneProbe 自动验收。archive=把已完成/不再展示的任务隐藏归档（保留数据）。状态与下一步由大总管/老板维护，洞察不会自动覆盖。title/nextStep/notes 会直接显示给老板，必须说人话：标题说清在做什么；nextStep 说清谁等谁、要不要老板做什么；notes 第一句先给结果/影响，别堆代码名、PID、原始日志或内部任务 id。',
+      description: "管理任务看板：action=add|list|update|archive|remove；状态 todo/doing/waiting/review/paused/done。paused 写 resumeWhen，暂停期不催不派活；心跳实测后用 update 带 resumeCheckNote，满足则改 doing 回原会话续跑；可设 resumeProbe/resumeEveryMinutes、doneProbe 自动处理。title/nextStep/notes 会直接显示给老板，必须说人话；完整字段/规则见 dazongguan_help topic=task。",
       parameters: { type: 'object', properties: { action: { type: 'string', enum: ['add', 'list', 'update', 'archive', 'remove'] }, id: { type: 'string' }, title: { type: 'string' }, status: { type: 'string', enum: ['todo', 'doing', 'waiting', 'review', 'paused', 'done'] }, nextStep: { type: 'string' }, due: { type: 'string', description: '截止/计划完成时间' }, nextAt: { type: 'string', description: '下一节点时间' }, nextNode: { type: 'string', description: '下一节点做什么' }, startedAt: { type: 'string', description: '开始时间' }, resumeWhen: { type: 'string', description: '暂停时的恢复条件（如：等朋友复测结果 / 等摄像头到货 / 等老板指示）' }, resumeCheckNote: { type: 'string', description: '心跳复查暂停任务后的实测事实（说人话，≤200字）：满足写已核实并恢复；未满足写还缺什么/等谁。update 传了会自动记复查时间；paused→doing 自动记恢复时间' }, resumeProbe: { type: 'object', description: '结构化恢复探针（可选）。{kind:"pythonModules",modules:[...]} 检查 Python 模块可导入；{kind:"http",url:"http://127.0.0.1:..."} 只允许本机；{kind:"tcp",host:"127.0.0.1",port:1234}；{kind:"file",path:"D:/..."}；{kind:"manual",question:"..."} 到点生成人工核查工作单。设 resumeEveryMinutes 周期（默认60）。运行时会自动判 met→doing，不靠模型猜；null 清除' }, resumeEveryMinutes: { type: 'number', description: '结构化探针检查周期（分钟，5–10080，默认60）' }, resumeNextStep: { type: 'string', description: '探针命中恢复为 doing 后写入的下一步（说清谁做什么）' }, doneProbe: { type: 'object', description: '结构化完成验收探针（可选，机器可判：pythonModules/http/tcp/file，不接受 manual；人工验收请用 status=review）。任务标 done 后运行时自动验收；不通过自动重开 doing 并派回原会话修复；null 清除' }, agent: { type: 'string' }, notes: { type: 'string' } }, required: ['action'], additionalProperties: false },
       output: textOut, timeoutMs: 5000, isConcurrencySafe: () => false,
       async execute(args = {}) {
@@ -430,7 +431,7 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_work',
-      description: '任务运行时工作单（N15）：list 看待处理工作单；receipt 回执结果。收到【任务运行时工作单】后，每张必须实际处理并调用 action=receipt（id、outcome=done|blocked、summary 白话写清做了什么/卡在哪）；不回执会一直挂着并被重新催办。',
+      description: "任务运行时工作单：action=list 看待处理工作单；收到【任务运行时工作单】后每张必须实际处理并 action=receipt（id、outcome=done|blocked、summary 白话说清做了什么/卡在哪）。不回执会一直挂着并被重新催办。",
       parameters: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'receipt'] }, id: { type: 'string', description: '工作单 id（list 或 E2 prompt 可见）' }, outcome: { type: 'string', enum: ['done', 'blocked'], description: 'done=已处理并交出结果；blocked=确实做不了/被阻塞' }, summary: { type: 'string', description: '回执事实（说人话，≤300字）：做了什么/谁在推进，或卡在哪、下一步等谁' } }, required: ['action'], additionalProperties: false },
       output: textOut, timeoutMs: 5000, isConcurrencySafe: () => false,
       async execute(args = {}) {
@@ -449,7 +450,7 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_reconcile',
-      description: '每晚 03:00 任务状态盘点专用：status 看当前盘点；trigger 在老板要求时立即发起一轮（下一调度节拍投递，不受03点窗口限制）；mark_review 把证据冲突/无法核实的一项标为「待老板核对」（不改任务状态）；clear_review 核实无问题后清标记；missing_added / missing_ignore / missing_review 处理「台账/档案有登记但看板无对应任务」的漏项候选（已补回任务留痕、确实无需补、留待老板核对）；finish 结束盘点并解除自动动作与备份冻结。收到【每晚状态盘点】后，全部任务和漏项核对完必须调用 action=finish runId=<本轮id> summary，否则盘点会冻结到15分钟超时。除 status/trigger 及盘后补记 missing_added 外，写动作必须带提示里的本轮 runId，防超时旧轮误操作新一轮。',
+      description: "每晚任务盘点：action=status|trigger|mark_review|clear_review|missing_added|missing_ignore|missing_review|finish。收到【每晚状态盘点】后核对完全部任务和漏项必须 finish（runId=<本轮id>、summary），否则冻结到超时；除 status/trigger 和盘后补记 missing_added，写动作必须带本轮 runId。详见 dazongguan_help topic=reconcile。",
       parameters: { type: 'object', properties: { action: { type: 'string', enum: ['status', 'trigger', 'mark_review', 'clear_review', 'missing_added', 'missing_ignore', 'missing_review', 'finish'] }, runId: { type: 'string', description: '本轮盘点提示中的 runId（mark_review/clear_review/missing_*/finish 必需；盘后补记 missing_added 可免）' }, taskId: { type: 'string', description: 'mark_review / clear_review 的任务 id；missing_added 必填刚补回的任务 id（需未归档且存在）' }, candidateId: { type: 'string', description: 'missing_added / missing_ignore / missing_review 的漏项候选 candidateId' }, note: { type: 'string', description: '待核对原因/忽略依据/补回证据/核实说明（说人话，≤300字）' }, summary: { type: 'string', description: 'finish 时必填：共核对几条、纠正几条、待核对几条、漏项候选怎么处理、其余无变化' } }, required: ['action'], additionalProperties: false },
       output: textOut, timeoutMs: 5000, isConcurrencySafe: () => false,
       async execute(args = {}) {
@@ -506,7 +507,7 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_session',
-      description: '同一个大总管换一个干净的工作会话（不是换人、不是继任）：旧会话太长/上下文压力大，或老板说「换一个新会话」时，用 action=rotate 请求。系统会在当前这轮回复结束、旧会话空闲后，新建另一个名为「大总管」的会话，让它按需读任务看板/了解我/档案等持久配置，并把旧聊天里没落盘的口头小事提炼成待核实线索带入，切换后立即做一次巡检；旧会话归档留查。action=status 看当前切换请求/上次结果。',
+      description: "同一个大总管换一个干净的工作会话（不是换人）：action=rotate 请求（当前轮结束后新建并带入口头线索，切换后立刻巡检，旧会话归档）；action=status 看当前切换/上次结果。旧会话太长/上下文压力大或老板说换会话时用。详见 dazongguan_help topic=session。",
       parameters: { type: 'object', properties: { action: { type: 'string', enum: ['status', 'rotate'] }, reason: { type: 'string', description: '可选：为什么需要换会话（默认由老板要求）' } }, required: ['action'], additionalProperties: false },
       output: textOut, timeoutMs: 5000, isConcurrencySafe: () => false,
       async execute(args = {}) {
@@ -533,7 +534,7 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_insight',
-      description: '查看/修改「了解你」工作台账：list 列出工作项（状态/摘要/下一步），setStatus 改工作项状态（continue=需要继续推进 / waiting=等待中 / done=已完成），并同步任务看板。',
+      description: "查看/修改「了解你」工作台账：list 列出工作项（状态/摘要/下一步）；setStatus 改工作项状态（continue=继续推进 / waiting=等待中 / done=已完成）并同步任务看板。",
       parameters: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'setStatus'] }, id: { type: 'string', description: '工作项 id（list 里可见）' }, status: { type: 'string', enum: ['continue', 'waiting', 'done'] } }, required: ['action'], additionalProperties: false },
       output: textOut, timeoutMs: 5000, isConcurrencySafe: () => false,
       async execute(args = {}) {
@@ -566,7 +567,7 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_dispatch',
-      description: '把任务派给其他 agent（agent-mesh 任务总线），或让它继续之前的对话：action=send 发给 opencode / hermes / dsh / antigravity（Antigravity CLI）/ antigravity-desktop（Antigravity 桌面版，需先启用 agent-mesh bridge sidecar，像用户本人一样发消息并读回复）（跨机写 d70/opencode；不带 session=新建会话，带 session=续接之前的对话）；sessions 列出该 agent 最近的会话（opencode、antigravity-desktop 支持；dsh/hermes 用 action=agents 的「任务归口」拿原会话候选 id）；status 查任务进度/结果；agents 看各 agent/子角色分工、当前忙闲与派活规则（派活前先查它）；tasks 看最近任务。大总管随包依赖 @tanson515/agent-mesh（0.2.2+ 才有 Antigravity 适配器），未单独启用它时会自动加载来派活；网关仍不可用会返回检查/安装提示，不要当成派活成功。续接优先：同一条任务/项目先回原负责 agent 的原会话（action=sessions 拿 session id → send 带 session），不得因开发类改派其他 agent；原会话过长才在原 agent 新建会话并附任务总结/目录/已有文档。老板的活该由别的 agent 做时用它，不要自己硬做。派活会在任务页自动建一条记录：send 时必须带 taskTitle（说人话，≤30字，写清让谁做什么）和 taskSummary（一两句大白话说明要做什么/做到哪一步）；message 是给执行 agent 的技术说明，不要把原始长指令、代码/路径/内部编号直接抄进 taskTitle/taskSummary，否则界面会看不懂。缺省时系统会用简短白话兜底，不把指令原文铺到看板。',
+      description: "派活/续接给其他 agent（agent-mesh）：action=send（agent=opencode/hermes/dsh/antigravity/antigravity-desktop/d70/opencode；不带 session 新建，带 session 续接；d70 跨机）；另有 sessions/status/agents/tasks。续接优先：同一任务先回原负责 agent 原会话，原会话过长才在原 agent 新建并附总结/目录/文档，不得改派。send 必须带 taskTitle（≤30字说人话）和 taskSummary（一两句白话），message 只给执行 agent 技术说明，别把原文铺到看板；完整目标/规则见 dazongguan_help topic=dispatch。未启用 mesh 会自动加载；网关不可用不算派活成功。",
       parameters: { type: 'object', properties: { action: { type: 'string', enum: ['send', 'status', 'agents', 'tasks', 'sessions'] }, agent: { type: 'string', description: '目标 agent：opencode / hermes / dsh / antigravity / antigravity-desktop / d70/opencode' }, message: { type: 'string', description: '任务说明（含目录/文件/目标/验收）' }, taskTitle: { type: 'string', description: '要显示在任务页的标题（必须说人话：≤30字，写清做什么，不堆技术指令/代码/编号）' }, taskSummary: { type: 'string', description: '要显示在任务页的备注（一两句大白话：做什么/当前到哪一步/要不要老板做什么）' }, session: { type: 'string' }, cwd: { type: 'string' }, wait: { type: 'boolean', description: 'true = 等这一轮跑完再返回结果（长任务别用）' }, taskId: { type: 'string' }, existingTaskId: { type: 'string', description: '续接/恢复已有看板任务时传该任务 id：不新建派活卡片，把 mesh 任务关联回原任务并保持 doing，结果自动跟踪' } }, required: ['action'], additionalProperties: false },
       output: textOut, timeoutMs: 60000, isConcurrencySafe: () => false,
       async execute(args = {}) {
@@ -646,7 +647,7 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_watch',
-      description: '管理「关注」清单（看外部世界：看什么话题、去哪里看、什么情况值得说、多久看一次）。action=list 查看；add/update 新增/修改（topic 关注什么必填；sources 去哪里看；condition 什么情况值得说；frequency hourly/daily/weekly；at HH:MM；weekday 1=周一…7=周日；agent 建议谁去看（只提示大总管，不自动派活；可空=大总管自己）；enabled）；remove 删除；record 是大总管到点查看后回写结果（id、taskId、summary 看到了什么、worthTelling 是否值得告诉老板、worthDoing 是否可能值得做、relatedTaskIds）。老板说「帮我盯着/关注 XX」「别盯 XX 了」「把 XX 改成每天看」时用 add/update/remove。topic/sources/condition/summary 会直接显示在老板的关注页和回复里，必须说人话：用日常话写清看什么、什么情况才值得说、看到了什么/对老板有什么用，别堆内部行话或网页原文。',
+      description: "管理「关注」清单：action=list|add|update|remove|record（record 回写 id、taskId、summary、worthTelling、worthDoing、relatedTaskIds）。add/update 字段：topic(必填)、sources、condition、frequency hourly/daily/weekly、at HH:MM、weekday 1-7、agent(可空)、enabled；老板说帮我盯/别盯/改成每天时用 add/update/remove。topic/sources/condition/summary 会直接显示在老板的关注页和回复里，必须说人话。完整字段/规则见 dazongguan_help topic=watch。",
       parameters: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'add', 'update', 'remove', 'record'] }, id: { type: 'string' }, topic: { type: 'string', description: '关注什么话题（用老板一眼看懂的大白话写，≤40 字）' }, sources: { type: 'string', description: '去哪里看：网站/站点/搜索词/账号/仓库等' }, condition: { type: 'string', description: '什么情况下值得告诉老板（用大白话写，例如「16GB 内存低于 600 元才说」）' }, frequency: { type: 'string', enum: ['hourly', 'daily', 'weekly'] }, at: { type: 'string', description: 'HH:MM，daily/weekly 用，默认 09:00' }, weekday: { type: 'number', description: 'weekly 用：1=周一 … 7=周日' }, agent: { type: 'string', description: '指定谁去看，留空=大总管自己' }, enabled: { type: 'boolean' }, taskId: { type: 'string', description: 'record 时：查看任务 id' }, summary: { type: 'string', description: 'record 时：用大白话写这次看到了什么、对老板有什么用（一两句）或失败原因' }, worthTelling: { type: 'boolean' }, worthDoing: { type: 'boolean' }, failed: { type: 'boolean', description: 'record 时：查不了/被登录挡住/打不开=true（不要编内容）' }, relatedTaskIds: { type: 'array', items: { type: 'string' } } }, required: ['action'], additionalProperties: false },
       output: textOut, timeoutMs: 8000, isConcurrencySafe: () => false,
       async execute(args = {}) {
@@ -690,7 +691,7 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_suggestions',
-      description: '管理插件主动筛出的「值得做」建议：发现合格候选就立即发到大总管会话，**不限每天条数**；提示方式按设置 discovery.mode 三档（默认先提一嘴=不调研不动手；主动调研=先只读查清再汇报；主动做=无需等老板确认直接推进，但付款/发帖/对外发消息/删除/改生产等外部副作用仍先问老板）。action=list 看最近建议；respond 传老板的决定：{id, decision:"accept"|"reject", note?}；resume 是老板说「继续找值得做的事」时提前恢复被连续拒绝暂停 7 天的建议。只有老板明确说做/不做时才 accept/reject（主动做模式已自动 accept 的除外）；accept 会把建议关联到原任务或转成正式任务。不要替老板决定。非主动调研/主动做模式下，老板同意前绝不先调研、派活或动手（调研要花 token）。',
+      description: "管理「值得做」建议：合格候选立即通知、不限每天条数；discovery.mode 决定 ask=先提一嘴（不调研不动手）、research=先只读查清再汇报、do=直接推进但外部副作用先问老板。action=list|respond|resume；respond={id,decision:accept|reject,note?} 仅老板明确表态才调用，不要替他决定；resume 恢复被连续拒绝暂停 7 天的发现；accept 关联原任务或建正式任务。详见 dazongguan_help topic=suggestions。",
       parameters: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'respond', 'resume'] }, id: { type: 'string' }, decision: { type: 'string', enum: ['accept', 'reject'] }, note: { type: 'string' } }, required: ['action'], additionalProperties: false },
       output: textOut, timeoutMs: 5000, isConcurrencySafe: () => false,
       async execute(args = {}) {
@@ -729,7 +730,7 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_prefs',
-      description: '读取或修改大总管设置：LLM 预算、投递会话、分析范围、事件确认级别与「值得做」频率/方式。老板说「以后发现值得做先自己调研/直接去做/还是先问我」时用 discoveryMode 改：ask=先提一嘴（默认，不调研不动手）、research=主动调研（只读查清再汇报）、do=主动做（直接推进，外部副作用仍先问）。注意：触发频率不在这里，去触发规则页按规则改。',
+      description: "读取/修改大总管设置：LLM 预算、投递会话、分析范围、事件确认级别与「值得做」频率/方式。老板说以后发现值得做先自己调研/直接做/先问我时用 discoveryMode（ask/research/do）；触发频率去触发规则页改。",
       parameters: { type: 'object', properties: { analysisRange: { type: 'string', enum: ['all', '7d', '14d', '30d'] }, llmBudget: { type: 'number' }, sessionId: { type: 'string' }, levels: { type: 'object' }, enabled: { type: 'boolean' }, discoveryEnabled: { type: 'boolean', description: '是否主动找「值得做」的事（默认开）' }, discoveryHours: { type: 'number', description: '多久找一次值得做的事（小时，默认 24）' }, discoveryMode: { type: 'string', enum: ['ask', 'research', 'do'], description: '发现后怎么做：ask=先提一嘴（默认，不调研不动手）；research=主动调研（只读查清再汇报）；do=主动做（无需先等老板同意，直接调研/推进；外部副作用仍先问）' } }, additionalProperties: false },
       output: textOut, timeoutMs: 5000, isConcurrencySafe: () => false,
       async execute(args = {}) {
@@ -741,6 +742,18 @@ export function apply(ctx, config = {}) {
         if (args.discoveryEnabled !== undefined || args.discoveryHours !== undefined || args.discoveryMode !== undefined) patch.discovery = { ...(patch.discovery || {}), ...(args.discoveryEnabled !== undefined ? { enabled: !!args.discoveryEnabled } : {}), ...(args.discoveryHours !== undefined ? { hours: Number(args.discoveryHours) || 24 } : {}), ...(args.discoveryMode !== undefined ? { mode: ['ask', 'research', 'do'].includes(args.discoveryMode) ? args.discoveryMode : 'ask' } : {}) }
         const s = Object.keys(patch).length ? store.saveSettings(patch) : store.loadSettings()
         return { text: `当前设置：开启=${s.enabled}；分析范围 ${s.analysisRange}；LLM 预算 ${s.llm.dailyBudget || '无限'}；事件确认级别 ${JSON.stringify(s.levels)}；投递会话 ${s.channels.sessionId || '未设置'}；找「值得做」：${s.discovery.enabled ? `每 ${s.discovery.hours} 小时` : '关闭'}，方式：${s.discovery.mode === 'research' ? '主动调研（先只读查清再汇报）' : s.discovery.mode === 'do' ? '主动做（直接推进；外部副作用仍先问）' : '先提一嘴（默认，不调研不动手）'}。` }
+      },
+    },
+    {
+      name: 'dazongguan_help',
+      description: '按需查看大总管各工具的完整用法原文（长说明已移出每轮 schema）。topic 填工具简称，如 dispatch/task/watch/dossier/reconcile/suggestions/session/backup；不传则列出可用主题。',
+      parameters: { type: 'object', properties: { topic: { type: 'string', description: '工具简称或全名；留空列出主题' } }, additionalProperties: false },
+      output: textOut, timeoutMs: 5000, isConcurrencySafe: () => true,
+      async execute(args = {}) {
+        const text = resolveToolHelpTopic(args.topic)
+        if (text) return { text }
+        if (!String(args.topic || '').trim()) return { text: '可查看的完整用法主题：' + toolHelpTopicNames() + '。调用 dazongguan_help topic=<工具简称> 查看。' }
+        return { text: '没有这个帮助主题：' + String(args.topic).slice(0, 60) + '。可选：' + toolHelpTopicNames() }
       },
     },
   ]

@@ -326,8 +326,7 @@ await ok('worth-doing: no daily cap; all evidence candidates notified immediatel
     assert.equal(calls.prompt.length, p0 + 1)
     const txt = calls.prompt[p0].content[0].text
     assert.ok(txt.includes('请先只说给老板听（共 3 条）'))
-    assert.ok(txt.includes('【说人话 · 必须遵守】'), 'suggestion notification carries plain conversation guide')
-    assert.ok(txt.includes('【说人话 · 写进界面的字也必须遵守】'), 'suggestion notification carries plain field guide')
+    assert.ok(!txt.includes('【说人话 · 必须遵守】') && !txt.includes('【说人话 · 写进界面的字也必须遵守】'), 'owner-ready suggestion notification relies on pre-step persistent guide (no duplicate copy)')
     assert.ok(txt.includes('只提一嘴') && txt.includes('不要先去调研'))
     assert.ok(txt.includes('给内存价格任务补一份多平台比价') && txt.includes('给 SSD 采购补一张保修条款对照表'))
     sg = store.loadSuggestions()
@@ -744,8 +743,78 @@ await ok('owner agent pre-step always injects plain-language rules into direct c
   assert.ok(msg, 'plain guide injected even when there are no habit rows')
   const guide = msg.content[0].text
   assert.ok(guide.includes('【说人话 · 必须遵守】') && guide.includes('写进界面的字也必须遵守') && guide.includes('发送前自检'))
+  assert.ok(guide.includes('汇报规范 · 必须遵守（表格版式 + 白话内容）'), 'persistent guide carries the fixed report template')
+  assert.ok(guide.includes('| 任务 | 负责 | 现状 | 要你定 | 时间节点 | 变化 |'), 'persistent guide carries the status tables template')
   const other = await handler({ agent: { session: { id: 'other-session' } } }, async () => ({ kind: 'allow', messages: [] }))
   assert.ok(!other.messages.some((m) => m.source?.kind === 'dazongguan-habits'), 'other agents sessions not injected')
+})
+
+await ok('lossless token: owner-ready E2 omits duplicate guides and unchanged old done rows, but still tracks all done stamps and reports changed/new done', async () => {
+  const prevSettings = store.loadSettings()
+  const prevTasks = store.loadTasks()
+  const prevState = store.loadState()
+  const prevWatches = store.loadWatches()
+  const prevDossiers = store.loadDossiers()
+  const beforePrompts = calls.prompt.length
+  const now = Date.now()
+  const tE2 = { id: 'E2', name: '测试心跳', kind: 'schedule', schedule: { type: 'interval', minutes: 60 }, action: 'A1', level: 'L1', enabled: true, params: {} }
+  try {
+    store.saveSettings({ ...prevSettings, onboardingDone: true, onboardingStage: 'ready', channels: { ...prevSettings.channels, sessionId: 'session-bound', windowsToast: false } })
+    store.saveWatches({ version: 1, seeded: true, items: [] })
+    store.saveState({ ...prevState, lastTaskReport: {}, lastTaskReportAt: 0, stallRemindedAt: now })
+    store.saveTasks([
+      { id: 'task-token-olddone', title: '旧完成省略测试A', status: 'done', source: 'agent', agent: 'dsh', updatedAt: now - 5000 },
+      { id: 'task-token-changeddone', title: '旧完成变化测试B', status: 'done', source: 'agent', agent: 'dsh', resultSummary: '旧结果', updatedAt: now - 4000 },
+    ])
+    await engine.runTrigger(tE2, { manual: true, now })
+    assert.ok(store.loadState().lastTaskReport['task-token-olddone'], 'baseline stamps include done task')
+    store.saveTasks([
+      { id: 'task-token-olddone', title: '旧完成省略测试A', status: 'done', source: 'agent', agent: 'dsh', updatedAt: now - 5000 },
+      { id: 'task-token-changeddone', title: '旧完成变化测试B', status: 'done', source: 'agent', agent: 'dsh', resultSummary: '新结果', updatedAt: now + 1000 },
+      { id: 'task-token-newdone', title: '新完成测试C', status: 'done', source: 'agent', agent: 'dsh', updatedAt: now + 2000 },
+    ])
+    await engine.runTrigger(tE2, { manual: true, now: now + 3000 })
+    assert.ok(calls.prompt.length > beforePrompts, 'second E2 was delivered')
+    const txt = calls.prompt[calls.prompt.length - 1].content[0].text
+    assert.ok(!txt.includes('旧完成省略测试A'), 'unchanged old done row is omitted from snapshot')
+    assert.ok(txt.includes('旧完成变化测试B') && txt.includes('新完成测试C'), 'changed done and newly done rows remain in snapshot')
+    assert.ok(!txt.includes('【说人话 · 必须遵守】') && !txt.includes('写进界面的字也必须遵守'), 'owner-ready E2 omits duplicate plain guides')
+    assert.ok(!txt.includes('汇报规范 · 必须遵守（表格版式 + 白话内容）') && txt.includes('按常驻【汇报规范】'), 'owner-ready E2 relies on persistent report guide')
+    const stamps = store.loadState().lastTaskReport || {}
+    assert.ok(stamps['task-token-olddone'] && stamps['task-token-changeddone'] && stamps['task-token-newdone'], 'all done tasks still tracked for future change detection')
+  } finally {
+    store.saveSettings(prevSettings)
+    store.saveTasks(prevTasks)
+    store.saveState(prevState)
+    store.saveWatches(prevWatches)
+    store.saveDossiers(prevDossiers)
+  }
+})
+
+await ok('lossless token fallback: non-owner trigger session still gets the full guides self-contained', async () => {
+  const prevSettings = store.loadSettings()
+  const prevTasks = store.loadTasks()
+  const prevState = store.loadState()
+  const prevWatches = store.loadWatches()
+  const now = Date.now()
+  const tE2 = { id: 'E2', name: '测试心跳', kind: 'schedule', schedule: { type: 'interval', minutes: 60 }, action: 'A1', level: 'L1', enabled: true, params: {} }
+  try {
+    store.saveSettings({ ...prevSettings, onboardingDone: true, onboardingStage: 'ready', channels: { ...prevSettings.channels, sessionId: 'session-bound', windowsToast: false } })
+    store.saveWatches({ version: 1, seeded: true, items: [] })
+    store.saveState({ ...prevState, lastTaskReport: {}, lastTaskReportAt: 0, stallRemindedAt: now })
+    store.saveTasks([])
+    await engine.runTrigger(tE2, { manual: true, now, sessionIdOverride: 'session-other-trigger' })
+    const hit = calls.prompt.find((p) => p.sessionId === 'session-other-trigger')
+    assert.ok(hit, 'custom trigger session received E2')
+    const txt = hit.content[0].text
+    assert.ok(txt.includes('【说人话 · 必须遵守】') && txt.includes('发送前自检'), 'non-owner message remains self-contained with full plain conversation guide')
+    assert.ok(txt.includes('汇报规范 · 必须遵守（表格版式 + 白话内容）'), 'non-owner message remains self-contained with full report template')
+  } finally {
+    store.saveSettings(prevSettings)
+    store.saveTasks(prevTasks)
+    store.saveState(prevState)
+    store.saveWatches(prevWatches)
+  }
 })
 
 await ok('N11 learning stage: intro + fixed progress reply short-circuit model, wrong session passes through, report unlocks', async () => {

@@ -7,6 +7,7 @@ import { hashId } from '../lib/sources.js'
 import { clientLedgerView } from '../index.js'
 import { PLAIN_GUIDE, PLAIN_FIELD_GUIDE, PLAIN_ALL_GUIDE, dispatchBoardCopy, LEARNING_INTRO_TEXT, learningWaitReply, buildLearningReport } from '../lib/plain.js'
 import { buildResumeReviewBlock, buildTaskUpdate, buildDispatchLink } from '../lib/resume.js'
+import { TOOL_HELP, TOOL_HELP_NAMES, resolveToolHelpTopic, toolHelpTopicNames } from '../lib/tool-help.js'
 
 let passed = 0
 function ok(name, fn) {
@@ -109,6 +110,19 @@ ok('N10 plain-language guide: conclusion/impact/action, examples, self-check, fi
   const given = dispatchBoardCopy({ agent: 'dsh', message: 'raw technical task instruction', taskTitle: ' AI 硬件项目文档收尾 ', taskSummary: '已把文档收尾交给原 DSH 会话，结果还没回来。' })
   assert.equal(given.title, 'AI 硬件项目文档收尾'); assert.equal(given.notes, '已把文档收尾交给原 DSH 会话，结果还没回来。')
   assert.equal(dispatchBoardCopy({ agent: 'opencode', message: '帮我修复报价机器人报错' }).title, '帮我修复报价机器人报错')
+})
+
+ok('N43 tool help: full original usage stays available on demand; schema keeps only short descriptions', () => {
+  assert.equal(TOOL_HELP_NAMES.length, 17, 'all original tools retain a help entry')
+  assert.equal(resolveToolHelpTopic('dispatch'), TOOL_HELP.dazongguan_dispatch)
+  assert.equal(resolveToolHelpTopic('dazongguan_task'), TOOL_HELP.dazongguan_task)
+  assert.equal(resolveToolHelpTopic('no-such-tool'), '')
+  assert.ok(toolHelpTopicNames().includes('dispatch') && toolHelpTopicNames().includes('reconcile'))
+  assert.ok(TOOL_HELP.dazongguan_dispatch.includes('taskTitle') && TOOL_HELP.dazongguan_dispatch.includes('原负责 agent 的原会话'), 'full dispatch rules remain available via help')
+  assert.ok(TOOL_HELP.dazongguan_task.includes('resumeProbe') && TOOL_HELP.dazongguan_reconcile.includes('finish'), 'probe/reconcile details remain available via help')
+  const idxSrc = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8')
+  assert.ok(idxSrc.includes("name: 'dazongguan_help'"), 'on-demand help tool is registered')
+  assert.ok(!idxSrc.includes('把任务派给其他 agent（agent-mesh 任务总线），或让它继续之前的对话'), 'old verbose dispatch description no longer bloats every-step schema')
 })
 
 ok('N11 learning intro, wait reply and report are plain and contain progress/table/facts', () => {

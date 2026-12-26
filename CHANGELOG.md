@@ -2,6 +2,15 @@
 
 ## 未发版（2026-12-25）
 
+### 无损省 token 二次自检与实现（2026-12-26）
+
+- 背景/依据：老板要求加功能后全面复查无损省 token 机会，确认按 P0-1→P0-2→P1-3→P1-4 实施。审计实测：E2 单轮 7,190 字 + pre-step 注入 2,296 字；同一 `PLAIN_GUIDE` 在同一步出现 2 次；快照中 9 条旧完成占 1,089 字；17 个工具参数 schema 12,875 字。
+- P0-1/P1-3（单源规范）：`lib/engine.js` 新增 `isGuidanceTarget(sid, conf)`（owner ready 或 switching 候选）；owner 的 pre-step 常驻注入升级为 `PLAIN_ALL_GUIDE + REPORT_GUIDE_BODY + habits` 的唯一副本。owner 收到的 `reportSuffix` 改为“任务快照 + 常驻规范短指引”；新结果/任务调研/主动建议消息不再重复附 `PLAIN_ALL_GUIDE`；非 owner 专用会话、welcome/learning 仍带完整 `REPORT_GUIDE`/`PLAIN_ALL_GUIDE` 兜底；`proactive.suggestionPrompt` 新增 `{ includeGuide = true }`（默认保持旧行为）。
+- P0-2（旧完成不进快照）：`taskBoardSnapshot` 只显示 🆕/🔄 的完成项；所有 done 仍参与并写入 `lastTaskReport` stamps，变化检测和后续标记不丢。
+- P1-4（工具按需帮助）：新增 `lib/tool-help.js` 保存 17 个原工具完整说明原文；新增 `dazongguan_help topic=...` 按需读取；精简 11 个工具的长 description，保留关键约束/字段提示与 help 指针。工具 JSON 参数 schema 12,875→11,687 字（-9.2%，已含新 help 工具约 168 字开销）；原 17 个工具名称/参数/枚举/执行逻辑不变，工具总数 17→18。
+- 真数据只读复测（临时副本）：E2 owner 消息 7,190→2,941 字（-59.1%；其中前缀 422、快照+短指引 1,194、暂停复查 1,325）；pre-step 唯一注入 2,296→4,811 字（把 REPORT_GUIDE_BODY 从每条心跳一次性移入常驻）；单轮消息+注入 9,486→7,752 字（-18.3%，复测时习惯由 14→16 条，已计入）；单步 `PLAIN_GUIDE` 命中 2→1、`PLAIN_FIELD_GUIDE` 命中 1；快照旧完成桶 1,089→不显示。首轮后每次 E2 只新增 2,941 字（旧实现每次新增 7,190 字）。按历史 36 次 E2 当前文本估算，少重复约 15 万字符级模板（实际 token 依模型 tokenizer/会话压缩而定）。
+- 验证：更新/新增 engine、session-flow、smoke 断言（去重规范、非 owner 兜底、旧完成省略但 stamps 全量、变化/新完成仍显示、常驻规范含 report template、tool help 全覆盖）；`npm test` 13 套全绿（smoke 12、engine 53、insight 22、watch 12、session-rollover 6、nightly 5、task-runtime 9、session-flow 5、backup 9 等）；`git diff --check` 通过。未改真实任务/档案/备份/凭据；已通过 plugin_manager 禁用/启用热重载（application=applied，include:dazongguan active），未重启 DSH。
+
 ### 市场入口文案关键词优化（2026-12-26）
 
 - `README.md` 首段、`package.json` description 与 `CHANGELOG.md` 同步为老板确认的搜索优化文案：中文以“大总管（管家）——把 DSH 变成贾维斯式自主代理”开头，DSH 不再写全称；补入多 agent（智能体）、调度、派活、续接、跟进、验收、任务看板、项目进度、任务档案等真实功能词；英文以 DSH Butler 指称（不使用拼音/中文名），并补 multi-agent、task board、project timeline、task dossiers、follow up 等词。
