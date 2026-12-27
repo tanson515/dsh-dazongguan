@@ -203,7 +203,7 @@
 - 设置 UI（client.js）：设置页「经验学习 · shared-memory」卡片含总开关、自动读取、自动复盘并写入、写入目标（个人/本机库默认、shared-memory 当前配置、不写外部）、最多注入条数、单条/合计字数上限、每日复盘次数/写入条数、复盘间隔；共享库 kb.py/本地 root/连接状态、上次复盘摘要、今日调用/卡片/tokens、累计注入次数/字数、最近经验卡（标题/置信度/是否写入/失败原因/时间）与「立即复盘」按钮。保存走既有 settings.save，experience 配置经 sanitize 夹取范围；overview 与 settings.save 返回 experience 状态。
 - 发现配置：`resolveSharedMemoryTools` 从环境变量（SHARED_MEMORY_KB/PYTHON/ROOT）、DSH profiles 的 cordis.patch.yml 中 dsh-shared-memory 的 root/python、profile node_modules 的 kb.py、skills/shared-memory 路径自动发现；不硬编码本机用户目录。未找到 kb.py 时只保存内部卡片并展示错误，不影响巡检。
 
-## 自动化任务合并（2026-12-27，未发布）
+## 自动化任务合并（2026-12-27，0.2.2）
 
 - **目标结构**：E2 心跳每小时独立；E6 任务与会话巡检每 5 分钟（合并原 E6 会话等确认/opencode、E7 任务结果/计划任务、E9 看板到期/卡住，保留子检查冷却/event 归属）；每晚维护（默认本地 04:00）后台单飞依次做 E5 增量了解你、经验复盘、主动建议评审；备份、探针/运行时工作单、关注检查、换会话与 agent-mesh 派活结果独立保留。
 - **触发/设置**：`lib/store.js` 默认触发器改为 E2 + E6（`watch: all` + `checks` 子项）；读取旧 `triggers.json` 自动迁移（保留旧 E6 间隔、E6/E7/E9 子项禁用意图，移除旧 E5/E7/E9，E5 原 enabled 迁入 `settings.maintenance.enabled`）；`settings.maintenance` 默认 `{enabled:true, at:"04:00", insight:true, experience:true, discovery:true}`，`maintenance.json` 保存状态与阶段。手动 `E5` 仍兼容（`runManual` 走 `collectCandidates`），`maintenance.run` RPC 可立即维护。
@@ -222,7 +222,7 @@
 - **E5 超时/停止**：E5 状态 timeout/error 且 ledger.job 仍 running 时 discovery 也 skipped；`stop()` 设置 `stopped=true` 阻止后续阶段（不强行中断进行中的 LLM 请求）。
 - **shared-memory 去重**：shared-memory 插件注入全局 `TOOL_SHARED_MEMORY` 系统提示与 kb 三工具；大总管不写重复系统提示，只在任务消息附预筛卡片。`buildInjectionBlock` header 增加“已预先筛好，本轮无需对同一批内容重复调用 kb_search；需要全文/其他项目再按需使用 kb_get/kb_search”，每卡带 `ref`，`maxChars <= header+40` 时返回空；`injectionForText` 继续按 key 合并内部/共享缓存去重。shared-memory 全局提示本身保留（未改该插件）。
 - **测试**：`test/maintenance.mjs` 10 项、`test/experience.mjs` 7 项；`npm test` 15 套。
-## 工具随包、自动版本管理与缺失降级（2026-12-27，未发布）
+## 工具随包、自动版本管理与缺失降级（2026-12-27，0.2.2）
 
 - **规则**：`@tanson515/agent-mesh`（^0.2.2）与 `dsh-shared-memory`（^1.4.0）均为 dependencies；缺失→`pluginManager.installBundle(name@version,{saveExact:true})`；已装启用且低于自带→`updateBundle(name,version)`；高于/相同→沿用用户版本；已装但停用→尊重停用、不可用；用户启用独立版时不挂随包副本。没有/失败于 `pluginManager` 时：安装失败/取消/restart-required 回退 `ctx.plugin` 随包挂载；更新失败/取消保留旧独立版不双挂；profile 状态不可读→unavailable；全部顺序执行，审计 `tooldep_*`。
 - **模块**：新增 `lib/tool-deps.js`（`parseSemver/compareSemver/decideToolAction/resolveBundledTool/readProfileToolState/defaultProfileDir/createToolDependencyManager`）；profile 优先 `ctx.profileContext.dir`，回退 `DSH_HOME/profiles/$DSH_PROFILE` 或 overlayPaths；用户状态优先 profile `package.json` 的 dependencies/bundles + `node_modules/<pkg>/package.json`；无法读时用 `pluginManager.listBundles` 兜底。

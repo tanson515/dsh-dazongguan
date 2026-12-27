@@ -1,8 +1,13 @@
 # 变更记录
 
-## 未发版（2026-12-27）
+## 0.2.2（2026-12-27）
 
-### 自动化任务合并：减少重复定时与 token 空跑（2026-12-27，未发布）
+- 发布范围：GitHub `v0.2.2`、npm 官方 `dsh-dazongguan@0.2.2`、插件市场 `awesome-dsh-plugin`（条目说明更新为 0.2.2 能力）。
+- 本版本主要新增/修复：经验学习接入 shared-memory（记忆分层、设置页卡片、每晚维护复盘/主动建议、经验注入预算与过滤）；E5 了解你改为每晚维护，E6/E7/E9 合并为任务与会话巡检，agent-mesh 派活结果保持独立立即唤醒；`agent-mesh` 与 `dsh-shared-memory` 随包依赖自动版本管理（缺失安装、低版本更新、高版本/相同沿用、停用尊重、失败回退/降级）；shared-memory 不可用时内部经验卡仍可复盘/保存/注入；低置信度/退役不注入、每任务最多 1 条、经验卡内置 type；DSH 自带 Python 自动探测；owner shared-memory 写入边界；复用每晚维护 `scheduled` 主动建议（尊重暂停/无变化跳过）。
+
+- 详细变更与测试见以下各节；全量 16 套（含 experience 9、maintenance 12、tool-deps 8、smoke 13、engine 54）。
+
+### 自动化任务合并：减少重复定时与 token 空跑（2026-12-27）
 
 - **方案依据**：老板要求“自动复盘和每晚重新了解增量读取可以放到一起，类似可以合并的任务都可以合并，既减少 token 开销，也减少配置难度”；核实 E5 了解你实为每 6 小时（不是每晚），每晚 03:00 是 N16 任务状态盘点；agent-mesh 派活结果已有独立约 60 秒轮询并真实立即唤醒 owner。老板确认按方案实施（E5 每晚、保留盘点冻结语义）。
 - **E5 了解你**：默认改为每晚维护中执行一次（默认本地 04:00，可配置；04:00 后 8 小时内且当天未跑过会补跑一次，超时等下一晚）；不再作为独立触发器每 6 小时运行；保留首次 learning 全量流程、增量只读新会话、手动“重新了解你”（兼容 `runManual("E5")`）。代价：白天的新会话洞察/新结果推迟到当晚，已在方案与 README 说明。
@@ -15,7 +20,7 @@
 
 ### 经验学习：接入 shared-memory（第一阶段 + 设置页）
 
-- 背景/依据：老板讨论 Google Research Harness² 后确认“按领域沉淀经验 + 对照验证 + 默认不改”的方向，并明确：用户习惯不放入 shared-memory（避免隐私和额外 token）；每次注入不要限制过死；设置页一步做好。此版本为 0.2.1 之后的未发布开发变更，不改已发布 0.2.1 的 npm 包。
+- 背景/依据：老板讨论 Google Research Harness² 后确认“按领域沉淀经验 + 对照验证 + 默认不改”的方向，并明确：用户习惯不放入 shared-memory（避免隐私和额外 token）；每次注入不要限制过死；设置页一步做好。本版本为 0.2.2 相对 0.2.1 的增量开发内容。
 - 记忆分层：任务看板/档案/运行时状态、`habits.json`、owner 会话等继续只在内部数据目录，是唯一事实来源；外部 `shared-memory` 仅存可跨 agent 复用的工作法经验卡（project `dazongguan`，type `note`，tags 含 `dazongguan-experience`、`work-method`）。
 - 新增 `lib/experience.js`：任务验收通过/完成且有证据时，批量提炼经验卡（`cue` 适用场景、`lesson` 工作法、`evidence` 证据、`confidence` 置信度）；跳过 `watch-check`、cron 未通过 doneProbe 的任务；无证据/无价值返回空；不把任务状态、用户隐私、凭据、原始聊天写入。仅调用已配置的 `kb.py`（优先 profile 的 dsh-shared-memory 脚本），不新增大型常驻工具 schema。
 - 预算与开关（Settings → 设置 → 经验学习 · shared-memory）：默认启用；默认最多注入 5 条、单条 400 字、合计 2000 字（可调 1–10 条 / 120–1000 字 / 500–8000 字，较保守草案放宽）；默认每天最多复盘 1 次、写入 3 条，间隔 24 小时；另有自动读取/自动复盘写入开关、写入目标（个人本机库默认 / shared-memory 当前配置 / 不写外部）、状态与最近经验列表、立即复盘按钮。只看有证据的已完成任务；写入失败仍保留内部卡片并在设置页显示原因；LLM 调用沿用现有每日预算和超时。
@@ -23,7 +28,7 @@
 - 测试：新增 `test/experience.mjs` 7 项（默认值与范围夹取、解析/去重、注入预算与不可信标注、关键词相关度、shared-memory 草稿结构、复盘写入与审计、自动复盘预算/禁用门控）；全量测试 14 套；另用临时 shared-memory 库真实验证 kb.py init/upsert/injection，不触碰真实库。设置页新增控件由 render 测试覆盖渲染无异常。
 
 
-### 自动化任务合并隐患排查修复（2026-12-27，未发布）
+### 自动化任务合并隐患排查修复（2026-12-27）
 
 - **经验自动开关修复**：每晚维护阶段现在检查经验学习总开关与 `experience.autoWrite`；关闭“自动复盘并写入”后自动维护不再调用经验 LLM（手动「立即复盘」仍可用）。前端不再保存隐藏的 `dailyReviewCalls`、`reviewIntervalHours`、`discoveryHours` 旧字段，旧字段仅后端兼容读取；旧的独立定时含义不再生效。
 - **维护与盘点互斥**：`maintenanceBlockedReason` 对 `inspectNightlyReconcile` 的 `due/active/expired` 全部阻止；tick 在盘点 due 分支若发现维护后台仍在跑，延后盘点（`skipped:'maintenance-running'`），避免盘点冻结与后台写任务/台账并发。手动「立即维护」在 03:00–03:59 盘点窗口也会被拦住。
@@ -35,7 +40,7 @@
 - **验证**：`test/maintenance.mjs` 增至 10 项（新增 autoWrite=false、跨午夜 23:00→00:30、03:30 手动维护被盘点拦住、手动立即维护立即返回+运行中关闭总开关停止 discovery）；`test/experience.mjs` 7 项含预筛提示/ref 检查；全量 15 套；`node --check`；热重载验证。
 
 
-### 工具随包、自动安装/更新与缺失降级（2026-12-27，未发布）
+### 工具随包、自动安装/更新与缺失降级（2026-12-27）
 
 - **依据**：老板确认“dsh-mnemon 不是我做的，不管；缺哪个工具大总管就失去对应功能，而不是做还失败，节省 token；dsh-shared-memory 加入依赖并像 agent-mesh 一样自动挂载/去重；两个工具没有就安装，已装版本低于自带就更新，高于自带就不管。”
 - **依赖**：`package.json` dependencies 新增 `dsh-shared-memory@^1.4.0`（与 `@tanson515/agent-mesh@^0.2.2` 并列），仓库 package-lock 同步；npm 安装大总管时带入脚本/技能；DSH 安装包本身自带 Python 3（`resources/runtime/primary-runtime/dependencies/python/python.exe`），大总管新增 `detectDshPython`/`chooseSharedMemoryPython` 自动探测并优先使用它调用 kb.py；首次安装/更新独立 shared-memory 且 profile 无 python 配置时，通过 `configEditor` 补充探测到的 Python 路径（失败只审计），仅无自带 Python/探测失败才回退 PATH 的 `python/python3`。
@@ -49,7 +54,7 @@
 - **边界/说明**：仅处理老板自己的两个工具，不处理 `dsh-mnemon` 等第三方；`dsh-shared-memory` 为 MITNC-1.0，随包保留其 LICENSE；运行时自动安装/更新需要 npm registry 可达，失败按上述降级；本机 profile 已装 agent-mesh 0.2.2、shared-memory 1.4.0，热重载预期走 `current` 不修改用户版本/不重复挂载。
 
 
-### 按最初需求核对后的修复（2026-12-27，未发布）
+### 按最初需求核对后的修复（2026-12-27）
 
 - **背景**：老板要求对照最初确认单检查是否达到要求，并提出“第五条暂时不管，其他先修复”。本轮修复 4 个明确偏差，并补上经验卡类型选择。
 - **主动建议 scheduled 模式**：`lib/proactive.js` 的 `maybeRunDiscovery` 增加 `opts.scheduled`：仅绕过 `hours` 时间间隔检查，仍执行 `cfg.enabled`、`pausedUntil`（连续 3 次拒绝暂停 7 天）、`lastPromptHash === promptHash`（无变化零 LLM 跳过）判断。`lib/engine.js` 每晚维护改调 `{scheduled:true}`，去掉原先 `force:true` 绕过的暂停/无变化门控。测试：暂停中被 scheduled 跳过、未到 24h 但新数据可执行、60 秒后输入未变跳过且 LLM 仅 1 次。
