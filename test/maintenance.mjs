@@ -267,5 +267,29 @@ await ok('missing agent-mesh skips dispatch tracking without fetch or repeated f
   } finally { fs.rmSync(d, { recursive: true, force: true }) }
 })
 
+await ok('scheduled discovery bypasses only the interval, still respects reject-pause and unchanged-input skip', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-maint-discovery-'))
+  try {
+    const st = createStore(d)
+    let llmCalls = 0
+    const fake = { async *stream() { llmCalls += 1; yield { type: 'text-delta', text: '' }; yield { type: 'finish', reason: { kind: 'stop' } } } }
+    const cf = { get(name) { if (name === 'llm') return fake; if (name === 'sessionController') return { async prompt() { return { accepted: true } }, async create() { return { sessionId: 's' } }, async list() { return { items: [] } }, async state() { return { running: false, pendingInput: [] } } }; return undefined } }
+    const en = createEngine({ ctx: cf, store: st })
+    const s = st.loadSettings(); s.onboardingDone = true; s.onboardingStage = 'ready'; s.channels.sessionId = 's'; s.llm = { ...s.llm, enabled: true, provider: 'fake', model: 'fake' }; s.discovery = { enabled: true, hours: 24, mode: 'ask' }; st.saveSettings(s); st.saveTriggers([])
+    const now = new Date(2026, 11, 27, 4, 0, 0).getTime()
+    const sg = st.loadSuggestions(); Object.assign(sg, { items: [], lastRunAt: 0, lastRunStatus: '', lastPromptHash: '', pausedUntil: now + 7 * 86400000, rejectStreak: 0 }); st.saveSuggestions(sg)
+    const paused = await en.proactive.maybeRunDiscovery(now, { scheduled: true })
+    assert.equal(paused.skipped, 'reject-pause')
+    assert.equal(llmCalls, 0, 'nightly scheduled discovery must respect the reject pause')
+    const sg2 = st.loadSuggestions(); sg2.pausedUntil = 0; st.saveSuggestions(sg2)
+    const r1 = await en.proactive.maybeRunDiscovery(now, { scheduled: true })
+    assert.equal(r1.ok, true)
+    assert.equal(llmCalls, 1, 'scheduled mode still runs when interval has not elapsed but data is new')
+    const r2 = await en.proactive.maybeRunDiscovery(now + 60 * 1000, { scheduled: true })
+    assert.equal(r2.skipped, 'unchanged')
+    assert.equal(llmCalls, 1, 'unchanged input must skip LLM even in nightly scheduled mode')
+  } finally { fs.rmSync(d, { recursive: true, force: true }) }
+})
+
 console.log(`${passed} maintenance checks passed`)
 fs.rmSync(dir, { recursive: true, force: true })

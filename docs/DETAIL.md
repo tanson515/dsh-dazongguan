@@ -230,8 +230,16 @@
 - **shared-memory 不可用（老板 2026-12-27 纠正）**：仅外部共享读写停用，内部经验卡不受影响。`doReview`/`reviewNow`/`maybeAutoReview` 照常调用 LLM 并保存 `recentCards`；每张卡 `published:false`、`externalSkipped:true`、`publishError:''`，不调用 `upsertShared`；`injectionForText` 继续用内部卡，`buildInjectionBlock(...,{sharedAvailable:false})` 用“来自大总管内部经验卡”标题（不含 kb_search/kb_get 提示）；`getStatus.available.configured=false`、`internalOnly=true`、带 `unavailableReason`；设置页显示外部共享不可用但仍可内部复盘，不禁用「立即复盘」。外部写入失败（工具可用但调用报错）仍按原逻辑记 `publishError` 保留内部卡。
 - **路径/Python**：`resolveSharedMemoryTools` 追加 `createRequire(import.meta.url).resolve("dsh-shared-memory")` → `scripts/kb.py` 候选；新增 `detectDshPython` 从 `process.resourcesPath`/`process.execPath` 向上查找 DSH 安装包自带 `runtime/primary-runtime/dependencies/python/python.exe`（或非 win 对应 python3），`chooseSharedMemoryPython` 依次优先环境变量、profile 配置、DSH 自带 Python，最后才回退 PATH 的 `python/python3`。回退 `ctx.plugin` shared-memory 时传 root/python（若已探测）；首次安装/更新独立 shared-memory 且 profile 无 python 配置时，`ensureSharedMemoryPythonConfig` 通过 `configEditor.editRow` 写入探测到的 Python（失败审计 `tooldep_config_error` 不阻塞）。
 - **测试**：`test/tool-deps.mjs` 8 项；`test/experience.mjs` 8 项；`test/maintenance.mjs` 11 项；全量 16 套。
+### 按最初需求核对后的修复（2026-12-27）
+
+- **主动建议**：`maybeRunDiscovery` 支持 `{scheduled:true}`，仅跳过 `hours` 间隔，保留 `enabled/pausedUntil/lastPromptHash` 门控；`engine` 每晚维护改传 `scheduled:true`。
+- **经验注入**：`buildInjectionBlock` 与 `injectionForText` 过滤 low 置信度和 retired 卡；无有效卡返回空。
+- **经验卡解析/存储**：`parseExperienceCards` 强制每任务最多 1 条并选择内置 type（pitfall/decision/command/note，默认 note）；`buildSharedMemoryDraft` 按 type 写入 frontmatter。
+- **owner 边界**：`SHARED_MEMORY_WRITE_BOUNDARY` 加入 `ownerGuidanceText` 和回退提示，明确用户习惯/隐私/任务状态/凭据/原始聊天禁止写入 shared-memory。
+- **测试**：`test/experience.mjs` 9 项、`test/maintenance.mjs` 12 项、`test/smoke.mjs` 13 项；全量 16 套。
 ## 变更记录
 
+- 2026-12-27（按最初需求核对后的修复）：主动建议改 scheduled 保留暂停/无变化跳过；过滤低置信度/退休经验不注入；每任务最多 1 条 + 内置 type；owner 常驻规则增加 shared-memory 写入边界。测试 experience9/maintenance12/smoke13，全量16套。
 - 2026-12-27（工具随包与版本管理，未发布；同日纠正）：新增 lib/tool-deps.js；dsh-shared-memory 加入随包依赖；agent-mesh/shared-memory 缺失安装、低版本更新、高版本/相同沿用、停用尊重；缺失时派活工具不注册/追踪跳过；按老板纠正 **shared-memory 不可用只停外部共享读写，内部复盘/保存/注入内部经验卡继续**；测试新增 tool-deps 8 项，全量 16 套。详见正文与 CHANGELOG。
 - 2026-12-27（合并隐患排查修复，未发布）：修复 autoWrite 未生效、维护与盘点可能并发、at 跨午夜补跑失效、运行中关闭开关仍跑后续阶段；手动立即维护改为后台启动+轮询；shared-memory 预筛经验加防重复检索说明与 ref/预算去重。详见正文与 CHANGELOG。
 - 2026-12-27（自动化任务合并，未发布）：按老板确认的方案，将 E5 了解你改为每晚维护、经验复盘/主动建议并入同一后台维护任务、E6/E7/E9 合并为任务与会话巡检；保留 agent-mesh 派活结果独立轮询并提前处理、盘点冻结/备份/心跳/探针/换会话独立；新增设置页每晚维护卡片与迁移/审计/测试。依据：老板 2026-12-27 方案确认与「ok没问题，开工」。

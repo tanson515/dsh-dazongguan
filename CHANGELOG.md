@@ -48,6 +48,17 @@
 - **测试**：新增 `test/tool-deps.mjs` 8 项（semver/决策、profile 状态读取、缺失→顺序安装、安装失败→回退挂载+清理、低版本→更新、高/相同→不动、停用→不可用、更新失败保留旧版/未知 profile→不可用）；`test/experience.mjs` 增至 9 项（新增 DSH 自带 Python 探测/选择；shared-memory 不可用时仍调用 LLM 复盘、保存/注入内部卡、跳过外部发布且无 publishError、状态 configured=false）；`test/maintenance.mjs` 增至 11 项（agent-mesh 缺失跳过 track 且不 fetch、不写错误审计）。全量 16 套全绿（`npm test`）、`node --check`、热重载验证。
 - **边界/说明**：仅处理老板自己的两个工具，不处理 `dsh-mnemon` 等第三方；`dsh-shared-memory` 为 MITNC-1.0，随包保留其 LICENSE；运行时自动安装/更新需要 npm registry 可达，失败按上述降级；本机 profile 已装 agent-mesh 0.2.2、shared-memory 1.4.0，热重载预期走 `current` 不修改用户版本/不重复挂载。
 
+
+### 按最初需求核对后的修复（2026-12-27，未发布）
+
+- **背景**：老板要求对照最初确认单检查是否达到要求，并提出“第五条暂时不管，其他先修复”。本轮修复 4 个明确偏差，并补上经验卡类型选择。
+- **主动建议 scheduled 模式**：`lib/proactive.js` 的 `maybeRunDiscovery` 增加 `opts.scheduled`：仅绕过 `hours` 时间间隔检查，仍执行 `cfg.enabled`、`pausedUntil`（连续 3 次拒绝暂停 7 天）、`lastPromptHash === promptHash`（无变化零 LLM 跳过）判断。`lib/engine.js` 每晚维护改调 `{scheduled:true}`，去掉原先 `force:true` 绕过的暂停/无变化门控。测试：暂停中被 scheduled 跳过、未到 24h 但新数据可执行、60 秒后输入未变跳过且 LLM 仅 1 次。
+- **低置信度不注入**：`buildInjectionBlock` 与 `injectionForText` 统一过滤 `confidence=low` 与 `status=retired` 的卡；全部为低/退役时不返回注入标题；已退役过滤保留。
+- **每任务最多 1 条 + 经验卡类型**：`parseExperienceCards` 增加 `taskSeen` 集合，同一 `taskId` 只接受第一条有效卡（无 taskId 时归到首个任务，仍最多 1 条）；支持按场景输出内置 `type`（pitfall/decision/command/note，缺省/非法回退 note），`buildReviewPrompt` 输出 type 说明，`buildSharedMemoryDraft` 使用该 type（不再固定 note）。
+- **owner shared-memory 写入边界**：`lib/engine.js` 新增导出常量 `SHARED_MEMORY_WRITE_BOUNDARY`，接入 `ownerGuidanceText` 与旧宿主回退提示：共享库只写可复用工作法/踩坑/命令/决策；禁止把用户习惯/个人画像、任务看板/档案/配置状态、凭据、原始聊天或私人数据写入；用户习惯只留内部 `habits.json`。这是提示级边界（自动复盘路径仍由代码保证只写工作法）。
+- **未在本轮完成的设计草案项（仍待排期）**：同一任务同类检索按任务只做一次（当前为全局 60s 共享缓存+每消息预筛）、卡片的自动/手动退役与替代比例统计、完整试点指标面板、第二阶段离线 Harness 实验台（按原计划留待以后）；经验类型已补。
+- **验证**：`experience` 9 项、`maintenance` 12 项、`smoke` 13 项，全量 16 套全绿；真实热重载检查。
+
 ## 0.2.1（2026-12-26）
 
 - 发布范围：GitHub `v0.2.1`、npm 官方 `dsh-dazongguan@0.2.1`、插件市场 `awesome-dsh-plugin`（条目 PR #26763 更新说明并关联最新 npm/GitHub 版本）。本版本无破坏性配置/数据变更，兼容既有数据。

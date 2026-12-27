@@ -189,4 +189,10 @@ ok('N14 task update metadata & dispatch link pure helpers record resume check/au
   assert.equal(link2.meshStatus, 'queued')
 })
 
+ok('owner guidance carries shared-memory privacy/write boundary', () => {
+  const src = fs.readFileSync(new URL('../lib/engine.js', import.meta.url), 'utf8')
+  assert.ok(src.includes('SHARED_MEMORY_WRITE_BOUNDARY') && src.includes('shared-memory 写入边界'))
+  assert.ok(src.includes('绝不把用户习惯/个人画像') && src.includes('用户习惯只留在大总管内部 habits.json'))
+})
+
 console.log(`\n${passed} checks passed`)

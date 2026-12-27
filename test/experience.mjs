@@ -47,16 +47,25 @@ await ok('experience settings defaults and clamps', () => {
 
 await ok('parse experience cards rejects invalid and dedupes', () => {
   const json = JSON.stringify({ cards: [
-    { taskId: 't1', title: '派活先查原会话', cue: '同一个任务继续推进时', lesson: '先查原负责 agent 原会话，不要直接改派', evidence: '任务 t1 验收通过', confidence: 'high', tags: ['dispatch'] },
-    { taskId: 't1', title: '重复', cue: '同一个任务继续推进时', lesson: '先查原负责 agent 原会话，不要直接改派', confidence: 'low' },
+    { taskId: 't1', type: 'pitfall', title: '派活先查原会话', cue: '同一个任务继续推进时', lesson: '先查原负责 agent 原会话，不要直接改派', evidence: '任务 t1 验收通过', confidence: 'high', tags: ['dispatch'] },
+    { taskId: 't1', type: 'command', title: '同任务第二条', cue: '另一个场景', lesson: '同一任务最多一条，不应被接受', evidence: '证据', confidence: 'high' },
     { taskId: 'other', title: '不存在的任务', cue: 'x', lesson: 'y', confidence: 'low' },
     { taskId: 't1', title: '空', cue: '', lesson: '', confidence: 'low' },
   ] })
   const cards = parseExperienceCards(json, ['t1'])
   assert.equal(cards.length, 1)
   assert.equal(cards[0].confidence, 'high')
+  assert.equal(cards[0].type, 'pitfall')
   assert.ok(cards[0].tags.includes('dazongguan-experience'))
   assert.ok(cards[0].tags.includes('work-method'))
+  const twoTasks = parseExperienceCards(JSON.stringify({ cards: [
+    { taskId: 'ta', type: 'decision', title: 'A', cue: '场景a', lesson: '方法a', confidence: 'medium' },
+    { taskId: 'tb', type: 'bad-type', title: 'B', cue: '场景b', lesson: '方法b', confidence: 'high' },
+    { taskId: 'ta', type: 'command', title: 'A2', cue: '场景a2', lesson: '方法a2', confidence: 'high' },
+  ] }), ['ta', 'tb'])
+  assert.equal(twoTasks.length, 2)
+  assert.equal(twoTasks[0].type, 'decision')
+  assert.equal(twoTasks[1].type, 'note', 'unknown type falls back to built-in note')
   assert.deepEqual(parseExperienceCards('not json', ['t1']), [])
 })
 
@@ -73,6 +82,13 @@ await ok('experience injection block respects budgets and labels untrusted refer
   assert.ok(one.includes('A') && !one.includes('先查原会话'))
   const tiny = buildInjectionBlock(cards, { maxCards: 2, maxChars: 100, perCardChars: 400 })
   assert.ok(tiny.length < 200)
+  const filtered = buildInjectionBlock([
+    ...cards,
+    { title: '低置信度不应注入', cue: '等老板决定时', lesson: '不要注入低置信度', confidence: 'low', status: 'active', key: 'k-low' },
+    { title: '已退役不应注入', cue: '等老板决定时', lesson: '不要注入已退役', confidence: 'high', status: 'retired', key: 'k-retired' },
+  ], { maxCards: 5, maxChars: 2000, perCardChars: 400 })
+  assert.ok(!filtered.includes('低置信度不应注入') && !filtered.includes('已退役不应注入'))
+  assert.equal(buildInjectionBlock([{ title: '仅低置信', cue: '场景', lesson: '方法', confidence: 'low' }]), '', 'all-low cards produce no injection header')
 })
 
 await ok('experience relevance scoring uses task terms and ignores generic terms', () => {
