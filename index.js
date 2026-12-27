@@ -59,7 +59,7 @@ export function apply(ctx, config = {}) {
         const hb = store.loadHabits()
         const habits = { updatedAt: hb.updatedAt || 0, habits: hb.habits || [] }
         const dossiers = store.loadDossiers()
-        return { settings, state, triggers, tasks, llm: { provider: sel.provider, model: sel.model }, dataDir, running: engine.getRunning(), ledger, habits, dossiers, watches: store.loadWatches(), suggestions: store.loadSuggestions(), backup: backup.getStatus(store.loadSettings()) }
+        return { settings, state, triggers, tasks, llm: { provider: sel.provider, model: sel.model }, dataDir, running: engine.getRunning(), ledger, habits, dossiers, watches: store.loadWatches(), suggestions: store.loadSuggestions(), backup: backup.getStatus(store.loadSettings()), experience: engine.experience.getStatus() }
       }
       case 'run': {
         // 与后台 tick 互斥（并发会重复投递/重复派活/洞察互相覆盖）
@@ -93,10 +93,14 @@ export function apply(ctx, config = {}) {
           const turnedOn = prevBackup.enabled !== true && settingsNow.backup?.enabled === true
           backup.kick(settingsNow, Date.now(), { reason: 'settings', force: turnedOn })
         }
-        return { settings: await settingsForClient(), backup: backup.getStatus(settingsNow) }
+        return { settings: await settingsForClient(), backup: backup.getStatus(settingsNow), experience: engine.experience.getStatus() }
       }
       case 'backup.status': {
         return backup.getStatus(store.loadSettings())
+      }
+      case 'experience.review': {
+        const r = await engine.experience.reviewNow({ force: true, manual: true })
+        return { ...r, status: engine.experience.getStatus() }
       }
       case 'backup.run': {
         const settingsNow = store.loadSettings()
@@ -608,7 +612,15 @@ export function apply(ctx, config = {}) {
             if (!existingTask) return { text: `existingTaskId 找不到未归档任务 ${existingId}；未发出派活。请先 dazongguan_task action=list 核对 id。` }
             if (existingTask.status === 'paused') return { text: `任务 ${existingId} 还是 paused；未发出派活。必须先实测恢复条件，并用 dazongguan_task action=update 写 status=doing + resumeCheckNote 记下结果，再带 existingTaskId 续派。` }
           }
-          const body = { agent: args.agent, message: args.message, from: 'dazongguan', waitTurn: args.wait === true }
+          let dispatchMessage = String(args.message)
+          try {
+            const conf = store.loadSettings()
+            if (conf.experience?.enabled && conf.experience?.read) {
+              const block = await engine.experience.injectionForText([args.taskTitle || '', args.taskSummary || '', args.message].join('\n'), { maxCards: conf.experience.maxCards, maxChars: conf.experience.maxInjectionChars, perCardChars: conf.experience.perCardChars })
+              if (block) dispatchMessage += '\n\n' + block
+            }
+          } catch (e) { store.appendAudit({ type: 'experience_inject_error', where: 'dispatch', error: String(e?.message || e).slice(0, 160) }) }
+          const body = { agent: args.agent, message: dispatchMessage, from: 'dazongguan', waitTurn: args.wait === true }
           if (args.session) body.session = args.session
           if (args.cwd) body.cwd = args.cwd
           const d = await meshFetch('/send', { method: 'POST', body })

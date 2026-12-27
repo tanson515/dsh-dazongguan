@@ -8,6 +8,10 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     const { useState, useEffect, useCallback } = React
     const T = (zh, en) => (typeof navigator !== 'undefined' && navigator.language && navigator.language.toLowerCase().startsWith('zh') ? zh : en)
+    const clip = (value, max) => {
+      const s = String(value ?? '').replace(/\s+/g, ' ').trim()
+      return s.length > max ? s.slice(0, Math.max(0, max - 1)) + '…' : s
+    }
     // 主色沿用大总管/DSH 的蓝色强调；主题 token 的 brand-primary 在浅色主题是近似黑色，翻转时白字对比会不可控。
     const ACCENT = '#339CFF'
 
@@ -193,6 +197,16 @@ window.__ModuleLoader__.load({
         discoveryEnabled: !s.discovery || s.discovery.enabled !== false, discoveryHours: (s.discovery && s.discovery.hours) || 24,
         discoveryMode: (s.discovery && s.discovery.mode) || 'ask',
         backupEnabled: !!(s.backup && s.backup.enabled === true), backupDir: (s.backup && s.backup.dir) || '', backupDailyAt: (s.backup && s.backup.dailyAt) || '03:00',
+        experienceEnabled: !s.experience || s.experience.enabled !== false,
+        experienceRead: !s.experience || s.experience.read !== false,
+        experienceAutoWrite: !s.experience || s.experience.autoWrite !== false,
+        experienceWriteTarget: (s.experience && s.experience.writeTarget) || 'local',
+        experienceMaxCards: (s.experience && s.experience.maxCards) || 5,
+        experienceMaxChars: (s.experience && s.experience.maxInjectionChars) || 2000,
+        experiencePerCardChars: (s.experience && s.experience.perCardChars) || 400,
+        experienceDailyCalls: (s.experience && s.experience.dailyReviewCalls != null) ? s.experience.dailyReviewCalls : 1,
+        experienceDailyCards: (s.experience && s.experience.dailyReviewCards) || 3,
+        experienceIntervalHours: (s.experience && s.experience.reviewIntervalHours) || 24,
       })
       const applyData = (v) => {
         setData(v)
@@ -280,6 +294,15 @@ window.__ModuleLoader__.load({
           setNotice(T('已开始备份：可以在下面看进度，完成后会自动刷新。', 'Backup started; progress is shown below.'))
         } catch (e) { setNotice(String(e && e.message ? e.message : e)) } finally { setBusy(false) }
       }
+      const runExperienceReview = async () => {
+        setBusy(true); setNotice('')
+        try {
+          const r = await rpc('experience.review')
+          if (r?.status) setData((prev) => prev ? { ...prev, experience: r.status } : prev)
+          setNotice(r?.summary || T('经验复盘完成', 'Experience review finished'))
+          await load()
+        } catch (e) { setNotice(String(e && e.message ? e.message : e)) } finally { setBusy(false) }
+      }
       const restoreBackup = async (snapshotId, categories, snapshot) => {
         if (!snapshotId || !categories.length) { setNotice(T('请选择备份时间点和至少一个类别', 'Pick a backup point and at least one category')); return }
         let ok = true
@@ -304,10 +327,22 @@ window.__ModuleLoader__.load({
             tasks: { stallDays: Math.min(30, Math.max(1, Number(form.tasksStallDays) || 3)) },
             discovery: { enabled: !!form.discoveryEnabled, hours: Number(form.discoveryHours) || 24, mode: form.discoveryMode || 'ask' },
             backup: { enabled: !!form.backupEnabled, dir: form.backupDir || '', dailyAt: form.backupDailyAt || '03:00' },
+            experience: {
+              enabled: !!form.experienceEnabled,
+              read: !!form.experienceRead,
+              autoWrite: !!form.experienceAutoWrite,
+              writeTarget: form.experienceWriteTarget || 'local',
+              maxCards: Math.min(10, Math.max(1, Number(form.experienceMaxCards) || 5)),
+              maxInjectionChars: Math.min(8000, Math.max(500, Number(form.experienceMaxChars) || 2000)),
+              perCardChars: Math.min(1000, Math.max(120, Number(form.experiencePerCardChars) || 400)),
+              dailyReviewCalls: Math.min(4, Math.max(0, Number(form.experienceDailyCalls) || 0)),
+              dailyReviewCards: Math.min(10, Math.max(1, Number(form.experienceDailyCards) || 3)),
+              reviewIntervalHours: Math.min(168, Math.max(1, Number(form.experienceIntervalHours) || 24)),
+            },
           }
           if (form.syncToken) patch.sync.token = form.syncToken
           const v = await rpc('settings.save', { patch })
-          setData((prev) => prev ? { ...prev, settings: v.settings, backup: v.backup || prev.backup } : prev)
+          setData((prev) => prev ? { ...prev, settings: v.settings, backup: v.backup || prev.backup, experience: v.experience || prev.experience } : prev)
           setForm(formFromSettings(v.settings))
           setNotice(T('设置已保存', 'Settings saved'))
         } catch (e) { setNotice(String(e && e.message ? e.message : e)) } finally { setBusy(false) }
@@ -676,7 +711,62 @@ window.__ModuleLoader__.load({
       const bkRestoreText = bk.lastRestore
         ? T(`上次还原 ${fmtTime(bk.lastRestore.finishedAt || bk.lastRestore.startedAt)}：${bk.lastRestore.ok ? '成功' : '失败'}${bk.lastRestore.restart && bk.lastRestore.restart.ok === false ? '（自动重启失败：' + bk.lastRestore.restart.error + '）' : ''}${bk.lastRestore.error ? '（' + bk.lastRestore.error + '）' : ''}${bk.lastRestore.rollback ? (bk.lastRestore.rollback.ok ? '；已回滚到还原前' : '；回滚失败，请查看备份日志') : ''}`, `Last restore: ${bk.lastRestore.ok ? 'ok' : 'failed'}`)
         : ''
+      const ex = data.experience || {}
+      const exs = ex.state || {}
+      const exAvail = ex.available || {}
+      const exRecent = Array.isArray(ex.recentCards) ? ex.recentCards.slice(0, 8) : []
+      const exStatusText = exs.lastReviewAt
+        ? T(`上次复盘 ${fmtTime(exs.lastReviewAt)}：${exs.lastReviewSummary || exs.lastReviewStatus || '完成'}`, `Last review ${fmtTime(exs.lastReviewAt)}: ${exs.lastReviewSummary || exs.lastReviewStatus || 'done'}`)
+        : T('还没有复盘过（验收通过或到达复盘间隔后会低频总结）', 'No review yet (low-frequency after verified tasks or interval)')
+      const exAvailText = exAvail.configured
+        ? T(`共享库：已找到 kb.py（${exAvail.localRoot || exAvail.server || 'shared-memory 默认库'}）`, `Shared library: kb.py found (${exAvail.localRoot || exAvail.server || 'default shared-memory library'})`)
+        : T('未找到 shared-memory 的 kb.py；经验会先保存在内部，外部写入会失败', 'shared-memory kb.py not found; experience stays internal and external writes fail')
+      const exConfText = (v) => ({ high: T('高', 'high'), medium: T('中', 'medium'), low: T('低', 'low') }[v] || T('中', 'medium'))
       const settingsTab = form ? h('div', null,
+        h('div', { style: S.card },
+          h('div', { style: { ...S.row, alignItems: 'flex-start', gap: 12 } },
+            h('div', { style: { flex: '1 1 320px', minWidth: 0 } },
+              h('div', { style: { ...S.h2, marginBottom: 3 } }, T('经验学习 · shared-memory', 'Experience learning · shared-memory')),
+              h('div', { style: S.hint }, T('只把有证据的工作法经验写入 shared-memory；用户习惯、任务状态仍只在大总管内部。', 'Only evidence-backed work-method lessons go to shared-memory; user habits and task state stay internal.'))),
+            h('label', { style: { ...S.row, gap: 8, cursor: 'pointer', fontWeight: 600, fontSize: 12.5, color: 'var(--dsw-alias-label-primary)', paddingTop: 2 } },
+              h('input', { type: 'checkbox', className: 'dzg-switch', checked: !!form.experienceEnabled, onChange: (e) => set('experienceEnabled', e.target.checked) }),
+              h('span', null, T('启用经验学习', 'Enable experience learning')))),
+          h('div', { style: { ...S.grid, marginTop: 12 } },
+            field(T('自动读取相关经验', 'Auto-inject relevant experience'), h('input', { type: 'checkbox', checked: !!form.experienceRead, onChange: (e) => set('experienceRead', e.target.checked) })),
+            field(T('自动复盘并写入', 'Auto-review and write'), h('input', { type: 'checkbox', checked: !!form.experienceAutoWrite, onChange: (e) => set('experienceAutoWrite', e.target.checked) })),
+            field(T('写入目标', 'Write target'), h('select', { style: S.input, value: form.experienceWriteTarget || 'local', onChange: (e) => set('experienceWriteTarget', e.target.value) },
+              h('option', { value: 'local' }, T('个人/本机库（默认）', 'Local personal library (default)')),
+              h('option', { value: 'configured' }, T('shared-memory 当前配置（可能是团队库）', 'Configured shared-memory (may be team)')),
+              h('option', { value: 'off' }, T('不写外部共享库（只存内部）', 'Do not write external library (internal only)')))),
+            field(T('最多注入条数（1–10）', 'Max cards injected (1–10)'), input(form.experienceMaxCards, (v) => set('experienceMaxCards', v), { type: 'number', min: 1, max: 10 })),
+            field(T('单条最多字数（120–1000）', 'Max chars per card (120–1000)'), input(form.experiencePerCardChars, (v) => set('experiencePerCardChars', v), { type: 'number', min: 120, max: 1000 })),
+            field(T('合计最多字数（500–8000）', 'Max total injected chars (500–8000)'), input(form.experienceMaxChars, (v) => set('experienceMaxChars', v), { type: 'number', min: 500, max: 8000 })),
+            field(T('每天最多复盘次数（0–4）', 'Max reviews per day (0–4)'), input(form.experienceDailyCalls, (v) => set('experienceDailyCalls', v), { type: 'number', min: 0, max: 4 })),
+            field(T('每天最多写入条数（1–10）', 'Max cards per day (1–10)'), input(form.experienceDailyCards, (v) => set('experienceDailyCards', v), { type: 'number', min: 1, max: 10 })),
+            field(T('复盘间隔（小时，1–168）', 'Review interval (hours, 1–168)'), input(form.experienceIntervalHours, (v) => set('experienceIntervalHours', v), { type: 'number', min: 1, max: 168 }))),
+          h('div', { style: { ...S.hint, marginTop: 6 } }, T('经验只在派活、验收、任务巡检等有具体任务的消息里按相关度检索少量附加，不进入常驻系统提示，也不放进用户习惯；每次最多按上面的上限注入。团队共享写入需手动切到“当前配置”或由你确认。', 'Experience is retrieved only for concrete task-related messages (dispatch, verification, patrols) and never enters the resident prompt or user habits. Team writes require explicitly choosing the configured target.')),
+          h('div', { style: { ...S.softPanel, marginTop: 12 } },
+            h('div', { style: S.row },
+              h('span', { style: { ...S.badge, fontWeight: 600, color: exAvail.configured ? 'var(--dsw-alias-state-success-primary, #1a9c62)' : 'var(--dsw-alias-label-tertiary)', borderColor: 'transparent', background: exAvail.configured ? 'rgba(26,156,98,.10)' : 'var(--dsw-alias-bg-layer-1)' } }, exAvail.configured ? T('共享库可用', 'Shared library ready') : T('共享库未找到', 'Shared library missing')),
+              h('span', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)', flex: '1 1 280px', minWidth: 0 } }, exAvailText),
+              h('button', { type: 'button', style: { ...S.btnGhost, height: 30, fontSize: 12, marginLeft: 'auto' }, disabled: busy || !form.experienceEnabled, onClick: () => { void runExperienceReview() } }, busy ? T('处理中…', 'Working…') : T('立即复盘', 'Review now'))),
+            h('div', { style: { ...S.hint, marginTop: 5 } }, exStatusText),
+            exs.lastError ? h('div', { style: { ...S.err, marginTop: 4 } }, exs.lastError) : null,
+            h('div', { style: { ...S.hint, marginTop: 5, display: 'flex', flexWrap: 'wrap', gap: '4px 12px' } },
+              h('span', null, T(`今日复盘 ${exs.callsToday || 0} 次 / 写入 ${exs.cardsToday || 0} 条 / ${exs.tokensToday || 0} tokens`, `Today: ${exs.callsToday || 0} reviews / ${exs.cardsToday || 0} cards / ${exs.tokensToday || 0} tokens`)),
+              h('span', null, T(`累计注入 ${exs.totalInjections || 0} 次 / ${exs.totalInjectedChars || 0} 字`, `Injected ${exs.totalInjections || 0} times / ${exs.totalInjectedChars || 0} chars`)),
+              exRecent.length ? null : h('span', null, T('还没有经验卡', 'No experience cards yet'))),
+            exRecent.length ? h('div', { style: { marginTop: 10, borderTop: '1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2))' } },
+              exRecent.map((c, i) => h('div', { key: c.key || c.id || i, style: { padding: '6px 0', borderBottom: '1px solid var(--dsw-alias-border-l2)' } },
+                h('div', { style: S.row },
+                  h('span', { style: { fontWeight: 600, fontSize: 12.5 } }, String(c.title || '（无标题经验）').slice(0, 70)),
+                  h('span', { style: S.badge }, `${T('置信度', 'confidence')} ${exConfText(c.confidence)}`),
+                  h('span', { style: { ...S.hint, marginLeft: 'auto' } }, c.published ? T('已写入共享库', 'Published') : (c.publishError ? T('仅内部保存（外部写入失败）', 'Internal only (publish failed)') : T('仅内部保存', 'Internal only'))),
+                  c.createdAt ? h('span', { style: S.hint }, fmtTime(c.createdAt)) : null),
+                h('div', { style: S.meta }, clip(c.cue || '', 140) + (c.lesson ? ' → ' + clip(c.lesson, 220) : '')),
+                c.publishError ? h('div', { style: S.err }, String(c.publishError).slice(0, 160)) : null)
+              )
+            ) : null)),
         h('div', { style: S.card },
           h('div', { style: S.h2 }, T('大总管', 'Dazongguan')),
           h('label', { style: { ...S.row, gap: 9, cursor: 'pointer', fontWeight: 600, fontSize: 13.5, color: 'var(--dsw-alias-label-primary)' } },

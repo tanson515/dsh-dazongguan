@@ -32,6 +32,7 @@
 | 关注/建议工具 | `dazongguan_watch`（list/add/update/remove/record 关注项与回写查看结果）、`dazongguan_suggestions`（list/respond 老板同意或拒绝主动建议）；`dazongguan_prefs` 可改 `discoveryEnabled/discoveryHours/discoveryMode（ask/research/do）` |
 | 按需工具帮助（无损省 token） | `dazongguan_help topic=<工具名>` 按需读各工具完整用法原文（17 个原工具说明完整保留在 `lib/tool-help.js`）；每轮工具 schema 只留精简说明和关键约束，避免长说明长期占用所有会话上下文。 |
 | 用户习惯 | 从会话提炼的长期习惯（分工、流程、身份安排、工作内容），常驻注入「大总管」会话；洞察页按 1/2/3 编号列清每条是什么、类别、依据与置信度 |
+| 经验学习（shared-memory） | 记忆分层：任务/用户习惯等私有数据继续只在大总管内部；可复用的工作法经验放外部 `shared-memory`（项目 `dazongguan`，默认只写个人/本机库，团队写入需手动切换）。只对已完成/验收通过的任务低频复盘（默认每天最多 1 次，最多写 3 条），证据不足不写；经验卡带适用场景/工作法/证据/置信度，可替代、可退役。派活/巡检/验收等具体任务消息按关键词只注入相关的少量经验（默认最多 5 条、单条 400 字、合计 2000 字，可在设置页调），不进入常驻系统提示，不放进用户习惯；设置页有总开关、读写开关、写入目标、注入上限、每日复盘/写入次数、间隔、共享库可用状态、最近经验与「立即复盘」按钮。纯闲聊/欢迎/学习阶段/无事心跳不检索。 |
 | Agent 数据备份 + 按类别还原（N12） | 设置页独立开关**默认关闭**；打开并保存后立即做首次全量，之后每天在设定时间（默认约 03:00）做增量，错过后 DSH 下次运行补做。只备不可再生的核心数据，排除可重装运行时/依赖/工具包/缓存/日志；备份放在可配置目录（默认 `D:\DSH Workspace\dsh-dazongguan-backups`）。增量按 1MiB 内容块去重，SQLite 用 `VACUUM INTO` 做一致快照；每次备份的 meta 记录**本次实际新增** `newBytes/newChunks` 和**该备份点可还原文件总计** `totalBytes`，列表/面板同时显示两种口径（旧备份缺新增字段时只显示“可还原总计…（旧备份摘要未保存本次新增细节）”）；旧备份**永不自动删除**，已用备份空间看 `objectBytes`。凭证随备份保存，目录 ACL 仅当前 Windows 用户可读；内容不写日志/会话、不上传、不调用 LLM。可按「大总管数据 / DSH / opencode / Hermes / Mnemon」勾选**一键还原**：先自动做现网安全备份，再由独立助手结束 DSH 进程树、写回校验并重启；失败自动回滚。仅桌面版支持自动重启 |
 | 备份工具 | `dazongguan_backup`：`status` 看开关/上次结果/占用/下次时间，`list` 列备份时间点，`run` 立即做一次（首次全量、之后增量；开关没开不执行）；一键还原只在设置页确认，工具不自动触发 |
 
@@ -99,6 +100,8 @@ npm test            # 当前 13 套：smoke / task-runtime / nightly / session-r
 - 内部需求与实现记录：`D:\DSH Workspace\dsh-dazongguan-internal\`（PRD、需求确认、实现计划；不随包发布）
 
 ## 变更记录
+
+- 2026-12-27（经验学习 `shared-memory` 接入，第一阶段 + 设置页）：按 Harness² 的“按领域经验库 + 默认不改 + 低频复盘”思路，并采纳老板「用户习惯不放 shared-memory；每次注入限制放宽；设置一步做好」的决定，新增 `lib/experience.js`、`experience.json` 与设置页经验学习卡片。默认最多注入 5 条/单条 400 字/合计 2000 字（可在 1–10 条、120–1000 字、500–8000 字范围调整），默认每天最多 1 次复盘、3 条写入、间隔 24 小时；只处理已完成且验收通过的普通任务（跳过 `watch-check` 与未通过 doneProbe 的任务），证据不足不写；用户习惯/任务状态仍只在内部。shared-memory 通过现有 `kb.py` 调用（优先当前 profile 的 `dsh-shared-memory` 脚本，本地写入用 profile 配置的 root；找不到时仍保存内部并显示错误），不新增常驻提示或大工具 schema。详见内部《记忆分层与经验学习-需求确认与设计-20261227.md》。
 
 - 2026-12-26（v0.2.1 发布）：版本升至 0.2.1；纳入 Antigravity（CLI/桌面）派活目标与随包 `@tanson515/agent-mesh@^0.2.2`、无损省 token 根因修复（owner 常驻规则改 DSH systemPrompt 单份动态 section，旧 pre-step 仅兼容回退；owner 消息去重与旧完成不进快照）、按需工具帮助 `dazongguan_help`、中英双语 README。已发布 GitHub `v0.2.1` tag/Release、官方 npm `dsh-dazongguan@0.2.1`（latest；tarball shasum `0165cc4c768ce02c9575d4060dbf8f7e7f3691c5`，下载校验一致）；插件市场 PR #26763 已更新为 v0.2.1 说明并留发布评论（条目无 version 字段、自动映射 npm；PR 仍 open/双检查绿，待维护者合并）。
 - 2026-12-26（GitHub 中英双语 README）：新增完整英文说明 [README.en.md](README.en.md)（功能总览、派活规则、agent-mesh 前置、备份还原、安装、开发、面板、文档）；本 README 顶部加中英文语言切换与英文简短介绍，文档列表加入英文版。依据：老板要求「github上需要写中英文双版面的说明」。只改文档，不改功能代码/数据。

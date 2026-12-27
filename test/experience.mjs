@@ -1,0 +1,145 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { createStore } from '../lib/store.js'
+import {
+  defaultExperienceSettings, sanitizeExperienceSettings, parseExperienceCards, buildInjectionBlock,
+  buildSharedMemoryDraft, buildReviewPrompt, createExperienceService, termsOf, scoreExperienceCard, defaultExperienceState,
+} from '../lib/experience.js'
+
+let pass = 0
+async function ok(name, fn) {
+  try { await fn(); console.log('ok -', name); pass++ }
+  catch (e) { console.error('FAIL -', name, '\n', e.stack || e); process.exitCode = 1 }
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+await ok('experience settings defaults and clamps', () => {
+  const d = defaultExperienceSettings()
+  assert.equal(d.enabled, true)
+  assert.equal(d.writeTarget, 'local')
+  assert.equal(d.maxCards, 5)
+  assert.equal(d.maxInjectionChars, 2000)
+  assert.equal(d.dailyReviewCalls, 1)
+  const s = sanitizeExperienceSettings({ maxCards: 99, maxInjectionChars: 99999, perCardChars: 1, dailyReviewCalls: -2, dailyReviewCards: 0, reviewIntervalHours: 999, writeTarget: 'hack' })
+  assert.equal(s.maxCards, 10)
+  assert.equal(s.maxInjectionChars, 8000)
+  assert.equal(s.perCardChars, 120)
+  assert.equal(s.dailyReviewCalls, 0)
+  assert.equal(s.dailyReviewCards, 1)
+  assert.equal(s.reviewIntervalHours, 168)
+  assert.equal(s.writeTarget, 'local')
+  assert.equal(sanitizeExperienceSettings({ writeTarget: 'configured' }).writeTarget, 'configured')
+  assert.equal(sanitizeExperienceSettings({ writeTarget: 'off' }).writeTarget, 'off')
+})
+
+await ok('parse experience cards rejects invalid and dedupes', () => {
+  const json = JSON.stringify({ cards: [
+    { taskId: 't1', title: '派活先查原会话', cue: '同一个任务继续推进时', lesson: '先查原负责 agent 原会话，不要直接改派', evidence: '任务 t1 验收通过', confidence: 'high', tags: ['dispatch'] },
+    { taskId: 't1', title: '重复', cue: '同一个任务继续推进时', lesson: '先查原负责 agent 原会话，不要直接改派', confidence: 'low' },
+    { taskId: 'other', title: '不存在的任务', cue: 'x', lesson: 'y', confidence: 'low' },
+    { taskId: 't1', title: '空', cue: '', lesson: '', confidence: 'low' },
+  ] })
+  const cards = parseExperienceCards(json, ['t1'])
+  assert.equal(cards.length, 1)
+  assert.equal(cards[0].confidence, 'high')
+  assert.ok(cards[0].tags.includes('dazongguan-experience'))
+  assert.ok(cards[0].tags.includes('work-method'))
+  assert.deepEqual(parseExperienceCards('not json', ['t1']), [])
+})
+
+await ok('experience injection block respects budgets and labels untrusted reference', () => {
+  const cards = [
+    { title: 'A', cue: '等老板决定时', lesson: '列出选项和影响，不替老板选', confidence: 'high', key: 'k1' },
+    { title: 'B', cue: '任务卡住时', lesson: '先查原会话再决定是否续派', confidence: 'medium', key: 'k2' },
+  ]
+  const block = buildInjectionBlock(cards, { maxCards: 2, maxChars: 2000, perCardChars: 400 })
+  assert.ok(block.includes('仅作方法参考'))
+  assert.ok(block.includes('等老板决定时') && block.includes('先查原会话'))
+  const one = buildInjectionBlock(cards, { maxCards: 1, maxChars: 2000, perCardChars: 400 })
+  assert.ok(one.includes('A') && !one.includes('先查原会话'))
+  const tiny = buildInjectionBlock(cards, { maxCards: 2, maxChars: 100, perCardChars: 400 })
+  assert.ok(tiny.length < 200)
+})
+
+await ok('experience relevance scoring uses task terms and ignores generic terms', () => {
+  const card = { title: '派活续接', cue: '原负责 agent 会话还在时', lesson: '先回原会话续接，不直接改派', tags: ['dispatch'], confidence: 'high' }
+  const terms = termsOf('这个任务之前派给了原 agent，请回原会话续接并报告本轮进度')
+  assert.ok(terms.size > 0)
+  const s = scoreExperienceCard(card, terms)
+  assert.ok(s >= 2, 'task-related terms score')
+  assert.equal(scoreExperienceCard(card, new Set()), 0)
+  assert.equal(scoreExperienceCard({ title: '无关经验', cue: '天气', lesson: '多喝水' }, termsOf('请检查服务器端口')), 0)
+})
+
+await ok('shared-memory draft has valid frontmatter and compact sections', () => {
+  const { key, draft } = buildSharedMemoryDraft({
+    title: '先查原会话', cue: '同一个任务继续推进时', lesson: '先查原负责 agent 原会话，不要直接改派',
+    evidence: '任务 t1 验收通过', confidence: 'high', tags: ['dispatch', 'agent:opencode'],
+  })
+  assert.match(key, /^dazongguan\/lesson-[a-f0-9]{10}$/)
+  assert.ok(draft.startsWith('---\n'))
+  assert.ok(draft.includes('project: dazongguan'))
+  assert.ok(draft.includes('type: note'))
+  assert.ok(draft.includes('## 适用场景') && draft.includes('## 工作法') && draft.includes('## 证据') && draft.includes('## 置信度'))
+})
+
+await ok('review extracts cards, writes local shared-memory, records status and audit; no tasks skip', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-exp-test-'))
+  try {
+    const store = createStore(dir)
+    store.saveSettings({ onboardingDone: true, onboardingStage: 'ready', channels: { sessionId: 'owner-x' }, experience: { enabled: true, read: true, autoWrite: true, writeTarget: 'local', dailyReviewCalls: 1, dailyReviewCards: 3, maxCards: 5, maxInjectionChars: 2000, perCardChars: 400, reviewIntervalHours: 24 } })
+    const calls = []
+    let llmCalls = 0
+    const llm = { async complete() { llmCalls++; return { text: JSON.stringify({ cards: [{ taskId: 'task-done', title: '先查原会话', cue: '同一个任务继续推进时', lesson: '先查原负责 agent 原会话，不要直接改派', evidence: '任务 task-done 已完成', confidence: 'high', tags: ['dispatch'] }] }), tokens: 123 } } }
+    const service = createExperienceService({ store, llm, dataDir: dir, runKbOverride: async (args) => {
+      calls.push(args)
+      if (args[0] === 'search') return JSON.stringify({ entries: [] })
+      if (args[0] === 'upsert') return JSON.stringify({ id: 'exp-test-001', key: 'dazongguan/lesson-test' })
+      return ''
+    } })
+    const none = await service.reviewNow({ force: true, manual: true })
+    assert.equal(none.skipped, 'no-tasks')
+    assert.equal(llmCalls, 0)
+    const now = Date.now()
+    store.upsertTask({ id: 'task-done', title: '把任务交接回原会话', status: 'done', agent: 'opencode', notes: '原计划已完成', updatedAt: now, source: 'insight' })
+    const r = await service.reviewNow({ force: true, manual: true })
+    assert.equal(r.ok, true)
+    assert.equal(llmCalls, 1)
+    assert.equal(r.cards.length, 1)
+    assert.equal(r.cards[0].published, true)
+    assert.ok(calls.some((a) => a[0] === 'upsert' && a.includes('--file')))
+    const st = service.getStatus()
+    assert.equal(st.state.totalReviews, 1)
+    assert.equal(st.state.totalCards, 1)
+    assert.equal(st.state.tokensToday, 123)
+    assert.equal(st.recentCards.length, 1)
+    assert.ok(store.loadAudit(20).some((x) => x.type === 'experience_reviewed' && x.cards === 1 && x.published === 1))
+  } finally {
+    try { fs.rmSync(dir, { recursive: true, force: true }) } catch { /* self-created temp */ }
+  }
+})
+
+await ok('auto review respects disabled, interval and daily budget without calling llm', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-exp-test2-'))
+  try {
+    const store = createStore(dir)
+    store.saveSettings({ onboardingDone: true, onboardingStage: 'ready', experience: { enabled: true, autoWrite: true, dailyReviewCalls: 0 } })
+    store.upsertTask({ id: 't', title: 'x', status: 'done', updatedAt: Date.now() })
+    let llmCalls = 0
+    const llm = { async complete() { llmCalls++; return { text: '{"cards":[]}', tokens: 1 } } }
+    const service = createExperienceService({ store, llm, dataDir: dir, runKbOverride: async () => '{"entries":[]}' })
+    const r = await service.maybeAutoReview(Date.now())
+    assert.equal(r.skipped, 'budget')
+    assert.equal(llmCalls, 0)
+    store.saveSettings({ experience: { enabled: false } })
+    const r2 = await service.maybeAutoReview(Date.now())
+    assert.equal(r2.skipped, 'disabled')
+    assert.equal(llmCalls, 0)
+  } finally {
+    try { fs.rmSync(dir, { recursive: true, force: true }) } catch { /* self-created temp */ }
+  }
+})
+
+console.log(`${pass} experience checks passed`)

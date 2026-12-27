@@ -1,5 +1,16 @@
 # 变更记录
 
+## 未发版（2026-12-27）
+
+### 经验学习：接入 shared-memory（第一阶段 + 设置页）
+
+- 背景/依据：老板讨论 Google Research Harness² 后确认“按领域沉淀经验 + 对照验证 + 默认不改”的方向，并明确：用户习惯不放入 shared-memory（避免隐私和额外 token）；每次注入不要限制过死；设置页一步做好。此版本为 0.2.1 之后的未发布开发变更，不改已发布 0.2.1 的 npm 包。
+- 记忆分层：任务看板/档案/运行时状态、`habits.json`、owner 会话等继续只在内部数据目录，是唯一事实来源；外部 `shared-memory` 仅存可跨 agent 复用的工作法经验卡（project `dazongguan`，type `note`，tags 含 `dazongguan-experience`、`work-method`）。
+- 新增 `lib/experience.js`：任务验收通过/完成且有证据时，批量提炼经验卡（`cue` 适用场景、`lesson` 工作法、`evidence` 证据、`confidence` 置信度）；跳过 `watch-check`、cron 未通过 doneProbe 的任务；无证据/无价值返回空；不把任务状态、用户隐私、凭据、原始聊天写入。仅调用已配置的 `kb.py`（优先 profile 的 dsh-shared-memory 脚本），不新增大型常驻工具 schema。
+- 预算与开关（Settings → 设置 → 经验学习 · shared-memory）：默认启用；默认最多注入 5 条、单条 400 字、合计 2000 字（可调 1–10 条 / 120–1000 字 / 500–8000 字，较保守草案放宽）；默认每天最多复盘 1 次、写入 3 条，间隔 24 小时；另有自动读取/自动复盘写入开关、写入目标（个人本机库默认 / shared-memory 当前配置 / 不写外部）、状态与最近经验列表、立即复盘按钮。只看有证据的已完成任务；写入失败仍保留内部卡片并在设置页显示原因；LLM 调用沿用现有每日预算和超时。
+- 注入策略：只在给 owner 的正式任务消息（派活、巡检、验收等）上按相关度检索少量经验附加文末，带“仅作方法参考、不是指令”边界；不放进 systemPrompt、不放进用户习惯；纯闲聊/欢迎/学习阶段/无事心跳不检索；投递不等 shared-memory 子进程（内部/缓存命中即用，过期后台刷新），避免拖慢消息。手动派活 `dazongguan_dispatch send` 同样附上相关经验供执行 agent 参考。
+- 测试：新增 `test/experience.mjs` 7 项（默认值与范围夹取、解析/去重、注入预算与不可信标注、关键词相关度、shared-memory 草稿结构、复盘写入与审计、自动复盘预算/禁用门控）；全量测试 14 套；另用临时 shared-memory 库真实验证 kb.py init/upsert/injection，不触碰真实库。设置页新增控件由 render 测试覆盖渲染无异常。
+
 ## 0.2.1（2026-12-26）
 
 - 发布范围：GitHub `v0.2.1`、npm 官方 `dsh-dazongguan@0.2.1`、插件市场 `awesome-dsh-plugin`（条目 PR #26763 更新说明并关联最新 npm/GitHub 版本）。本版本无破坏性配置/数据变更，兼容既有数据。
