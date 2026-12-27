@@ -2,7 +2,8 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { meshFetch, attachBundledAgentMesh } from './lib/mesh.js'
+import { meshFetch } from './lib/mesh.js'
+import { createToolDependencyManager } from './lib/tool-deps.js'
 import { createStore, defaultDataDir, sanitizeTrigger, localDateString, onboardingStageOf } from './lib/store.js'
 import { createEngine } from './lib/engine.js'
 import { syncTasksFromLedger, buildAgentDirectory } from './lib/insight.js'
@@ -28,18 +29,18 @@ export function apply(ctx, config = {}) {
   const dataDir = config?.dataDir || defaultDataDir()
   const store = createStore(dataDir)
   const backup = createBackupService({ store, dataDir })
-  const engine = createEngine({ ctx, store, backup })
+  const log = (msg) => { try { ctx.logger?.info?.('dazongguan: ' + msg) } catch { /* ignore */ } }
+  const toolDeps = createToolDependencyManager({
+    ctx,
+    store,
+    log,
+    audit: (type, data) => { try { store.appendAudit({ type, ...(data || {}) }) } catch { /* ignore */ } },
+  })
+  void toolDeps.start()
+  const engine = createEngine({ ctx, store, backup, toolDeps })
   engine.start()
   ctx.effect(() => () => { engine.stop() })
-
-  const log = (msg) => { try { ctx.logger?.info?.('dazongguan: ' + msg) } catch { /* ignore */ } }
-
-  // 大总管随包依赖了 agent-mesh；用户若已单独安装并启用它，attach 会直接跳过，
-  // 否则由这里加载随包的那份来启动网关（避免要求用户再装一个插件）。
-  ctx.effect(() => attachBundledAgentMesh(ctx, {
-    log,
-    audit: (type, error) => store.appendAudit({ type, error: String(error || '').slice(0, 300) }),
-  }))
+  ctx.effect(() => () => { toolDeps.dispose() })
 
   async function settingsForClient() {
     const s = store.loadSettings()
@@ -59,7 +60,7 @@ export function apply(ctx, config = {}) {
         const hb = store.loadHabits()
         const habits = { updatedAt: hb.updatedAt || 0, habits: hb.habits || [] }
         const dossiers = store.loadDossiers()
-        return { settings, state, triggers, tasks, llm: { provider: sel.provider, model: sel.model }, dataDir, running: engine.getRunning(), ledger, habits, dossiers, watches: store.loadWatches(), suggestions: store.loadSuggestions(), backup: backup.getStatus(store.loadSettings()), experience: engine.experience.getStatus(), maintenance: { settings: settings.maintenance, status: store.loadMaintenance() } }
+        return { settings, state, triggers, tasks, llm: { provider: sel.provider, model: sel.model }, dataDir, running: engine.getRunning(), ledger, habits, dossiers, watches: store.loadWatches(), suggestions: store.loadSuggestions(), backup: backup.getStatus(store.loadSettings()), experience: engine.experience.getStatus(), maintenance: { settings: settings.maintenance, status: store.loadMaintenance() }, tools: toolDeps.status() }
       }
       case 'run': {
         // 与后台 tick 互斥（并发会重复投递/重复派活/洞察互相覆盖）
@@ -774,11 +775,23 @@ export function apply(ctx, config = {}) {
     },
   ]
   try {
+    const dispatchTool = tools.find((def) => def.name === 'dazongguan_dispatch')
     ctx.inject(['tools'], (scoped) => {
       for (const def of tools) {
+        if (def === dispatchTool) continue // 派活依赖工具可用性确认后再注册（缺失时不出现在模型工具列表里）
         try { scoped.effect(() => scoped.tools.register(def)) } catch (e) { log('tool register failed: ' + String(e?.message || e)) }
       }
     })
+    if (dispatchTool) {
+      void Promise.resolve(toolDeps.start()).then(() => {
+        if (toolDeps.isDisposed() || !toolDeps.isAvailable('mesh')) return
+        try {
+          ctx.inject(['tools'], (scoped) => {
+            try { scoped.effect(() => scoped.tools.register(dispatchTool)) } catch (e) { log('dispatch tool register failed: ' + String(e?.message || e)) }
+          })
+        } catch (e) { log('dispatch tool context unavailable: ' + String(e?.message || e)) }
+      }).catch((e) => log('dispatch tool readiness error: ' + String(e?.message || e)))
+    }
   } catch (e) { log('tools service unavailable: ' + String(e?.message || e)) }
 
   // ── RPC route ────────────────────────────────────────────────────────────

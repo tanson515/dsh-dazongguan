@@ -143,4 +143,28 @@ await ok('auto review respects disabled, interval and daily budget without calli
   }
 })
 
+await ok('unavailable shared-memory disables review and injection before any LLM call', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-exp-test3-'))
+  try {
+    const store = createStore(dir)
+    store.saveSettings({ onboardingDone: true, onboardingStage: 'ready', experience: { enabled: true, read: true, autoWrite: true, writeTarget: 'local' } })
+    store.upsertTask({ id: 't-unavail', title: '不可用测试任务', status: 'done', updatedAt: Date.now() })
+    let llmCalls = 0
+    const llm = { async complete() { llmCalls += 1; return { text: '{"cards":[{"taskId":"t-unavail","title":"不应生成","cue":"场景","lesson":"方法","evidence":"证据","confidence":"high"}]}', tokens: 1 } } }
+    const service = createExperienceService({ store, llm, dataDir: dir, availability: () => ({ available: false, reason: 'shared-memory 未安装' }) })
+    const r = await service.reviewNow({ force: true, manual: true })
+    assert.equal(r.skipped, 'unavailable')
+    const auto = await service.maybeAutoReview(Date.now())
+    assert.equal(auto.skipped, 'unavailable')
+    assert.equal(llmCalls, 0, 'unavailable tool must not call LLM')
+    assert.equal((service.getStatus().recentCards || []).length, 0, 'unavailable tool must not save fake internal cards')
+    assert.equal(await service.injectionForText('请处理任务：原会话续接和验收'), '')
+    const st = service.getStatus()
+    assert.equal(st.available.configured, false)
+    assert.match(st.available.unavailableReason, /shared-memory 未安装/)
+  } finally {
+    try { fs.rmSync(dir, { recursive: true, force: true }) } catch { /* self-created temp */ }
+  }
+})
+
 console.log(`${pass} experience checks passed`)

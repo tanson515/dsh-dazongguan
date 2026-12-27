@@ -746,7 +746,7 @@ window.__ModuleLoader__.load({
         : T('还没有复盘过（每晚维护会在了解你完成后自动复盘一次）', 'No review yet (nightly maintenance runs after insight)')
       const exAvailText = exAvail.configured
         ? T(`共享库：已找到 kb.py（${exAvail.localRoot || exAvail.server || 'shared-memory 默认库'}）`, `Shared library: kb.py found (${exAvail.localRoot || exAvail.server || 'default shared-memory library'})`)
-        : T('未找到 shared-memory 的 kb.py；经验会先保存在内部，外部写入会失败', 'shared-memory kb.py not found; experience stays internal and external writes fail')
+        : T(`shared-memory 不可用：${exAvail.unavailableReason || '未找到 kb.py'}；经验学习已停用（不自动复盘、不注入、不消耗 LLM）`, `shared-memory unavailable: ${exAvail.unavailableReason || 'kb.py not found'}; experience learning is disabled (no review, injection or LLM calls)`)
       const exConfText = (v) => ({ high: T('高', 'high'), medium: T('中', 'medium'), low: T('低', 'low') }[v] || T('中', 'medium'))
       const settingsTab = form ? h('div', null,
         h('div', { style: S.card },
@@ -792,7 +792,7 @@ window.__ModuleLoader__.load({
             h('div', { style: S.row },
               h('span', { style: { ...S.badge, fontWeight: 600, color: exAvail.configured ? 'var(--dsw-alias-state-success-primary, #1a9c62)' : 'var(--dsw-alias-label-tertiary)', borderColor: 'transparent', background: exAvail.configured ? 'rgba(26,156,98,.10)' : 'var(--dsw-alias-bg-layer-1)' } }, exAvail.configured ? T('共享库可用', 'Shared library ready') : T('共享库未找到', 'Shared library missing')),
               h('span', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)', flex: '1 1 280px', minWidth: 0 } }, exAvailText),
-              h('button', { type: 'button', style: { ...S.btnGhost, height: 30, fontSize: 12, marginLeft: 'auto' }, disabled: busy || !form.experienceEnabled, onClick: () => { void runExperienceReview() } }, busy ? T('处理中…', 'Working…') : T('立即复盘', 'Review now'))),
+              h('button', { type: 'button', style: { ...S.btnGhost, height: 30, fontSize: 12, marginLeft: 'auto' }, disabled: busy || !form.experienceEnabled || !exAvail.configured, onClick: () => { void runExperienceReview() } }, busy ? T('处理中…', 'Working…') : T('立即复盘', 'Review now'))),
             h('div', { style: { ...S.hint, marginTop: 5 } }, exStatusText),
             exs.lastError ? h('div', { style: { ...S.err, marginTop: 4 } }, exs.lastError) : null,
             h('div', { style: { ...S.hint, marginTop: 5, display: 'flex', flexWrap: 'wrap', gap: '4px 12px' } },

@@ -29,11 +29,11 @@
 | 任务运行时（N15） | `lib/task-runtime.js` 确定性扫非归档 paused 任务：可选 `resumeProbe` 白名单只读探针（`pythonModules` 顶层模块 / `http` / `tcp` / `file` / `manual`；HTTP/TCP 仅本机，文件须绝对路径，禁止任意命令）到 `resumeEveryMinutes` 就用代码判定；met 自动 `paused→doing` 并写 `resumedBy='probe'` / `resumeCheckNote`、创建去重持久化工作单；not_met/unknown/error 保持暂停并排下次（error 最多5分钟重试），manual 生成人工核查工作单而不是假装满足。`task-runtime.json` 工作单由 E2 文末【任务运行时工作单】强制处理；`dazongguan_work`（`list` / `receipt id outcome=done|blocked summary`）回执后关闭，未回执按10分钟起指数退避重投（最长6小时）；`blocked` 的 resume 回执会把任务退回 paused 并延后重试，不留在假 doing。内部探针/复查不改任务 `updatedAt`，不污染「本轮有变化」。完成验收 `doneProbe` 必须机器可判（pythonModules/http/tcp/file，不接受 manual；人工验收用 status=review）：不通过自动重开 `doing` + 建修复工作单，通过才记 `verification.passed`。E2 被停用时运行时也停，避免把任务改 doing 后无人派活。探针按并发池（生产4路，整轮8秒预算）运行防慢探针拖过30秒节拍，单次E2最多带8张工作单；归档/删除/已完成任务的排队单自动取消（`runtime_work_cancelled`），验收通过清理同任务待办；验收修复 blocked 也退回 paused 并审计 `runtime_verification_reverted`；E2 已送达后的记账失败只记 `post_delivery_error`，不误报唤醒失败、不撤销已投递队列。审计：`runtime_probe/runtime_resumed/runtime_tick/runtime_resume_reverted/runtime_verification_reverted/runtime_work_created/runtime_work_dispatched/runtime_work_receipt/runtime_work_cancelled/task_verified/task_reopened/post_delivery_error` 等 |
 | 每晚任务状态盘点（N16） | 每天本地 **03:00–03:59** 首次调度触发（错过当晚不补，次日再来）：向大总管发【每晚任务状态盘点】，冻结自动探针恢复/自动派活/巡检/同步，且**推迟当晚 03:00 备份**，等盘点 `dazongguan_reconcile action=finish` 后下一 tick 才 `backup.kick`（15 分钟未 finish 自动超时解冻；盘点中改总开关也保持冻结）。提示列全部未归档任务，要求用原会话最近结果/文件/进程/探针等真实证据核对，不能靠旧台账/对话记忆；明确有证据才 `dazongguan_task update` 纠正，疑点用 `dazongguan_reconcile mark_review taskId note` 不改状态并在任务列表/面板显示「⚠ 待老板核对」，核实后用 `clear_review` 或普通 update 清除。N14 心跳会复述待核对疑点、不代老板决定。老板要求可立即跑：`dazongguan_reconcile action=trigger` 在下一 tick 启动一轮（不限于03点窗口、不叠加），审计标 manual；2026-12-25 19:09 手动实测约2分43秒完成，查10条纠正2条真实错位、待核对0。**漏项找回**：提示附「台账/档案有、看板无对应任务」候选（非事实，须回原会话核实）：补回用 `missing_added taskId=刚补回任务id` 留痕（关联任务存在时隐藏线索、任务再丢重现）、确无效用 `missing_ignore`、不确定用 `missing_review` 并进 N14/状态提示；19:27 实测找回并补建1条丢失的持续任务。**还原后自动**：成功还原 worker 写 `reconcile-after-restore.json`，新 DSH ready 首个 tick 自动请求同一盘点（`requestedBy=backup_restore`、`manual:false`），消费成功才标已用；失败/回滚不写标记。每轮生成 `runId` 写提示，盘点写动作需带当前 running 的 runId（防超时旧轮误结束/污染新轮）；待核对漏项存快照，来源资料被删/回退仍会提醒 |
 | 大总管新会话续接（N17） | **同一个大总管**换干净会话，不是换人/继任。架构：`lib/owner-lifecycle-state.js` 是 owner 状态唯一入口（版本/归一化/状态机/失败与重试节流/老板可读失败摘要），`lib/owner-lifecycle-runtime.js` 管生命周期编排（候选/接管/恢复/修复/换会话），`owner-dialogue.js` 口头线索，`owner-bootstrap.js` 统一提示词，`dsh-session-log.js` 与 insight 共用日志解析，`owner-text.js` 纯文本剪裁/脱敏；首次上线、工作区修复、换会话共用 `createOwnerSessionCandidate`/`adoptOwnerSessionCandidate` 原语，**都先投递提示成功后再切 settings**；三类接管共用 `state.ownerSessionActivation`（kind + phase + candidate）持久化，tick 启动恢复：settings 已指候选→收尾，未切→清候选并按 kind 重置重试；`ownerSessionRotation` 只保留请求/结果。待归档统一走 `pendingOwnerCleanup`；归档失败写 `ownerArchiveFailures`、积压投递失败写 `ownerBacklogFailure` 并限频审计；`ownerLifecycleVersion=1`，状态统一由 owner-lifecycle-state.js 归一化/迁移，工具 `status` 同时显示失败摘要。自动：仅大总管会话且 ready/启用时，DSH `contextPressure` 到 75% 写一次换会话请求（requested/失败/冷却期不自动叠加；等待超时 expired 下次高压力可再请求）；手动：老板说换会话，`dazongguan_session action=rotate`（`status` 返回中文状态+进行中接管）。`engine.tick` 只在旧会话 `running=false`且无 pendingInput、无非 context 排队、备份不在跑时执行（每次等待/提炼/新建后都在切换前复核，旧会话又忙就丢弃空白候选并回等待）：同工作区新建标题「大总管」→投递简短「新会话上岗」提示（自称同一个大总管，旧会话归档只作历史；先按需读任务看板、了解我/用户习惯，只对进行/等待/暂停/待办读档案，不必全读，不靠旧聊天/摘要当事实，不再念欢迎词）→成功后才切 `settings.channels.sessionId`→归档旧会话/审计/记 `lastOwnerRotation`/未读积压转投；任何创建/重命名/投递失败标 failed，新建空白候选立即归档（归档失败入 pendingOwnerCleanup 由 tick 重试），不并发两个大总管。等待旧会话空闲时备份照常跑；超过15分钟仍不空闲标记 expired（暂缓，下次压力高可自动再请求，老板也可手动重试），不会卡住自动化和备份。不压缩、不 fork、不删旧会话。**口头小事**：轮换时读旧会话日志里老板真实发言与大总管文字回复（排除心跳/盘点/系统注入，最近24个老板发言且≤16000字，敏感凭据脱敏），用受控 LLM（maxTokens1200/30s）对照当前任务（含已归档标题）与习惯/关注项提炼“未落盘的旧聊天口头小事”≤8条，放进新会话上岗提示并注明只是提醒不是事实、须由新会话核实并落盘；LLM失败/输出坏则退化为最近5条老板原话摘录，不阻断换会话。**立即巡检**：换会话收尾写持久化 `ownerRolloverPatrolPending`，tick 显式消费并强制对新 owner 跑一次 E2（即使 E2 配置里残留旧 sessionId 也强制投新；夜间盘点/还原提示成功收下时视为巡检并审计 via nightly；E2停用/owner已变则审计跳过），成功才清标志，投递失败保留标志+撤销 lastRun 下一 tick 重试 |
-| 派活（agent-mesh） | `dazongguan_dispatch`：`agents` 看分工、忙闲、**任务归口（原 agent + 原会话候选）**与派活规则；`send` 派给 opencode/hermes/dsh/antigravity/antigravity-desktop（带 `session` 续接原会话；恢复/续接已有看板任务时带 `existingTaskId`：不另建重复卡，mesh 任务挂回原任务并保持/恢复 `doing`，结果仍自动跟踪，paused 原任务必须先 update 复查记录再续派）；`status`/`tasks`/`sessions` 查进度与会话（sessions 列表仅 opencode 支持）。依赖 `@tanson515/agent-mesh@^0.2.2` **随包附带**：未单独启用时自动加载并启动网关，单独启用时沿用那一份 |
+| 派活（agent-mesh） | `dazongguan_dispatch`：`agents` 看分工、忙闲、**任务归口（原 agent + 原会话候选）**与派活规则；`send` 派给 opencode/hermes/dsh/antigravity/antigravity-desktop（带 `session` 续接原会话；恢复/续接已有看板任务时带 `existingTaskId`：不另建重复卡，mesh 任务挂回原任务并保持/恢复 `doing`，结果仍自动跟踪，paused 原任务必须先 update 复查记录再续派）；`status`/`tasks`/`sessions` 查进度与会话（sessions 列表仅 opencode 支持）。依赖 `@tanson515/agent-mesh@^0.2.2` **随包附带**：未单独启用时自动加载并启动网关，单独启用时沿用那一份 工具随包管理：未装→安装自带版；用户版本低→更新；高/相同→沿用；用户停用→按不可用；不可用时派活工具不注册、结果轮询跳过，不反复请求失败。 |
 | 关注/建议工具 | `dazongguan_watch`（list/add/update/remove/record 关注项与回写查看结果）、`dazongguan_suggestions`（list/respond 老板同意或拒绝主动建议）；`dazongguan_prefs` 可改 `discoveryEnabled/discoveryMode（ask/research/do）`；主动建议评审已并入每晚维护，`discoveryHours` 仅保留后端兼容，不再单独定时。 |
 | 按需工具帮助（无损省 token） | `dazongguan_help topic=<工具名>` 按需读各工具完整用法原文（17 个原工具说明完整保留在 `lib/tool-help.js`）；每轮工具 schema 只留精简说明和关键约束，避免长说明长期占用所有会话上下文。 |
 | 用户习惯 | 从会话提炼的长期习惯（分工、流程、身份安排、工作内容），常驻注入「大总管」会话；洞察页按 1/2/3 编号列清每条是什么、类别、依据与置信度 |
-| 经验学习（shared-memory） | 记忆分层：任务/用户习惯等私有数据继续只在大总管内部；可复用的工作法经验放外部 `shared-memory`（项目 `dazongguan`，默认只写个人/本机库，团队写入需手动切换）。随每晚维护自动复盘一次（无新完成任务/无证据不写；任务盘点未确认时保守过滤），手动「立即复盘」仍可随时；经验卡带适用场景/工作法/证据/置信度，可替代、可退役。派活/巡检/验收等具体任务消息按关键词只注入相关的少量经验（默认最多 5 条、单条 400 字、合计 2000 字，可在设置页调），不进入常驻系统提示，不放进用户习惯；设置页有总开关、读写开关、写入目标、注入上限、每次最多写入条数、共享库可用状态、最近经验与「立即复盘」按钮；独立复盘间隔/每日次数主配置已移除。纯闲聊/欢迎/学习阶段/无事心跳不检索。 关闭“自动复盘并写入”后每晚维护不会自动复盘（手动「立即复盘」仍可）；附文明确标注“已预先筛好，无需对同一批内容重复调用 kb_search”并带 ref 供 kb_get 全文，避免与 shared-memory 插件的全局使用提示形成重复检索。 |
+| 经验学习（shared-memory） | 记忆分层：任务/用户习惯等私有数据继续只在大总管内部；可复用的工作法经验放外部 `shared-memory`（项目 `dazongguan`，默认只写个人/本机库，团队写入需手动切换）。随每晚维护自动复盘一次（无新完成任务/无证据不写；任务盘点未确认时保守过滤），手动「立即复盘」仍可随时；经验卡带适用场景/工作法/证据/置信度，可替代、可退役。派活/巡检/验收等具体任务消息按关键词只注入相关的少量经验（默认最多 5 条、单条 400 字、合计 2000 字，可在设置页调），不进入常驻系统提示，不放进用户习惯；设置页有总开关、读写开关、写入目标、注入上限、每次最多写入条数、共享库可用状态、最近经验与「立即复盘」按钮；独立复盘间隔/每日次数主配置已移除。纯闲聊/欢迎/学习阶段/无事心跳不检索。 关闭“自动复盘并写入”后每晚维护不会自动复盘（手动「立即复盘」仍可）；附文明确标注“已预先筛好，无需对同一批内容重复调用 kb_search”并带 ref 供 kb_get 全文，避免与 shared-memory 插件的全局使用提示形成重复检索。 `dsh-shared-memory` 随包并自动管理版本（未装安装/低版本更新/高版本不动/停用尊重）；工具不可用时经验学习整体停用——不调用 LLM、不写卡、不注入，设置页显示不可用；需要系统 Python 3。 |
 | Agent 数据备份 + 按类别还原（N12） | 设置页独立开关**默认关闭**；打开并保存后立即做首次全量，之后每天在设定时间（默认约 03:00）做增量，错过后 DSH 下次运行补做。只备不可再生的核心数据，排除可重装运行时/依赖/工具包/缓存/日志；备份放在可配置目录（默认 `D:\DSH Workspace\dsh-dazongguan-backups`）。增量按 1MiB 内容块去重，SQLite 用 `VACUUM INTO` 做一致快照；每次备份的 meta 记录**本次实际新增** `newBytes/newChunks` 和**该备份点可还原文件总计** `totalBytes`，列表/面板同时显示两种口径（旧备份缺新增字段时只显示“可还原总计…（旧备份摘要未保存本次新增细节）”）；旧备份**永不自动删除**，已用备份空间看 `objectBytes`。凭证随备份保存，目录 ACL 仅当前 Windows 用户可读；内容不写日志/会话、不上传、不调用 LLM。可按「大总管数据 / DSH / opencode / Hermes / Mnemon」勾选**一键还原**：先自动做现网安全备份，再由独立助手结束 DSH 进程树、写回校验并重启；失败自动回滚。仅桌面版支持自动重启 |
 | 备份工具 | `dazongguan_backup`：`status` 看开关/上次结果/占用/下次时间，`list` 列备份时间点，`run` 立即做一次（首次全量、之后增量；开关没开不执行）；一键还原只在设置页确认，工具不自动触发 |
 
@@ -41,14 +41,23 @@
 
 同一条任务/项目必须**回原负责 agent 的原会话续接**（先 `dazongguan_dispatch action=agents` 看「任务归口」，带 `session` 发送）；**不得因为“是开发类”就改派 opencode 或其他 agent**。只有原会话确实过长/不可用、或老板明确要求换人时才换方式；原会话过长时也留在原 agent：新建会话并在消息里写清任务总结、项目目录、已有文档/进度与验收。只有全新任务才按「用来干什么」选人。
 
-## 派活前置：agent-mesh
+## 工具前置：agent-mesh 与 shared-memory（随包 + 自动版本管理）
 
-- 大总管本体可以直接安装运行：**巡检、任务看板、任务档案、关注、主动建议、给老板发消息**都由 DSH 宿主提供，不依赖 agent-mesh。
-- 要使用 `dazongguan_dispatch` 给 opencode / Hermes / DSH 派活、续接原会话、查任务进度，需要 **`@tanson515/agent-mesh`（0.2.2 或更新版本；Antigravity 适配器是 0.2.2 才有）**。大总管已把它声明为随包依赖（`^0.2.2`），**安装大总管时会一起装下，不需要用户另外找这个插件**。
-- 加载规则：如果 profile 已经单独安装并启用独立版 `@tanson515/agent-mesh`，大总管直接沿用你那一份；没有单独启用时，大总管会自动把随包的 `agent-mesh` 作为子插件加载并在 `127.0.0.1:4317` 启动网关，避免重复网关。profile 清单读不到时宁可不自动加载，也不和未知状态抢端口。
-- 启动后可查 `http://127.0.0.1:4317/health`，确认 `ok: true`、`ipc: true`（以及 `agents` 里有要派活的助手）。已有独立版时仍按它自己的版本运行；升级随包依赖后由大总管加载的版本也会随之更新。
-- 缺网关时（例如随包文件加载失败或单独安装的版本没启动），大总管仍能正常巡检和工作；`dazongguan_dispatch action=agents` 只显示大总管内部记的静态分工/任务归口，并明确提示未连上网关；`send`、`tasks`、`sessions`、`status` 会返回「agent-mesh 网关不可用（…）：大总管已随包依赖 `@tanson515/agent-mesh@0.2.2+`，但网关没有启动；请检查插件管理器，或单独安装并启用它后重试。原始错误：…」，不会假装派活成功。
-- 不要另起旧的外部 `gateway` 占用 4317；否则 DSH 插件无法通过 IPC 续接桌面会话。可派活的助手本身还需在 agent-mesh 配置里登记（opencode 需启动其 HTTP 服务；Hermes/Codex 走各自 CLI 登录态）。
+- 大总管本体可以直接安装运行：**巡检、任务看板、任务档案、关注、主动建议、给老板发消息**都由 DSH 宿主提供，不依赖这两个工具。
+- `@tanson515/agent-mesh`（派活/跨 agent 通信，当前随包 `^0.2.2`）和 `dsh-shared-memory`（跨 agent 共享经验库，随包 `^1.4.0`）都声明为**随包 dependencies**，安装大总管时一起装下。随包自动管理（老板 2026-12-27 确认）：
+  1. **用户没装**：通过 DSH `pluginManager.installBundle(<包>@<自带版>)` 安装自带版本并启用；
+  2. **用户已装但版本低于自带版**：用 `pluginManager.updateBundle` 更新到自带版本；
+  3. **用户版本高于自带版**：不动，继续用用户的更高版本；**相同**：沿用用户已装版本；
+  4. **用户已独立安装但明确停用**：尊重停用，不自动启用、不另挂随包副本，按工具不可用处理；
+  5. 当前 DSH 不支持 `pluginManager`、独立安装失败/被取消/需要重启时：回退把随包依赖作为子插件加载（`ctx.plugin`）；更新失败/取消时保留用户旧版并写审计，绝不双挂；profile 状态读不到时不冒险挂载，按不可用处理。
+  - 独立版已经启用时不再挂随包副本，避免双网关/双套 kb 工具与重复系统提示；运行状态/版本/模式可在总览的 `tools` 字段与审计 `tooldep_*` 查看。
+- **缺失就失去对应功能，不做还会失败的空跑**：
+  - agent-mesh 不可用：`dazongguan_dispatch` **不会注册**（模型工具列表里不出现），`trackDispatchTasks` 直接跳过、不发 HTTP、不反复写失败日志；任务看板/巡检/提醒/备份照常。若工具已注册但网关随后断开，调用仍返回清晰错误。
+  - shared-memory 不可用：经验学习整体停用——自动/手动复盘都在调用 LLM 前返回 `unavailable`，不生成/写入内部或外部卡片，不注入经验；设置页显示不可用并禁用「立即复盘」；核心功能照常。
+  - agent-mesh 网关正常后可查 `http://127.0.0.1:4317/health`（`ok:true`、`ipc:true`）；不要另起旧外部 gateway 占用 4317。
+  - shared-memory 的 `kb.py` 需要系统 Python 3（随包只带脚本，不带 Python 运行时）；安装/升级后若没有 Python 会影响该工具调用，需自行安装 Python 或配置 `python` 路径。
+- 缺失/版本管理相关审计：`tooldep_install_result/install_error/update_result/update_error/attached/attach_error/disabled/unavailable/profile_unknown`。
+
 
 ## Agent 数据备份与一键还原（N12）
 
@@ -70,13 +79,13 @@
 
 - 在 DSH 插件页/插件市场搜索安装（市场收录后可用）。
 - 直接从 GitHub 安装（命令行；把 `<profile>` 换成实际使用的 profile 名称）：`dsh plugin --profile <profile> add github:tanson515/dsh-dazongguan`
-- 插件依赖 `@tanson515/agent-mesh`，随包自动安装/加载，不需要另外找这个插件。
+- 插件依赖 `@tanson515/agent-mesh` 与 `dsh-shared-memory`（都随包附带、自动检查版本/安装/更新/回退加载）；不需要用户另外找这两个插件。缺失工具时对应功能停用，不空跑失败。
 
 ## 开发
 
 ```powershell
 pnpm install        # 开发依赖：jsdom / react / react-dom（渲染测试）
-npm test            # 当前 13 套：smoke / task-runtime / nightly / session-rollover / engine / session-flow / insight / watch / sync / client-smoke / mesh / render / backup
+npm test            # 当前 16 套：smoke / task-runtime / nightly / session-rollover / engine / session-flow / insight / watch / sync / client-smoke / mesh / render / backup / experience / maintenance / tool-deps
 ```
 
 - 运行环境：DSH 0.3.0-rc.5（`engines.dsh >=0.3.0-rc.1 <0.4.0`）；Node ≥ 22.15；无运行时第三方依赖（仅内置模块 + 宿主服务）。
@@ -101,6 +110,8 @@ npm test            # 当前 13 套：smoke / task-runtime / nightly / session-r
 - 内部需求与实现记录：`D:\DSH Workspace\dsh-dazongguan-internal\`（PRD、需求确认、实现计划；不随包发布）
 
 ## 变更记录
+
+- 2026-12-27（工具随包与版本管理，未发布）：老板确认 dsh-mnemon 不归本大总管管；缺工具时大总管失去对应功能（不失败空跑、省 token）；`dsh-shared-memory` 加入 dependencies 随包自动挂载/去重；两个工具（`@tanson515/agent-mesh` 与 `dsh-shared-memory`）都按自带版做版本管理——没有就安装、用户已装版本低于自带就更新、高于/相同不动、用户明确停用则尊重停用。新增 `lib/tool-deps.js`（semver 比较/决策/`pluginManager` 安装更新/`ctx.plugin` 随包回退挂载/状态审计），index 入口接入并在 mesh 不可用时延迟/不注册 `dazongguan_dispatch`；`trackDispatchTasks` 在 mesh 不可用时跳过（不发 HTTP、不写失败日志）；经验服务在 shared-memory 不可用时在调用 LLM 前停用自动/手动复盘、写入与注入，状态显示不可用；`resolveSharedMemoryTools` 也能从随包模块解析 `scripts/kb.py`。测试新增 `test/tool-deps.mjs` 8 项，`test/experience.mjs` 8 项，`test/maintenance.mjs` 11 项；全量 16 套。注意 `dsh-shared-memory` 为 MITNC-1.0 许可、依赖随包保留其 LICENSE；仍需系统 Python 3。
 
 - 2026-12-27（自动化合并隐患排查修复，未发布）：修复 4 个已确认问题——①维护阶段尊重经验学习总开关与 `autoWrite`（旧 `dailyReviewCalls`/`reviewIntervalHours`/`discoveryHours` 不再由 UI 写入，旧字段仅后端兼容）；②维护与 N16 任务盘点互斥：盘点任意 `due/active/expired` 阶段阻止维护启动，tick 准备启动盘点时若维护在跑则延后盘点；③`at` 晚于 16:00 时跨午夜补跑窗口按“最近一次已到期 due（今/昨）”计算并使用 due 日期；④维护各阶段前检查总开关/维护开关/停止标记/换会话激活状态，关闭后跳过后续阶段并标 partial。另加固：手动「立即维护」RPC 立即返回并由客户端轮询状态；E5 超时且 insight job 仍在运行时跳过主动建议评审；恢复/热重载 stop 时用 stopped 标记阻止后续阶段。shared-memory 重复提示排查：shared-memory 插件给所有 DSH agent 注入一段全局系统提示+3 个工具，大总管没有再写第二份同样系统提示；大总管只是在正式任务消息附上已预筛卡片，存在“owner 可能又调 kb_search”的重复检索风险；已给附文加“本轮无需为同一批内容重复调用 kb_search”、带 ref id，注入前仍按 key 去重内部/共享卡。测试 `test/maintenance.mjs` 增至 10 项、`test/experience.mjs` 7 项；全量 15 套。
 

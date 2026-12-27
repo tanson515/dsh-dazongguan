@@ -222,8 +222,16 @@
 - **E5 超时/停止**：E5 状态 timeout/error 且 ledger.job 仍 running 时 discovery 也 skipped；`stop()` 设置 `stopped=true` 阻止后续阶段（不强行中断进行中的 LLM 请求）。
 - **shared-memory 去重**：shared-memory 插件注入全局 `TOOL_SHARED_MEMORY` 系统提示与 kb 三工具；大总管不写重复系统提示，只在任务消息附预筛卡片。`buildInjectionBlock` header 增加“已预先筛好，本轮无需对同一批内容重复调用 kb_search；需要全文/其他项目再按需使用 kb_get/kb_search”，每卡带 `ref`，`maxChars <= header+40` 时返回空；`injectionForText` 继续按 key 合并内部/共享缓存去重。shared-memory 全局提示本身保留（未改该插件）。
 - **测试**：`test/maintenance.mjs` 10 项、`test/experience.mjs` 7 项；`npm test` 15 套。
+## 工具随包、自动版本管理与缺失降级（2026-12-27，未发布）
+
+- **规则**：`@tanson515/agent-mesh`（^0.2.2）与 `dsh-shared-memory`（^1.4.0）均为 dependencies；缺失→`pluginManager.installBundle(name@version,{saveExact:true})`；已装启用且低于自带→`updateBundle(name,version)`；高于/相同→沿用用户版本；已装但停用→尊重停用、不可用；用户启用独立版时不挂随包副本。没有/失败于 `pluginManager` 时：安装失败/取消/restart-required 回退 `ctx.plugin` 随包挂载；更新失败/取消保留旧独立版不双挂；profile 状态不可读→unavailable；全部顺序执行，审计 `tooldep_*`。
+- **模块**：新增 `lib/tool-deps.js`（`parseSemver/compareSemver/decideToolAction/resolveBundledTool/readProfileToolState/defaultProfileDir/createToolDependencyManager`）；profile 优先 `ctx.profileContext.dir`，回退 `DSH_HOME/profiles/$DSH_PROFILE` 或 overlayPaths；用户状态优先 profile `package.json` 的 dependencies/bundles + `node_modules/<pkg>/package.json`；无法读时用 `pluginManager.listBundles` 兜底。
+- **集成**：index 中先建 manager 并 `start()`（ctx.effect 负责 dispose），传给 `createEngine(toolDeps)`；`createExperienceService({availability})` 按 manager 状态在 LLM 前停用；engine `trackDispatchTasks` 增加 `mesh-unavailable` 短路；index 只在 manager 确认 mesh 可用后注册 `dazongguan_dispatch`（缺失时工具列表不出现，省 schema/token）；overview 返回 `tools` 状态。
+- **路径**：`resolveSharedMemoryTools` 追加 `createRequire(import.meta.url).resolve("dsh-shared-memory")` → `scripts/kb.py` 候选；回退 `ctx.plugin` shared-memory 时传 root/python（若已探测）。`display/config` 的 Python 外部依赖仍存在。
+- **测试**：`test/tool-deps.mjs` 8 项；`test/experience.mjs` 8 项；`test/maintenance.mjs` 11 项；全量 16 套。
 ## 变更记录
 
+- 2026-12-27（工具随包与版本管理，未发布）：新增 lib/tool-deps.js；dsh-shared-memory 加入随包依赖；agent-mesh/shared-memory 缺失安装、低版本更新、高版本/相同沿用、停用尊重；缺失时派活工具不注册/追踪跳过、经验学习在 LLM 前停用；测试新增 tool-deps 8 项，全量 16 套。详见正文与 CHANGELOG。
 - 2026-12-27（合并隐患排查修复，未发布）：修复 autoWrite 未生效、维护与盘点可能并发、at 跨午夜补跑失效、运行中关闭开关仍跑后续阶段；手动立即维护改为后台启动+轮询；shared-memory 预筛经验加防重复检索说明与 ref/预算去重。详见正文与 CHANGELOG。
 - 2026-12-27（自动化任务合并，未发布）：按老板确认的方案，将 E5 了解你改为每晚维护、经验复盘/主动建议并入同一后台维护任务、E6/E7/E9 合并为任务与会话巡检；保留 agent-mesh 派活结果独立轮询并提前处理、盘点冻结/备份/心跳/探针/换会话独立；新增设置页每晚维护卡片与迁移/审计/测试。依据：老板 2026-12-27 方案确认与「ok没问题，开工」。
 - 2026-12-27（经验学习 shared-memory 第一阶段 + 设置页）：按 Harness² 思路与老板决定，新增内部/外部记忆分层说明（任务状态/用户习惯留内部，shared-memory 仅存工作法经验）、写入/读取/预算/审计/设置页控件与“不把用户习惯放外部、不常驻注入、不每步复盘”的边界；实现 `lib/experience.js`、`experience.json`、`experience.review` RPC 与设置页卡片。依据：老板 2026-12-27 确认“用户习惯不放 shared-memory；注入限制放宽；设置一步做好”。仅改开发工作树（未发布新 npm 版本）。

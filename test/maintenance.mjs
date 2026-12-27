@@ -242,5 +242,30 @@ await ok('manual maintenance returns immediately after starting background job; 
   } finally { fs.rmSync(d, { recursive: true, force: true }) }
 })
 
+await ok('missing agent-mesh skips dispatch tracking without fetch or repeated failure logs', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-maint-nomesh-'))
+  try {
+    const st = createStore(d)
+    let fetchCalls = 0
+    globalThis.fetch = async () => { fetchCalls += 1; throw new Error('must not fetch when mesh unavailable') }
+    const toolDeps = {
+      status: () => ({ sharedMemory: { available: true }, mesh: { available: false, state: 'unavailable' } }),
+      isAvailable: (key) => key !== 'mesh',
+      isDisposed: () => false,
+      start: async () => {},
+    }
+    const cf = { get(name) { if (name === 'sessionController') return { async prompt() { return { accepted: true } }, async create() { return { sessionId: 's' } }, async list() { return { items: [] } }, async state() { return { running: false, pendingInput: [] } } }; return undefined } }
+    const en = createEngine({ ctx: cf, store: st, toolDeps })
+    st.upsertTask({ id: 'task-no-mesh', title: '缺 mesh 派活任务', status: 'doing', source: 'dispatch', agent: 'opencode', meshTaskId: 't_missing', trackedDone: false, notified: false, updatedAt: Date.now() })
+    const before = st.loadAudit(50).length
+    const r = await en.trackDispatchTasks(Date.now())
+    assert.equal(r.skipped, 'mesh-unavailable')
+    assert.equal(fetchCalls, 0)
+    const after = st.loadAudit(50).length
+    assert.equal(after, before, 'no error log spam when mesh is missing')
+    assert.ok(st.loadAudit(50).every((a) => a.type !== 'mesh_track_error'))
+  } finally { fs.rmSync(d, { recursive: true, force: true }) }
+})
+
 console.log(`${passed} maintenance checks passed`)
 fs.rmSync(dir, { recursive: true, force: true })

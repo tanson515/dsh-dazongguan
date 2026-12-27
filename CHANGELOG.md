@@ -34,6 +34,20 @@
 - **shared-memory 提示词去重排查**：已安装的 shared-memory 插件（1.4.0）会给 DSH agent 注入一段 `TOOL_SHARED_MEMORY` 全局系统提示（提示开工用 `kb_search`、报错查 pitfall、修好后 `kb_upsert`）和 `kb_search/kb_get/kb_upsert` 工具；大总管没有写第二份同样系统提示，只在正式任务消息末尾附上已预筛的少量经验卡。两者不是重复的系统提示，但存在 owner 可能再次调用 `kb_search` 查同一批内容的重复检索风险。已给附文加“以下是大总管已预先筛好的少量经验，本轮无需为同一批内容重复调用 kb_search；需要全文/其他项目再按需使用 kb_get/kb_search”，每条带 ref，注入前按 key 合并去重内部卡片与共享缓存；预算仍默认最多 5 条/2000 字。shared-memory 插件那段全局提示仍会对其它任务/agent 生效，本次未改 shared-memory 插件（需要时可单独给 owner 做白名单/精简）。
 - **验证**：`test/maintenance.mjs` 增至 10 项（新增 autoWrite=false、跨午夜 23:00→00:30、03:30 手动维护被盘点拦住、手动立即维护立即返回+运行中关闭总开关停止 discovery）；`test/experience.mjs` 7 项含预筛提示/ref 检查；全量 15 套；`node --check`；热重载验证。
 
+
+### 工具随包、自动安装/更新与缺失降级（2026-12-27，未发布）
+
+- **依据**：老板确认“dsh-mnemon 不是我做的，不管；缺哪个工具大总管就失去对应功能，而不是做还失败，节省 token；dsh-shared-memory 加入依赖并像 agent-mesh 一样自动挂载/去重；两个工具没有就安装，已装版本低于自带就更新，高于自带就不管。”
+- **依赖**：`package.json` dependencies 新增 `dsh-shared-memory@^1.4.0`（与 `@tanson515/agent-mesh@^0.2.2` 并列），仓库 package-lock 同步；npm 安装大总管时带入脚本/技能，但 Python 仍是外部前提（需系统 Python 3）。
+- **lib/tool-deps.js（新增）**：`compareSemver` / `parseSemver`（支持补丁、预发布）；`decideToolAction`（未安装→安装自带版；已装启用且版本低→更新；高/相同→沿用用户版本；已装但停用→尊重停用不可用；无随包/版本无法比较→安全兜底）；运行时管理器顺序处理两个工具，优先 `ctx.get("pluginManager")` 的 `installBundle(pkg@version,{saveExact:true})` / `updateBundle(name,version)`，成功且 applied 用独立版本（不双挂）；安装/更新失败、取消、需要重启或无 pluginManager 时：安装失败回退 `ctx.plugin` 随包挂载，更新失败保留旧独立版本不双挂，profile 状态不可读则 unavailable；全部审计 `tooldep_*`，异常不抛宿主。
+- **自动挂载/去重**：agent-mesh 与 shared-memory 都已独立安装且启用时沿用用户版本（不加载随包副本，避免双网关/双工具/重复提示）；shared-memory 回退挂载时传入已探测的 root/python（如有）。`lib/experience.js` 的 `resolveSharedMemoryTools` 额外通过 `createRequire(import.meta.url).resolve("dsh-shared-memory")` 定位随包 `scripts/kb.py`，解决 pnpm 传递依赖不在 profile 顶层 node_modules 的问题。
+- **缺失降级（不再失败空跑）**：
+  - agent-mesh 不可用：index 不注册 `dazongguan_dispatch` 工具（模型看不到，不尝试）；`trackDispatchTasks` 在 `toolDeps.isAvailable("mesh")===false` 时直接返回 `skipped:"mesh-unavailable"`，不发 HTTP、不写 `mesh_track_error`，已有派活卡保留待工具恢复；核心巡检/看板/提醒/备份继续。
+  - shared-memory 不可用：`createExperienceService` 接收 engine 传入的 `availability`（来自 toolDeps.sharedMemory）；`injectionForText` 直接返回空，`doReview`/`reviewNow`/`maybeAutoReview` 在调用 LLM 前返回 `skipped:"unavailable"`，不生成/保存/外部写入卡片；`getStatus.available.configured=false` 并带 `unavailableReason`；设置页提示“不可用，经验学习已停用（不自动复盘、不注入、不消耗 LLM）”并禁用「立即复盘」。
+- **总览/界面**：overview 增加 `tools: toolDeps.status()`（两工具 available/state/mode/bundledVersion/installedVersion/error）；设置页经验状态按不可用原因显示。
+- **测试**：新增 `test/tool-deps.mjs` 8 项（semver/决策、profile 状态读取、缺失→顺序安装、安装失败→回退挂载+清理、低版本→更新、高/相同→不动、停用→不可用、更新失败保留旧版/未知 profile→不可用）；`test/experience.mjs` 增至 8 项（不可用时不调用 LLM、不写卡、不注入、状态 configured=false）；`test/maintenance.mjs` 增至 11 项（agent-mesh 缺失跳过 track 且不 fetch、不写错误审计）。全量 16 套全绿（`npm test`）、`node --check`、热重载验证。
+- **边界/说明**：仅处理老板自己的两个工具，不处理 `dsh-mnemon` 等第三方；`dsh-shared-memory` 为 MITNC-1.0，随包保留其 LICENSE；运行时自动安装/更新需要 npm registry 可达，失败按上述降级；本机 profile 已装 agent-mesh 0.2.2、shared-memory 1.4.0，热重载预期走 `current` 不修改用户版本/不重复挂载。
+
 ## 0.2.1（2026-12-26）
 
 - 发布范围：GitHub `v0.2.1`、npm 官方 `dsh-dazongguan@0.2.1`、插件市场 `awesome-dsh-plugin`（条目 PR #26763 更新说明并关联最新 npm/GitHub 版本）。本版本无破坏性配置/数据变更，兼容既有数据。
