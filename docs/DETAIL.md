@@ -239,6 +239,7 @@
 - **测试**：`test/experience.mjs` 9 项、`test/maintenance.mjs` 12 项、`test/smoke.mjs` 13 项；全量 16 套。
 ## 变更记录
 
+- 2026-12-27（自检补充）：`chooseSharedMemoryPython` 优先 DSH 自带 Python 而非 profile 裸 `python` 命令（env 显式覆盖/已存在 profile 绝对路径仍优先）；experience 测试补断言，全量 16 套通过。
 - 2026-12-27（按最初需求核对后的修复）：主动建议改 scheduled 保留暂停/无变化跳过；过滤低置信度/退休经验不注入；每任务最多 1 条 + 内置 type；owner 常驻规则增加 shared-memory 写入边界。测试 experience9/maintenance12/smoke13，全量16套。
 - 2026-12-27（工具随包与版本管理，未发布；同日纠正）：新增 lib/tool-deps.js；dsh-shared-memory 加入随包依赖；agent-mesh/shared-memory 缺失安装、低版本更新、高版本/相同沿用、停用尊重；缺失时派活工具不注册/追踪跳过；按老板纠正 **shared-memory 不可用只停外部共享读写，内部复盘/保存/注入内部经验卡继续**；测试新增 tool-deps 8 项，全量 16 套。详见正文与 CHANGELOG。
 - 2026-12-27（合并隐患排查修复，未发布）：修复 autoWrite 未生效、维护与盘点可能并发、at 跨午夜补跑失效、运行中关闭开关仍跑后续阶段；手动立即维护改为后台启动+轮询；shared-memory 预筛经验加防重复检索说明与 ref/预算去重。详见正文与 CHANGELOG。

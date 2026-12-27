@@ -59,6 +59,8 @@
 - **未在本轮完成的设计草案项（仍待排期）**：同一任务同类检索按任务只做一次（当前为全局 60s 共享缓存+每消息预筛）、卡片的自动/手动退役与替代比例统计、完整试点指标面板、第二阶段离线 Harness 实验台（按原计划留待以后）；经验类型已补。
 - **验证**：`experience` 9 项、`maintenance` 12 项、`smoke` 13 项，全量 16 套全绿；真实热重载检查。
 
+- **自检补充（同轮）**：修复 `chooseSharedMemoryPython` 的优先级：profile 里裸命令 `python` 不再压过 DSH 自带 Python（环境变量显式裸命令仍优先；profile 绝对路径存在仍优先）；补测试断言。全量 16 套（experience 9）复跑通过；`git diff --check` 通过；无新增设计项变更。
+
 ## 0.2.1（2026-12-26）
 
 - 发布范围：GitHub `v0.2.1`、npm 官方 `dsh-dazongguan@0.2.1`、插件市场 `awesome-dsh-plugin`（条目 PR #26763 更新说明并关联最新 npm/GitHub 版本）。本版本无破坏性配置/数据变更，兼容既有数据。

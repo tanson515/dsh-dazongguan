@@ -23,6 +23,8 @@ await ok('DSH bundled Python discovery and python choice prefer existing explici
   assert.equal(detectDshPython({ execPath: 'C:/x/node.exe', resourcesPath: '', platform: 'win32', exists: () => false }), '')
   assert.equal(chooseSharedMemoryPython({ envPython: '', profilePython: '', dshPython: 'C:/dsh/python.exe', platform: 'win32', exists: (p) => p === 'C:/dsh/python.exe' }), 'C:/dsh/python.exe')
   assert.equal(chooseSharedMemoryPython({ envPython: '', profilePython: 'C:/missing/python.exe', dshPython: 'C:/dsh/python.exe', platform: 'win32', exists: (p) => p === 'C:/dsh/python.exe' }), 'C:/dsh/python.exe')
+  assert.equal(chooseSharedMemoryPython({ envPython: '', profilePython: 'python', dshPython: 'C:/dsh/python.exe', platform: 'win32', exists: (p) => p === 'C:/dsh/python.exe' }), 'C:/dsh/python.exe', 'DSH bundled Python is preferred over a bare profile command')
+  assert.equal(chooseSharedMemoryPython({ envPython: 'custom-python', profilePython: '', dshPython: 'C:/dsh/python.exe', platform: 'win32', exists: (p) => p === 'C:/dsh/python.exe' }), 'custom-python', 'explicit env command still wins')
   assert.equal(chooseSharedMemoryPython({ envPython: '', profilePython: '', dshPython: '', platform: 'win32', exists: () => false }), 'python')
 })
 
