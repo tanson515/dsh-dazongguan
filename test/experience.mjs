@@ -6,6 +6,7 @@ import { createStore } from '../lib/store.js'
 import {
   defaultExperienceSettings, sanitizeExperienceSettings, parseExperienceCards, buildInjectionBlock,
   buildSharedMemoryDraft, buildReviewPrompt, createExperienceService, termsOf, scoreExperienceCard, defaultExperienceState,
+  detectDshPython, chooseSharedMemoryPython,
 } from '../lib/experience.js'
 
 let pass = 0
@@ -14,6 +15,16 @@ async function ok(name, fn) {
   catch (e) { console.error('FAIL -', name, '\n', e.stack || e); process.exitCode = 1 }
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+await ok('DSH bundled Python discovery and python choice prefer existing explicit/bundled paths', () => {
+  const fakeRoot = path.join(os.tmpdir(), 'dazongguan-python-test')
+  const expected = path.join(fakeRoot, 'resources', 'runtime', 'primary-runtime', 'dependencies', 'python', 'python.exe')
+  assert.equal(detectDshPython({ execPath: path.join(fakeRoot, 'DeepSeek Harness.exe'), resourcesPath: '', platform: 'win32', exists: (p) => p === expected }), expected)
+  assert.equal(detectDshPython({ execPath: 'C:/x/node.exe', resourcesPath: '', platform: 'win32', exists: () => false }), '')
+  assert.equal(chooseSharedMemoryPython({ envPython: '', profilePython: '', dshPython: 'C:/dsh/python.exe', platform: 'win32', exists: (p) => p === 'C:/dsh/python.exe' }), 'C:/dsh/python.exe')
+  assert.equal(chooseSharedMemoryPython({ envPython: '', profilePython: 'C:/missing/python.exe', dshPython: 'C:/dsh/python.exe', platform: 'win32', exists: (p) => p === 'C:/dsh/python.exe' }), 'C:/dsh/python.exe')
+  assert.equal(chooseSharedMemoryPython({ envPython: '', profilePython: '', dshPython: '', platform: 'win32', exists: () => false }), 'python')
+})
 
 await ok('experience settings defaults and clamps', () => {
   const d = defaultExperienceSettings()
