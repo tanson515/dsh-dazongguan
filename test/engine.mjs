@@ -11,6 +11,8 @@ import { finishNightlyReconcile, requestNightlyReconcile, writeRestoreReconcileM
 import { requestOwnerSessionRollover } from '../lib/owner-lifecycle-state.js'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-engine-'))
+// 隔离真实 DSH 计划任务/会话文件，避免测试候选数随外部计划任务临近而漂移
+process.env.DSH_HOME = path.join(dir, 'dsh-home')
 const store = createStore(dir)
 const calls = { prompt: [], create: [], fetch: [] }
 let created = 0

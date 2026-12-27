@@ -58,16 +58,15 @@ ok('settings sanitize + defaults (legacy keys dropped)', () => {
 
 function pathIsAbsolute(p) { return /^[A-Za-z]:[\\/]/.test(String(p || '')) || String(p || '').startsWith('/') }
 
-ok('default triggers v3: E2 patrol, E5 insight, E6/E7/E9 task (E1 removed)', () => {
+ok('default triggers merged (2026-12-27): E2 heartbeat + E6 task/session patrol (old E5/E7/E9 folded)', () => {
   const t = defaultTriggers()
-  assert.equal(t.length, 5)
-  assert.deepEqual(t.map((x) => x.id), ['E2', 'E5', 'E6', 'E7', 'E9'])
-  assert.equal(t.find((x) => x.id === 'E1'), undefined)
+  assert.equal(t.length, 2)
+  assert.deepEqual(t.map((x) => x.id), ['E2', 'E6'])
   assert.equal(t.find((x) => x.id === 'E2').schedule.minutes, 60)
   assert.equal(t.find((x) => x.id === 'E2').params.patrol, true)
-  assert.equal(t.find((x) => x.id === 'E5').schedule.minutes, 360)
-  assert.equal(t.find((x) => x.id === 'E5').name, '了解你')
-  assert.equal(t.find((x) => x.id === 'E9').params.watch, 'board')
+  assert.equal(t.find((x) => x.id === 'E6').schedule.minutes, 5)
+  assert.equal(t.find((x) => x.id === 'E6').params.watch, 'all')
+  assert.deepEqual(t.find((x) => x.id === 'E6').params.checks, { pending: true, jobs: true, board: true })
 })
 
 ok('trigger sanitize', () => {

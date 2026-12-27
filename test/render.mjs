@@ -43,7 +43,7 @@ function overview(onboardingDone = false, onboardingStage) {
     events: [],
     triggers: [
       { id: 'E2', name: '心跳巡检', kind: 'schedule', schedule: { type: 'interval', minutes: 60 }, action: 'A1', level: 'L1', enabled: true, builtin: true },
-      { id: 'E5', name: '了解你', kind: 'session', schedule: { type: 'interval', minutes: 360 }, action: 'A1', level: 'L1', enabled: true, builtin: true },
+      { id: 'E6', name: '任务与会话巡检', kind: 'task', schedule: { type: 'interval', minutes: 5 }, params: { watch: 'all', checks: { pending: true, jobs: true, board: true } }, action: 'A1', level: 'L1', enabled: true, builtin: true },
     ],
     tasks: onboardingDone ? [
       { id: 'task-1', title: '测试任务', status: 'doing', nextStep: '下一步', notes: '大总管备注：测试备注内容' + '；历史记录'.repeat(60) + '；尾部最新采纳参考', source: 'insight', agent: 'opencode', insightId: 'wi:1' },
@@ -231,7 +231,8 @@ await new Promise((r) => setTimeout(r, 40))
 text = document.getElementById('root').textContent
 assert.ok(text.includes('模型 / LLM'), 'LLM card rendered')
 assert.ok(text.includes('主动建议 · 值得做的事'), 'proactive discovery settings card rendered')
-assert.ok(text.includes('多久找一次（小时，24=每天）'), 'discovery frequency setting rendered')
+assert.ok(text.includes('每晚维护') && text.includes('启用每晚维护') && text.includes('开始时间（本地，HH:MM）') && text.includes('立即维护'), 'nightly maintenance card rendered with one schedule/status/manual trigger')
+assert.ok(!text.includes('多久找一次（小时，24=每天）') && !text.includes('复盘间隔（小时，1–168）'), 'independent discovery/experience interval configs removed from UI')
 assert.ok(text.includes('发现后怎么处理'), 'discovery mode select rendered')
 assert.ok(text.includes('先提一嘴（默认，不调研不动手）') && text.includes('主动调研（先只读查清再汇报）') && text.includes('主动做（直接调研并推进；外部副作用仍先问）'), 'three discovery modes rendered')
 assert.ok(text.includes('发现几条合格的就立即全部提，不限条数，不再等心跳'), 'no daily cap + immediate hint rendered')

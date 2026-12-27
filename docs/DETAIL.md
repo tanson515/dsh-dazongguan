@@ -203,8 +203,19 @@
 - 设置 UI（client.js）：设置页「经验学习 · shared-memory」卡片含总开关、自动读取、自动复盘并写入、写入目标（个人/本机库默认、shared-memory 当前配置、不写外部）、最多注入条数、单条/合计字数上限、每日复盘次数/写入条数、复盘间隔；共享库 kb.py/本地 root/连接状态、上次复盘摘要、今日调用/卡片/tokens、累计注入次数/字数、最近经验卡（标题/置信度/是否写入/失败原因/时间）与「立即复盘」按钮。保存走既有 settings.save，experience 配置经 sanitize 夹取范围；overview 与 settings.save 返回 experience 状态。
 - 发现配置：`resolveSharedMemoryTools` 从环境变量（SHARED_MEMORY_KB/PYTHON/ROOT）、DSH profiles 的 cordis.patch.yml 中 dsh-shared-memory 的 root/python、profile node_modules 的 kb.py、skills/shared-memory 路径自动发现；不硬编码本机用户目录。未找到 kb.py 时只保存内部卡片并展示错误，不影响巡检。
 
+## 自动化任务合并（2026-12-27，未发布）
+
+- **目标结构**：E2 心跳每小时独立；E6 任务与会话巡检每 5 分钟（合并原 E6 会话等确认/opencode、E7 任务结果/计划任务、E9 看板到期/卡住，保留子检查冷却/event 归属）；每晚维护（默认本地 04:00）后台单飞依次做 E5 增量了解你、经验复盘、主动建议评审；备份、探针/运行时工作单、关注检查、换会话与 agent-mesh 派活结果独立保留。
+- **触发/设置**：`lib/store.js` 默认触发器改为 E2 + E6（`watch: all` + `checks` 子项）；读取旧 `triggers.json` 自动迁移（保留旧 E6 间隔、E6/E7/E9 子项禁用意图，移除旧 E5/E7/E9，E5 原 enabled 迁入 `settings.maintenance.enabled`）；`settings.maintenance` 默认 `{enabled:true, at:"04:00", insight:true, experience:true, discovery:true}`，`maintenance.json` 保存状态与阶段。手动 `E5` 仍兼容（`runManual` 走 `collectCandidates`），`maintenance.run` RPC 可立即维护。
+- **每晚维护编排**：`lib/engine.js` `maybeStartMaintenance` 只在 ready 阶段、04:00 后且 8 小时补跑窗口内、当日未完成、盘点不处于运行、换会话不在等待、备份不在运行时启动；后台 `maintenancePromise` 单飞，不占 tick 的 `running`；阶段顺序等待 N16 盘点 finish/超时（仍由盘点的早退冻结实现），E5 阶段等待 insight job 真正完成（最长约 15 分钟）；E5 超时/失败时跳过经验复盘；若盘点不是当日 `done`（超时/失败/缺失），经验复盘使用 `conservative` 模式（提示注明盘点未确认、过滤 `reviewNeeded` 任务）；主动建议评审调用 `proactive.maybeRunDiscovery(now,{force:true})` 并立即 flush 通知；各阶段写 `maintenance_stage_*` 与最终 `maintenance_finished/partial` 审计，异常不阻塞其它阶段/第二天重试。
+- **读/写/注入调整**：经验复盘不再由 tick 的独立 24h 计时器触发（`maybeAutoReview` 保留供兼容/测试，但引擎 tick 不再调用）；主动建议不再由 tick 独立每日触发；`experience.reviewNow` 接受 `conservative` 选项，保守模式过滤 `reviewNeeded` 任务。经验注入上限/写入目标与用户习惯留在内部等规则不变。
+- **agent-mesh 结果**：`trackDispatchTasks` 保持独立 60 秒轮询，并在正常 ready tick 中移到 trigger 循环/维护之前（仍在 N16 盘点冻结、无总开关/welcome/learning、等待换会话等现有早退之后）；完成/失败结果不丢，通知 `notified` 去重与失败重试语义不变。盘点冻结仍最多延迟约 15 分钟，这是保留的既有语义，不改变 agent-mesh 网关/其他 agent 调用。
+- **设置 UI**：新增「每晚维护」卡片：开关、开始时间、了解你/经验复盘/主动建议三个子项、状态/阶段/错误与「立即维护」按钮；移除独立的经验复盘间隔、每日复盘次数、主动建议间隔字段（后端旧字段保留兼容）；触发器页只显示心跳与任务与会话巡检，说明 nightly maintenance 在设置中。
+- **测试**：新增 `test/maintenance.mjs` 6 项（后台单飞且每日一次、保守过滤 reviewNeeded、04:00 后 8 小时补跑窗口、派活结果先于维护、旧 E5/E6/E7/E9 迁移、了解你阶段/跳过经验）；`test/engine.mjs` 隔离真实 DSH_HOME 防外部计划任务干扰；全量 15 套。
+
 ## 变更记录
 
+- 2026-12-27（自动化任务合并，未发布）：按老板确认的方案，将 E5 了解你改为每晚维护、经验复盘/主动建议并入同一后台维护任务、E6/E7/E9 合并为任务与会话巡检；保留 agent-mesh 派活结果独立轮询并提前处理、盘点冻结/备份/心跳/探针/换会话独立；新增设置页每晚维护卡片与迁移/审计/测试。依据：老板 2026-12-27 方案确认与「ok没问题，开工」。
 - 2026-12-27（经验学习 shared-memory 第一阶段 + 设置页）：按 Harness² 思路与老板决定，新增内部/外部记忆分层说明（任务状态/用户习惯留内部，shared-memory 仅存工作法经验）、写入/读取/预算/审计/设置页控件与“不把用户习惯放外部、不常驻注入、不每步复盘”的边界；实现 `lib/experience.js`、`experience.json`、`experience.review` RPC 与设置页卡片。依据：老板 2026-12-27 确认“用户习惯不放 shared-memory；注入限制放宽；设置一步做好”。仅改开发工作树（未发布新 npm 版本）。
 - 2026-12-24：按审计修复与界面改版重写本文——任务项目进度表（折叠/汇总/详情/暂停恢复条件）、用户习惯编号列表（类别/依据/置信度）、大总管会话归入工作区、派活续接优先与任务归口、新结果基线与重试、状态权威与 overrides 移除、跳过候选记忆、并发写保护、E9 实际进展基准、toast 转义等。依据：老板 2026-12-24 要求与审计结果。
 - 2026-12-24（晚）：面板根加 `maxHeight:72vh + overflowY:auto` 滚动条；用户习惯改为只记长期偏好/分工/流程/身份（prompt 重写 + `isTaskLikeHabit` 过滤 + 禁 `work-content`）；当前 18 条长期习惯，退役 4 条任务状态/项目进展。依据：老板反馈无滚动条、第一条是任务状态。

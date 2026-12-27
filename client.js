@@ -104,7 +104,7 @@ window.__ModuleLoader__.load({
     const TRIGGER_INFO = {
       E2: ['心跳巡检', '唤醒大总管：自己判断这一轮推进什么（派活 / 核实 / 跟进 / 收尾）', 'Heartbeat — wake 大总管 to pick and do the next useful thing'],
       E5: ['了解你', '看 DSH / opencode / Hermes 的会话 → 工作项 / 习惯 / 助手一览；新任务交大总管深入调研写任务档案', 'Getting to know you — scan sessions and hand new tasks to 大总管 for dossiers'],
-      E6: ['会话卡在等确认', '扫 DSH / opencode 会话：卡在等确认 / 失败 / 未收尾', 'Pending sessions check'],
+      E6: ['任务与会话巡检', '合并检查：会话卡住/未收尾、任务结果、看板到期/卡住（原 E6/E7/E9）', 'Merged task & session patrol (pending / job results / board)'],
       E7: ['任务完成 / 失败', '跟踪的会话与 DSH 定时任务结果', 'Job results check'],
       E9: ['任务看板巡检', '任务到期 / 卡住提醒（投递会话 + toast）', 'Task board due/stall reminder'],
     }
@@ -207,6 +207,11 @@ window.__ModuleLoader__.load({
         experienceDailyCalls: (s.experience && s.experience.dailyReviewCalls != null) ? s.experience.dailyReviewCalls : 1,
         experienceDailyCards: (s.experience && s.experience.dailyReviewCards) || 3,
         experienceIntervalHours: (s.experience && s.experience.reviewIntervalHours) || 24,
+        maintenanceEnabled: !s.maintenance || s.maintenance.enabled !== false,
+        maintenanceAt: (s.maintenance && s.maintenance.at) || '04:00',
+        maintenanceInsight: !s.maintenance || s.maintenance.insight !== false,
+        maintenanceExperience: !s.maintenance || s.maintenance.experience !== false,
+        maintenanceDiscovery: !s.maintenance || s.maintenance.discovery !== false,
       })
       const applyData = (v) => {
         setData(v)
@@ -303,6 +308,16 @@ window.__ModuleLoader__.load({
           await load()
         } catch (e) { setNotice(String(e && e.message ? e.message : e)) } finally { setBusy(false) }
       }
+      const runMaintenanceNow = async () => {
+        setBusy(true); setNotice('')
+        try {
+          const r = await rpc('maintenance.run')
+          if (r?.experience) setData((prev) => prev ? { ...prev, experience: r.experience } : prev)
+          if (r?.maintenance) setData((prev) => prev ? { ...prev, maintenance: r.maintenance } : prev)
+          setNotice(r?.summary || '每晚维护完成')
+          await load()
+        } catch (e) { setNotice(String(e && e.message ? e.message : e)) } finally { setBusy(false) }
+      }
       const restoreBackup = async (snapshotId, categories, snapshot) => {
         if (!snapshotId || !categories.length) { setNotice(T('请选择备份时间点和至少一个类别', 'Pick a backup point and at least one category')); return }
         let ok = true
@@ -327,6 +342,13 @@ window.__ModuleLoader__.load({
             tasks: { stallDays: Math.min(30, Math.max(1, Number(form.tasksStallDays) || 3)) },
             discovery: { enabled: !!form.discoveryEnabled, hours: Number(form.discoveryHours) || 24, mode: form.discoveryMode || 'ask' },
             backup: { enabled: !!form.backupEnabled, dir: form.backupDir || '', dailyAt: form.backupDailyAt || '03:00' },
+            maintenance: {
+              enabled: !!form.maintenanceEnabled,
+              at: /^(\d{2}):(\d{2})$/.test(String(form.maintenanceAt || '')) ? String(form.maintenanceAt) : '04:00',
+              insight: !!form.maintenanceInsight,
+              experience: !!form.maintenanceExperience,
+              discovery: !!form.maintenanceDiscovery,
+            },
             experience: {
               enabled: !!form.experienceEnabled,
               read: !!form.experienceRead,
@@ -342,7 +364,7 @@ window.__ModuleLoader__.load({
           }
           if (form.syncToken) patch.sync.token = form.syncToken
           const v = await rpc('settings.save', { patch })
-          setData((prev) => prev ? { ...prev, settings: v.settings, backup: v.backup || prev.backup, experience: v.experience || prev.experience } : prev)
+          setData((prev) => prev ? { ...prev, settings: v.settings, backup: v.backup || prev.backup, experience: v.experience || prev.experience, maintenance: v.maintenance || prev.maintenance } : prev)
           setForm(formFromSettings(v.settings))
           setNotice(T('设置已保存', 'Settings saved'))
         } catch (e) { setNotice(String(e && e.message ? e.message : e)) } finally { setBusy(false) }
@@ -669,7 +691,7 @@ window.__ModuleLoader__.load({
       const triggersTab = h('div', null,
         h('div', { style: S.card },
           h('div', { style: S.h2 }, T('触发规则', 'Triggers')),
-          h('div', { style: { ...S.hint, marginBottom: 4 } }, T('到点唤醒大总管或跑巡检（内置 5 条）；间隔数字改完按回车或移开光标即保存。大总管也会因「任务调研」「派活结果」等消息被唤醒。', 'Built-in schedules wake 大总管. Edit an interval and press Enter or blur to save; task-research and dispatch-result messages also wake it.')),
+          h('div', { style: { ...S.hint, marginBottom: 4 } }, T('内置 2 条：心跳巡检、任务与会话巡检（合并原 E6/E7/E9）；间隔数字改完按回车或移开光标即保存。每晚维护（了解你/经验复盘/主动建议）在「设置」里统一配置；任务调研、派活结果等消息仍会独立唤醒。', 'Two built-in schedules: heartbeat and task/session patrol (merged E6/E7/E9). Nightly maintenance is configured in Settings; task-research and dispatch-result messages still wake independently.')),
           triggers.length ? triggers.map((t) => h('div', { key: t.id, style: { padding: '5px 0', borderBottom: '1px solid var(--dsw-alias-border-l2)' } },
             h('div', { style: S.row },
               h('span', { style: S.badge }, t.id),
@@ -711,18 +733,44 @@ window.__ModuleLoader__.load({
       const bkRestoreText = bk.lastRestore
         ? T(`上次还原 ${fmtTime(bk.lastRestore.finishedAt || bk.lastRestore.startedAt)}：${bk.lastRestore.ok ? '成功' : '失败'}${bk.lastRestore.restart && bk.lastRestore.restart.ok === false ? '（自动重启失败：' + bk.lastRestore.restart.error + '）' : ''}${bk.lastRestore.error ? '（' + bk.lastRestore.error + '）' : ''}${bk.lastRestore.rollback ? (bk.lastRestore.rollback.ok ? '；已回滚到还原前' : '；回滚失败，请查看备份日志') : ''}`, `Last restore: ${bk.lastRestore.ok ? 'ok' : 'failed'}`)
         : ''
+      const mt = data.maintenance || {}
+      const mts = mt.status || {}
+      const mtStageLabel = (st) => ({ done: '完成', running: '进行中', skipped: '跳过', error: '失败', timeout: '超时', partial: '部分失败', failed: '失败' }[st] || (st || '未开始'))
+      const mtStagesText = Object.entries(mts.stages || {}).map(([k, v]) => `${({ insight: '了解你', experience: '经验复盘', discovery: '主动建议' }[k] || k)}：${mtStageLabel(v && v.status)}`).join(' · ')
+      const mtStatusText = mts.date
+        ? T(`上次维护 ${mts.date}：${mtStageLabel(mts.status)}${mts.finishedAt ? ' · ' + fmtTime(mts.finishedAt) : ''}${mtStagesText ? ' · ' + mtStagesText : ''}${mts.error ? ' · ' + mts.error : ''}`, `Last maintenance ${mts.date}: ${mts.status || ''}${mtStagesText ? ' · ' + mtStagesText : ''}`)
+        : T('还没有运行过每晚维护（默认每天 04:00；04:00 后 8 小时内启动会补跑一次）', 'Nightly maintenance has not run yet (default 04:00; catch-up within 8 hours)')
       const ex = data.experience || {}
       const exs = ex.state || {}
       const exAvail = ex.available || {}
       const exRecent = Array.isArray(ex.recentCards) ? ex.recentCards.slice(0, 8) : []
       const exStatusText = exs.lastReviewAt
         ? T(`上次复盘 ${fmtTime(exs.lastReviewAt)}：${exs.lastReviewSummary || exs.lastReviewStatus || '完成'}`, `Last review ${fmtTime(exs.lastReviewAt)}: ${exs.lastReviewSummary || exs.lastReviewStatus || 'done'}`)
-        : T('还没有复盘过（验收通过或到达复盘间隔后会低频总结）', 'No review yet (low-frequency after verified tasks or interval)')
+        : T('还没有复盘过（每晚维护会在了解你完成后自动复盘一次）', 'No review yet (nightly maintenance runs after insight)')
       const exAvailText = exAvail.configured
         ? T(`共享库：已找到 kb.py（${exAvail.localRoot || exAvail.server || 'shared-memory 默认库'}）`, `Shared library: kb.py found (${exAvail.localRoot || exAvail.server || 'default shared-memory library'})`)
         : T('未找到 shared-memory 的 kb.py；经验会先保存在内部，外部写入会失败', 'shared-memory kb.py not found; experience stays internal and external writes fail')
       const exConfText = (v) => ({ high: T('高', 'high'), medium: T('中', 'medium'), low: T('低', 'low') }[v] || T('中', 'medium'))
       const settingsTab = form ? h('div', null,
+        h('div', { style: S.card },
+          h('div', { style: { ...S.row, alignItems: 'flex-start', gap: 12 } },
+            h('div', { style: { flex: '1 1 320px', minWidth: 0 } },
+              h('div', { style: { ...S.h2, marginBottom: 3 } }, T('每晚维护', 'Nightly maintenance')),
+              h('div', { style: S.hint }, T('一个后台任务按顺序做：了解你（增量读新会话）→ 经验复盘 → 主动建议评审。没有新数据就跳过对应阶段；不阻塞心跳、任务巡检和派活结果。', 'One background job: incremental insight → experience review → worth-doing discovery. Empty stages are skipped and fast paths stay independent.'))),
+            h('label', { style: { ...S.row, gap: 8, cursor: 'pointer', fontWeight: 600, fontSize: 12.5, color: 'var(--dsw-alias-label-primary)', paddingTop: 2 } },
+              h('input', { type: 'checkbox', className: 'dzg-switch', checked: !!form.maintenanceEnabled, onChange: (e) => set('maintenanceEnabled', e.target.checked) }),
+              h('span', null, T('启用每晚维护', 'Enable nightly maintenance')))),
+          h('div', { style: { ...S.grid, marginTop: 12 } },
+            field(T('开始时间（本地，HH:MM）', 'Start time (local, HH:MM)'), input(form.maintenanceAt, (v) => set('maintenanceAt', v), { placeholder: '04:00', maxLength: 5 })),
+            field(T('包含：了解你（增量）', 'Include: insight (incremental)'), h('input', { type: 'checkbox', checked: !!form.maintenanceInsight, onChange: (e) => set('maintenanceInsight', e.target.checked) })),
+            field(T('包含：经验复盘', 'Include: experience review'), h('input', { type: 'checkbox', checked: !!form.maintenanceExperience, onChange: (e) => set('maintenanceExperience', e.target.checked) })),
+            field(T('包含：主动建议评审', 'Include: worth-doing review'), h('input', { type: 'checkbox', checked: !!form.maintenanceDiscovery, onChange: (e) => set('maintenanceDiscovery', e.target.checked) }))),
+          h('div', { style: { ...S.hint, marginTop: 6 } }, T('每天只自动跑一次；若 04:00 时 DSH 没开，在 04:00–12:00 内启动会补跑一次；超过则等下一晚。任务盘点未正常完成时，经验复盘会保守处理（不依赖未核对的完成状态）。', 'Runs once per day; catch-up applies within 8 hours after start time. If nightly reconciliation did not finish, experience review is conservative.')),
+          h('div', { style: { ...S.softPanel, marginTop: 12 } },
+            h('div', { style: S.row },
+              h('span', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)', flex: '1 1 320px', minWidth: 0 } }, mtStatusText),
+              h('button', { type: 'button', style: { ...S.btnGhost, height: 30, fontSize: 12, marginLeft: 'auto' }, disabled: busy, onClick: () => { void runMaintenanceNow() } }, busy ? T('处理中…', 'Working…') : T('立即维护', 'Run now'))),
+            mts.error ? h('div', { style: { ...S.err, marginTop: 4 } }, mts.error) : null)),
         h('div', { style: S.card },
           h('div', { style: { ...S.row, alignItems: 'flex-start', gap: 12 } },
             h('div', { style: { flex: '1 1 320px', minWidth: 0 } },
@@ -741,9 +789,7 @@ window.__ModuleLoader__.load({
             field(T('最多注入条数（1–10）', 'Max cards injected (1–10)'), input(form.experienceMaxCards, (v) => set('experienceMaxCards', v), { type: 'number', min: 1, max: 10 })),
             field(T('单条最多字数（120–1000）', 'Max chars per card (120–1000)'), input(form.experiencePerCardChars, (v) => set('experiencePerCardChars', v), { type: 'number', min: 120, max: 1000 })),
             field(T('合计最多字数（500–8000）', 'Max total injected chars (500–8000)'), input(form.experienceMaxChars, (v) => set('experienceMaxChars', v), { type: 'number', min: 500, max: 8000 })),
-            field(T('每天最多复盘次数（0–4）', 'Max reviews per day (0–4)'), input(form.experienceDailyCalls, (v) => set('experienceDailyCalls', v), { type: 'number', min: 0, max: 4 })),
-            field(T('每天最多写入条数（1–10）', 'Max cards per day (1–10)'), input(form.experienceDailyCards, (v) => set('experienceDailyCards', v), { type: 'number', min: 1, max: 10 })),
-            field(T('复盘间隔（小时，1–168）', 'Review interval (hours, 1–168)'), input(form.experienceIntervalHours, (v) => set('experienceIntervalHours', v), { type: 'number', min: 1, max: 168 }))),
+            field(T('每次最多写入条数（1–10）', 'Max cards per review (1–10)'), input(form.experienceDailyCards, (v) => set('experienceDailyCards', v), { type: 'number', min: 1, max: 10 }))),
           h('div', { style: { ...S.hint, marginTop: 6 } }, T('经验只在派活、验收、任务巡检等有具体任务的消息里按相关度检索少量附加，不进入常驻系统提示，也不放进用户习惯；每次最多按上面的上限注入。团队共享写入需手动切到“当前配置”或由你确认。', 'Experience is retrieved only for concrete task-related messages (dispatch, verification, patrols) and never enters the resident prompt or user habits. Team writes require explicitly choosing the configured target.')),
           h('div', { style: { ...S.softPanel, marginTop: 12 } },
             h('div', { style: S.row },
@@ -785,13 +831,12 @@ window.__ModuleLoader__.load({
           h('div', { style: { ...S.hint, marginTop: 4 } }, T('E9 看板巡检按这个天数判断卡住并提醒；E2 心跳对 doing 超 6 小时无新会话的停滞提醒固定 6 小时。', 'E9 uses this threshold for stalled reminders; E2 heartbeats always flag doing tasks with 6h without new activity.'))),
         h('div', { style: S.card }, h('div', { style: S.h2 }, T('主动建议 · 值得做的事', 'Proactive suggestions · worth doing')),
           h('div', { style: S.grid },
-            field(T('启用「值得做」评审', 'Enable worth-doing review'), h('input', { type: 'checkbox', checked: !!form.discoveryEnabled, onChange: (e) => set('discoveryEnabled', e.target.checked) })),
-            field(T('多久找一次（小时，24=每天）', 'Look every N hours (24 = daily)'), input(form.discoveryHours, (v) => set('discoveryHours', v), { type: 'number' })),
+            field(T('启用「值得做」评审（随每晚维护运行）', 'Enable worth-doing review (runs in nightly maintenance)'), h('input', { type: 'checkbox', checked: !!form.discoveryEnabled, onChange: (e) => set('discoveryEnabled', e.target.checked) })),
             field(T('发现后怎么处理', 'After finding'), h('select', { style: S.input, value: form.discoveryMode || 'ask', onChange: (e) => set('discoveryMode', e.target.value) },
               h('option', { value: 'ask' }, T('先提一嘴（默认，不调研不动手）', 'Ask first (default)')),
               h('option', { value: 'research' }, T('主动调研（先只读查清再汇报）', 'Auto research (read-only first)')),
               h('option', { value: 'do' }, T('主动做（直接调研并推进；外部副作用仍先问）', 'Auto do (external side effects still ask)'))))),
-          h('div', { style: { ...S.hint, marginTop: 4 } }, T('默认每天评审一次；发现几条合格的就立即全部提，不限条数，不再等心跳。默认「先提一嘴」：不调研、不动手；「主动调研」先只读查清再汇报；「主动做」无需您先同意即可调研/派活推进，但付款、发帖、对外发消息、删除数据、改生产环境等外部副作用仍先问您。也可直接跟大总管说改方式或频率。', 'Default daily; all qualifying findings are raised immediately with no per-day cap. Default ask first; auto research (read-only) and auto do (external side effects still ask) are configurable.')),
+          h('div', { style: { ...S.hint, marginTop: 4 } }, T('随每晚维护评审一次；发现几条合格的就立即全部提，不限条数，不再等心跳。默认「先提一嘴」：不调研、不动手；「主动调研」先只读查清再汇报；「主动做」无需您先同意即可调研/派活推进，但付款、发帖、对外发消息、删除数据、改生产环境等外部副作用仍先问您。也可直接跟大总管说改方式。', 'Runs once in nightly maintenance; all qualifying findings are raised immediately with no per-day cap. Default ask first; auto research (read-only) and auto do (external side effects still ask) are configurable.')),
           h('div', { style: { borderTop: '1px solid var(--dsw-alias-border-l2)', marginTop: 8, paddingTop: 6 } },
             h('div', { style: S.row },
               h('span', { style: { fontWeight: 600, fontSize: 12.5 } }, T('最近建议', 'Recent suggestions')),

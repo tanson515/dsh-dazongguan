@@ -37,12 +37,14 @@ store.saveSettings(s0)
 let passed = 0
 async function ok(name, fn) { try { await fn(); passed += 1; console.log('ok -', name) } catch (e) { console.error('FAIL -', name, '\n ', e.message); process.exitCode = 1 } }
 
-await ok('default builtin triggers v3: E2 patrol wake-up + E5 insight + task scans', async () => {
+await ok('default builtin triggers merged: E2 patrol wake-up + E6 task/session scan', async () => {
   const t = store.loadTriggers()
-  const e2 = t.find((x) => x.id === 'E2'), e5 = t.find((x) => x.id === 'E5')
+  const e2 = t.find((x) => x.id === 'E2'), e6 = t.find((x) => x.id === 'E6')
   assert.equal(e2.action, 'A1')
   assert.equal(e2.params.patrol, true)
-  assert.equal(e5.kind, 'session')
+  assert.equal(e6.kind, 'task')
+  assert.equal(e6.params.watch, 'all')
+  assert.ok(e6.params.checks.pending && e6.params.checks.jobs && e6.params.checks.board)
   assert.equal(t.find((x) => x.id === 'E3'), undefined)
 })
 

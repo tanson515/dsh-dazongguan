@@ -59,7 +59,7 @@ export function apply(ctx, config = {}) {
         const hb = store.loadHabits()
         const habits = { updatedAt: hb.updatedAt || 0, habits: hb.habits || [] }
         const dossiers = store.loadDossiers()
-        return { settings, state, triggers, tasks, llm: { provider: sel.provider, model: sel.model }, dataDir, running: engine.getRunning(), ledger, habits, dossiers, watches: store.loadWatches(), suggestions: store.loadSuggestions(), backup: backup.getStatus(store.loadSettings()), experience: engine.experience.getStatus() }
+        return { settings, state, triggers, tasks, llm: { provider: sel.provider, model: sel.model }, dataDir, running: engine.getRunning(), ledger, habits, dossiers, watches: store.loadWatches(), suggestions: store.loadSuggestions(), backup: backup.getStatus(store.loadSettings()), experience: engine.experience.getStatus(), maintenance: { settings: settings.maintenance, status: store.loadMaintenance() } }
       }
       case 'run': {
         // 与后台 tick 互斥（并发会重复投递/重复派活/洞察互相覆盖）
@@ -93,7 +93,7 @@ export function apply(ctx, config = {}) {
           const turnedOn = prevBackup.enabled !== true && settingsNow.backup?.enabled === true
           backup.kick(settingsNow, Date.now(), { reason: 'settings', force: turnedOn })
         }
-        return { settings: await settingsForClient(), backup: backup.getStatus(settingsNow), experience: engine.experience.getStatus() }
+        return { settings: await settingsForClient(), backup: backup.getStatus(settingsNow), experience: engine.experience.getStatus(), maintenance: { settings: settingsNow.maintenance, status: store.loadMaintenance() } }
       }
       case 'backup.status': {
         return backup.getStatus(store.loadSettings())
@@ -101,6 +101,10 @@ export function apply(ctx, config = {}) {
       case 'experience.review': {
         const r = await engine.experience.reviewNow({ force: true, manual: true })
         return { ...r, status: engine.experience.getStatus() }
+      }
+      case 'maintenance.run': {
+        const r = await engine.runMaintenanceNow()
+        return { ...r, experience: engine.experience.getStatus(), maintenance: { settings: store.loadSettings().maintenance, status: store.loadMaintenance() } }
       }
       case 'backup.run': {
         const settingsNow = store.loadSettings()
@@ -694,7 +698,7 @@ export function apply(ctx, config = {}) {
             const wt = args.worthTelling === true
             const wd = args.worthDoing === true
             if (wt) return { text: '已回写关注项：本次有值得说的内容。请在本轮回复里直接告诉老板看到了什么并附来源链接；只读，不要编。' }
-            if (wd) return { text: '已回写关注项：本次发现可能值得做（已留在关注结果里）。下一次「值得做」评审（默认每天一次，可配）会考虑；不要当场调研或动手。' }
+            if (wd) return { text: '已回写关注项：本次发现可能值得做（已留在关注结果里）。下一次每晚维护的「值得做」评审会考虑；不要当场调研或动手。' }
             return { text: '已回写关注项：本次无值得说/值得做的内容；查看任务已自动归档（不占任务页）。' }
           }
           return { text: '未知 action' }
@@ -742,8 +746,8 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_prefs',
-      description: "读取/修改大总管设置：LLM 预算、投递会话、分析范围、事件确认级别与「值得做」频率/方式。老板说以后发现值得做先自己调研/直接做/先问我时用 discoveryMode（ask/research/do）；触发频率去触发规则页改。",
-      parameters: { type: 'object', properties: { analysisRange: { type: 'string', enum: ['all', '7d', '14d', '30d'] }, llmBudget: { type: 'number' }, sessionId: { type: 'string' }, levels: { type: 'object' }, enabled: { type: 'boolean' }, discoveryEnabled: { type: 'boolean', description: '是否主动找「值得做」的事（默认开）' }, discoveryHours: { type: 'number', description: '多久找一次值得做的事（小时，默认 24）' }, discoveryMode: { type: 'string', enum: ['ask', 'research', 'do'], description: '发现后怎么做：ask=先提一嘴（默认，不调研不动手）；research=主动调研（只读查清再汇报）；do=主动做（无需先等老板同意，直接调研/推进；外部副作用仍先问）' } }, additionalProperties: false },
+      description: "读取/修改大总管设置：LLM 预算、投递会话、分析范围、事件确认级别与「值得做」方式。老板说以后发现值得做先自己调研/直接做/先问我时用 discoveryMode（ask/research/do）。主动建议评审随「每晚维护」运行（设置页可改开关/时间），不再单独配置频率。",
+      parameters: { type: 'object', properties: { analysisRange: { type: 'string', enum: ['all', '7d', '14d', '30d'] }, llmBudget: { type: 'number' }, sessionId: { type: 'string' }, levels: { type: 'object' }, enabled: { type: 'boolean' }, discoveryEnabled: { type: 'boolean', description: '是否主动找「值得做」的事（默认开，随每晚维护评审）' }, discoveryMode: { type: 'string', enum: ['ask', 'research', 'do'], description: '发现后怎么做：ask=先提一嘴（默认，不调研不动手）；research=主动调研（只读查清再汇报）；do=主动做（无需先等老板同意，直接调研/推进；外部副作用仍先问）' } }, additionalProperties: false },
       output: textOut, timeoutMs: 5000, isConcurrencySafe: () => false,
       async execute(args = {}) {
         const patch = {}
@@ -753,7 +757,7 @@ export function apply(ctx, config = {}) {
         if (args.levels !== undefined) patch.levels = args.levels
         if (args.discoveryEnabled !== undefined || args.discoveryHours !== undefined || args.discoveryMode !== undefined) patch.discovery = { ...(patch.discovery || {}), ...(args.discoveryEnabled !== undefined ? { enabled: !!args.discoveryEnabled } : {}), ...(args.discoveryHours !== undefined ? { hours: Number(args.discoveryHours) || 24 } : {}), ...(args.discoveryMode !== undefined ? { mode: ['ask', 'research', 'do'].includes(args.discoveryMode) ? args.discoveryMode : 'ask' } : {}) }
         const s = Object.keys(patch).length ? store.saveSettings(patch) : store.loadSettings()
-        return { text: `当前设置：开启=${s.enabled}；分析范围 ${s.analysisRange}；LLM 预算 ${s.llm.dailyBudget || '无限'}；事件确认级别 ${JSON.stringify(s.levels)}；投递会话 ${s.channels.sessionId || '未设置'}；找「值得做」：${s.discovery.enabled ? `每 ${s.discovery.hours} 小时` : '关闭'}，方式：${s.discovery.mode === 'research' ? '主动调研（先只读查清再汇报）' : s.discovery.mode === 'do' ? '主动做（直接推进；外部副作用仍先问）' : '先提一嘴（默认，不调研不动手）'}。` }
+        return { text: `当前设置：开启=${s.enabled}；分析范围 ${s.analysisRange}；LLM 预算 ${s.llm.dailyBudget || '无限'}；事件确认级别 ${JSON.stringify(s.levels)}；投递会话 ${s.channels.sessionId || '未设置'}；找「值得做」：${s.discovery.enabled ? '随每晚维护评审' : '关闭'}，方式：${s.discovery.mode === 'research' ? '主动调研（先只读查清再汇报）' : s.discovery.mode === 'do' ? '主动做（直接推进；外部副作用仍先问）' : '先提一嘴（默认，不调研不动手）'}。` }
       },
     },
     {
