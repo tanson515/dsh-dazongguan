@@ -43,9 +43,9 @@
 - **自动挂载/去重**：agent-mesh 与 shared-memory 都已独立安装且启用时沿用用户版本（不加载随包副本，避免双网关/双工具/重复提示）；shared-memory 回退挂载时传入已探测的 root/python（如有）。`lib/experience.js` 的 `resolveSharedMemoryTools` 额外通过 `createRequire(import.meta.url).resolve("dsh-shared-memory")` 定位随包 `scripts/kb.py`，解决 pnpm 传递依赖不在 profile 顶层 node_modules 的问题。
 - **缺失降级（不再失败空跑）**：
   - agent-mesh 不可用：index 不注册 `dazongguan_dispatch` 工具（模型看不到，不尝试）；`trackDispatchTasks` 在 `toolDeps.isAvailable("mesh")===false` 时直接返回 `skipped:"mesh-unavailable"`，不发 HTTP、不写 `mesh_track_error`，已有派活卡保留待工具恢复；核心巡检/看板/提醒/备份继续。
-  - shared-memory 不可用：`createExperienceService` 接收 engine 传入的 `availability`（来自 toolDeps.sharedMemory）；`injectionForText` 直接返回空，`doReview`/`reviewNow`/`maybeAutoReview` 在调用 LLM 前返回 `skipped:"unavailable"`，不生成/保存/外部写入卡片；`getStatus.available.configured=false` 并带 `unavailableReason`；设置页提示“不可用，经验学习已停用（不自动复盘、不注入、不消耗 LLM）”并禁用「立即复盘」。
+  - shared-memory 不可用：**仅外部共享库读写停用，内部经验卡不受影响（老板纠正）**——`createExperienceService` 接收 engine 传入的 `availability`（来自 toolDeps.sharedMemory）；复盘照常调用 LLM 并保存内部 `recentCards`，卡片标 `published:false`、`externalSkipped:true`、`publishError:''`，不调用 kb.py；`injectionForText` 用内部卡，`buildInjectionBlock` 在 shared 不可用时改用“来自大总管内部经验卡”标题（不含 kb_search/kb_get 提示）；`getStatus.available.configured=false`、`internalOnly=true` 并带 `unavailableReason`；设置页显示外部共享不可用、仍可内部复盘，不禁用「立即复盘」。
 - **总览/界面**：overview 增加 `tools: toolDeps.status()`（两工具 available/state/mode/bundledVersion/installedVersion/error）；设置页经验状态按不可用原因显示。
-- **测试**：新增 `test/tool-deps.mjs` 8 项（semver/决策、profile 状态读取、缺失→顺序安装、安装失败→回退挂载+清理、低版本→更新、高/相同→不动、停用→不可用、更新失败保留旧版/未知 profile→不可用）；`test/experience.mjs` 增至 8 项（不可用时不调用 LLM、不写卡、不注入、状态 configured=false）；`test/maintenance.mjs` 增至 11 项（agent-mesh 缺失跳过 track 且不 fetch、不写错误审计）。全量 16 套全绿（`npm test`）、`node --check`、热重载验证。
+- **测试**：新增 `test/tool-deps.mjs` 8 项（semver/决策、profile 状态读取、缺失→顺序安装、安装失败→回退挂载+清理、低版本→更新、高/相同→不动、停用→不可用、更新失败保留旧版/未知 profile→不可用）；`test/experience.mjs` 增至 8 项（shared-memory 不可用时仍调用 LLM 复盘、保存/注入内部卡、跳过外部发布且无 publishError、状态 configured=false）；`test/maintenance.mjs` 增至 11 项（agent-mesh 缺失跳过 track 且不 fetch、不写错误审计）。全量 16 套全绿（`npm test`）、`node --check`、热重载验证。
 - **边界/说明**：仅处理老板自己的两个工具，不处理 `dsh-mnemon` 等第三方；`dsh-shared-memory` 为 MITNC-1.0，随包保留其 LICENSE；运行时自动安装/更新需要 npm registry 可达，失败按上述降级；本机 profile 已装 agent-mesh 0.2.2、shared-memory 1.4.0，热重载预期走 `current` 不修改用户版本/不重复挂载。
 
 ## 0.2.1（2026-12-26）

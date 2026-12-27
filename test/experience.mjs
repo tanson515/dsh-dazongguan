@@ -143,22 +143,32 @@ await ok('auto review respects disabled, interval and daily budget without calli
   }
 })
 
-await ok('unavailable shared-memory disables review and injection before any LLM call', async () => {
+await ok('unavailable shared-memory still reviews/saves/injects internal cards but skips external publish', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-exp-test3-'))
   try {
     const store = createStore(dir)
     store.saveSettings({ onboardingDone: true, onboardingStage: 'ready', experience: { enabled: true, read: true, autoWrite: true, writeTarget: 'local' } })
     store.upsertTask({ id: 't-unavail', title: '不可用测试任务', status: 'done', updatedAt: Date.now() })
     let llmCalls = 0
-    const llm = { async complete() { llmCalls += 1; return { text: '{"cards":[{"taskId":"t-unavail","title":"不应生成","cue":"场景","lesson":"方法","evidence":"证据","confidence":"high"}]}', tokens: 1 } } }
+    const llm = { async complete() { llmCalls += 1; return { text: '{"cards":[{"taskId":"t-unavail","title":"内部复盘可用","cue":"同一个任务继续推进时","lesson":"原会话续接和验收后继续推进，不要把内部经验也停掉","evidence":"测试任务完成","confidence":"high"}]}', tokens: 1 } } }
     const service = createExperienceService({ store, llm, dataDir: dir, availability: () => ({ available: false, reason: 'shared-memory 未安装' }) })
-    const r = await service.reviewNow({ force: true, manual: true })
-    assert.equal(r.skipped, 'unavailable')
     const auto = await service.maybeAutoReview(Date.now())
-    assert.equal(auto.skipped, 'unavailable')
-    assert.equal(llmCalls, 0, 'unavailable tool must not call LLM')
-    assert.equal((service.getStatus().recentCards || []).length, 0, 'unavailable tool must not save fake internal cards')
-    assert.equal(await service.injectionForText('请处理任务：原会话续接和验收'), '')
+    assert.equal(auto.ok, true)
+    assert.equal(llmCalls, 1, 'internal review must still run without shared-memory')
+    assert.equal(auto.cards.length, 1)
+    assert.equal(auto.cards[0].published, false)
+    assert.equal(auto.cards[0].externalSkipped, true)
+    assert.equal(auto.cards[0].publishError, '', 'unavailable external store is skipped cleanly, not recorded as write failure')
+    const stAuto = service.getStatus()
+    assert.equal(stAuto.recentCards.length, 1, 'internal card must be saved')
+    assert.equal(stAuto.available.configured, false)
+    assert.match(stAuto.available.unavailableReason, /shared-memory 未安装/)
+    const r2 = await service.reviewNow({ force: true, manual: true })
+    assert.equal(r2.skipped, 'no-tasks')
+    assert.equal(llmCalls, 1)
+    const inj = await service.injectionForText('请处理任务：同一个任务继续推进时先原会话续接和验收后继续推进')
+    assert.ok(inj.includes('来自大总管内部经验卡') && !inj.includes('kb_search'), 'internal-only injection does not advertise unavailable shared tools')
+    assert.ok(inj.includes('原会话续接和验收后继续推进'))
     const st = service.getStatus()
     assert.equal(st.available.configured, false)
     assert.match(st.available.unavailableReason, /shared-memory 未安装/)

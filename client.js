@@ -746,7 +746,7 @@ window.__ModuleLoader__.load({
         : T('还没有复盘过（每晚维护会在了解你完成后自动复盘一次）', 'No review yet (nightly maintenance runs after insight)')
       const exAvailText = exAvail.configured
         ? T(`共享库：已找到 kb.py（${exAvail.localRoot || exAvail.server || 'shared-memory 默认库'}）`, `Shared library: kb.py found (${exAvail.localRoot || exAvail.server || 'default shared-memory library'})`)
-        : T(`shared-memory 不可用：${exAvail.unavailableReason || '未找到 kb.py'}；经验学习已停用（不自动复盘、不注入、不消耗 LLM）`, `shared-memory unavailable: ${exAvail.unavailableReason || 'kb.py not found'}; experience learning is disabled (no review, injection or LLM calls)`)
+        : T(`shared-memory 不可用：${exAvail.unavailableReason || '未找到 kb.py'}；外部共享读写已停用，仍可复盘、保存并使用内部经验卡（不读写外部共享库）`, `shared-memory unavailable: ${exAvail.unavailableReason || 'kb.py not found'}; external shared read/write is disabled, internal review/cards still work`)
       const exConfText = (v) => ({ high: T('高', 'high'), medium: T('中', 'medium'), low: T('低', 'low') }[v] || T('中', 'medium'))
       const settingsTab = form ? h('div', null,
         h('div', { style: S.card },
@@ -792,7 +792,7 @@ window.__ModuleLoader__.load({
             h('div', { style: S.row },
               h('span', { style: { ...S.badge, fontWeight: 600, color: exAvail.configured ? 'var(--dsw-alias-state-success-primary, #1a9c62)' : 'var(--dsw-alias-label-tertiary)', borderColor: 'transparent', background: exAvail.configured ? 'rgba(26,156,98,.10)' : 'var(--dsw-alias-bg-layer-1)' } }, exAvail.configured ? T('共享库可用', 'Shared library ready') : T('共享库未找到', 'Shared library missing')),
               h('span', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)', flex: '1 1 280px', minWidth: 0 } }, exAvailText),
-              h('button', { type: 'button', style: { ...S.btnGhost, height: 30, fontSize: 12, marginLeft: 'auto' }, disabled: busy || !form.experienceEnabled || !exAvail.configured, onClick: () => { void runExperienceReview() } }, busy ? T('处理中…', 'Working…') : T('立即复盘', 'Review now'))),
+              h('button', { type: 'button', style: { ...S.btnGhost, height: 30, fontSize: 12, marginLeft: 'auto' }, disabled: busy || !form.experienceEnabled, onClick: () => { void runExperienceReview() } }, busy ? T('处理中…', 'Working…') : T('立即复盘', 'Review now'))),
             h('div', { style: { ...S.hint, marginTop: 5 } }, exStatusText),
             exs.lastError ? h('div', { style: { ...S.err, marginTop: 4 } }, exs.lastError) : null,
             h('div', { style: { ...S.hint, marginTop: 5, display: 'flex', flexWrap: 'wrap', gap: '4px 12px' } },
@@ -804,7 +804,7 @@ window.__ModuleLoader__.load({
                 h('div', { style: S.row },
                   h('span', { style: { fontWeight: 600, fontSize: 12.5 } }, String(c.title || '（无标题经验）').slice(0, 70)),
                   h('span', { style: S.badge }, `${T('置信度', 'confidence')} ${exConfText(c.confidence)}`),
-                  h('span', { style: { ...S.hint, marginLeft: 'auto' } }, c.published ? T('已写入共享库', 'Published') : (c.publishError ? T('仅内部保存（外部写入失败）', 'Internal only (publish failed)') : T('仅内部保存', 'Internal only'))),
+                  h('span', { style: { ...S.hint, marginLeft: 'auto' } }, c.published ? T('已写入共享库', 'Published') : (c.publishError ? T('仅内部保存（外部写入失败）', 'Internal only (publish failed)') : (c.externalSkipped ? T('仅内部保存（shared-memory 不可用）', 'Internal only (shared-memory unavailable)') : T('仅内部保存', 'Internal only')))),
                   c.createdAt ? h('span', { style: S.hint }, fmtTime(c.createdAt)) : null),
                 h('div', { style: S.meta }, clip(c.cue || '', 140) + (c.lesson ? ' → ' + clip(c.lesson, 220) : '')),
                 c.publishError ? h('div', { style: S.err }, String(c.publishError).slice(0, 160)) : null)
