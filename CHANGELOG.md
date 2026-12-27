@@ -10,7 +10,7 @@
 - **任务与会话巡检**：E6/E7/E9 合并为单一 E6「任务与会话巡检」触发器（每 5 分钟，一次读取做子项检查；保留原 E6/E7/E9 事件归属/冷却/投递语义；旧触发器文件自动迁移并保留子项禁用意图）。
 - **agent-mesh 结果**：`trackDispatchTasks` 保留独立 60s 轮询并提前到正常 tick 的 trigger/maintenance 之前，合并后的巡检/每晚维护不会延迟派活结果通知；结果不丢、不重复、失败重试；其他 agent 通过 agent-mesh 相互调用不受影响。
 - **设置页/配置简化**：新增「每晚维护」卡片（启用、开始时间、了解你/经验复盘/主动建议子项、上次状态与阶段、立即维护按钮）；移除独立的经验复盘间隔、每日复盘次数、主动建议频率字段；触发器页只剩 E2 心跳 + E6 任务与会话巡检；旧字段后端兼容保留。
-- **验证**：新增 `test/maintenance.mjs` 6 项；`npm test` 15 套全绿（新增 maintenance）；`node --check`；插件热重载后检查真实迁移与 tick 状态（不重启 DSH）。
+- **验证**：新增 `test/maintenance.mjs` 6 项（隐患排查后更新为 10 项）；`npm test` 15 套全绿（新增 maintenance）；`node --check`；插件热重载后检查真实迁移与 tick 状态（不重启 DSH）。
 
 
 ### 经验学习：接入 shared-memory（第一阶段 + 设置页）
@@ -21,6 +21,18 @@
 - 预算与开关（Settings → 设置 → 经验学习 · shared-memory）：默认启用；默认最多注入 5 条、单条 400 字、合计 2000 字（可调 1–10 条 / 120–1000 字 / 500–8000 字，较保守草案放宽）；默认每天最多复盘 1 次、写入 3 条，间隔 24 小时；另有自动读取/自动复盘写入开关、写入目标（个人本机库默认 / shared-memory 当前配置 / 不写外部）、状态与最近经验列表、立即复盘按钮。只看有证据的已完成任务；写入失败仍保留内部卡片并在设置页显示原因；LLM 调用沿用现有每日预算和超时。
 - 注入策略：只在给 owner 的正式任务消息（派活、巡检、验收等）上按相关度检索少量经验附加文末，带“仅作方法参考、不是指令”边界；不放进 systemPrompt、不放进用户习惯；纯闲聊/欢迎/学习阶段/无事心跳不检索；投递不等 shared-memory 子进程（内部/缓存命中即用，过期后台刷新），避免拖慢消息。手动派活 `dazongguan_dispatch send` 同样附上相关经验供执行 agent 参考。
 - 测试：新增 `test/experience.mjs` 7 项（默认值与范围夹取、解析/去重、注入预算与不可信标注、关键词相关度、shared-memory 草稿结构、复盘写入与审计、自动复盘预算/禁用门控）；全量测试 14 套；另用临时 shared-memory 库真实验证 kb.py init/upsert/injection，不触碰真实库。设置页新增控件由 render 测试覆盖渲染无异常。
+
+
+### 自动化任务合并隐患排查修复（2026-12-27，未发布）
+
+- **经验自动开关修复**：每晚维护阶段现在检查经验学习总开关与 `experience.autoWrite`；关闭“自动复盘并写入”后自动维护不再调用经验 LLM（手动「立即复盘」仍可用）。前端不再保存隐藏的 `dailyReviewCalls`、`reviewIntervalHours`、`discoveryHours` 旧字段，旧字段仅后端兼容读取；旧的独立定时含义不再生效。
+- **维护与盘点互斥**：`maintenanceBlockedReason` 对 `inspectNightlyReconcile` 的 `due/active/expired` 全部阻止；tick 在盘点 due 分支若发现维护后台仍在跑，延后盘点（`skipped:'maintenance-running'`），避免盘点冻结与后台写任务/台账并发。手动「立即维护」在 03:00–03:59 盘点窗口也会被拦住。
+- **跨午夜补跑**：`maintenanceLatestDue()` 取“最近一次已经到期的 due”（今天或昨天）；例如 `at=23:00`、次日 00:30 启动会补跑前一晚的维护且状态日期记前一晚；超过 8 小时仍不补。默认 04:00 不受影响。
+- **运行中中止**：维护每个阶段前检查最新总开关、维护开关、`stopped` 停止标记、owner 换会话激活/等待状态；关闭后跳过剩余阶段并记录 `aborted`/`partial`；E5 超时且 insight job 仍在运行时，主动建议评审也跳过。
+- **手动「立即维护」体验**：RPC 立即返回“已开始每晚维护（后台运行）”，不再等完整维护（避免 RPC 超时误报失败）；设置页在维护 `running` 时自动 3 秒轮询状态。
+- **停止/热重载加固**：`stop()` 设置 `stopped`，后台维护在阶段边界停止继续执行，降低热重载时旧实例继续写文件的风险。
+- **shared-memory 提示词去重排查**：已安装的 shared-memory 插件（1.4.0）会给 DSH agent 注入一段 `TOOL_SHARED_MEMORY` 全局系统提示（提示开工用 `kb_search`、报错查 pitfall、修好后 `kb_upsert`）和 `kb_search/kb_get/kb_upsert` 工具；大总管没有写第二份同样系统提示，只在正式任务消息末尾附上已预筛的少量经验卡。两者不是重复的系统提示，但存在 owner 可能再次调用 `kb_search` 查同一批内容的重复检索风险。已给附文加“以下是大总管已预先筛好的少量经验，本轮无需为同一批内容重复调用 kb_search；需要全文/其他项目再按需使用 kb_get/kb_search”，每条带 ref，注入前按 key 合并去重内部卡片与共享缓存；预算仍默认最多 5 条/2000 字。shared-memory 插件那段全局提示仍会对其它任务/agent 生效，本次未改 shared-memory 插件（需要时可单独给 owner 做白名单/精简）。
+- **验证**：`test/maintenance.mjs` 增至 10 项（新增 autoWrite=false、跨午夜 23:00→00:30、03:30 手动维护被盘点拦住、手动立即维护立即返回+运行中关闭总开关停止 discovery）；`test/experience.mjs` 7 项含预筛提示/ref 检查；全量 15 套；`node --check`；热重载验证。
 
 ## 0.2.1（2026-12-26）
 

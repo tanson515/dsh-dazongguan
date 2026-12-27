@@ -194,7 +194,7 @@ window.__ModuleLoader__.load({
         sessionId: s.channels.sessionId, newSessionCwd: s.channels.newSessionCwd, windowsToast: s.channels.windowsToast !== false,
         syncEnabled: s.sync.enabled, syncUrl: s.sync.url, syncUser: s.sync.user, syncToken: '', syncHasToken: !!s.sync.token, syncInterval: s.sync.intervalMinutes,
         tasksStallDays: (s.tasks && s.tasks.stallDays) || 3,
-        discoveryEnabled: !s.discovery || s.discovery.enabled !== false, discoveryHours: (s.discovery && s.discovery.hours) || 24,
+        discoveryEnabled: !s.discovery || s.discovery.enabled !== false,
         discoveryMode: (s.discovery && s.discovery.mode) || 'ask',
         backupEnabled: !!(s.backup && s.backup.enabled === true), backupDir: (s.backup && s.backup.dir) || '', backupDailyAt: (s.backup && s.backup.dailyAt) || '03:00',
         experienceEnabled: !s.experience || s.experience.enabled !== false,
@@ -204,9 +204,7 @@ window.__ModuleLoader__.load({
         experienceMaxCards: (s.experience && s.experience.maxCards) || 5,
         experienceMaxChars: (s.experience && s.experience.maxInjectionChars) || 2000,
         experiencePerCardChars: (s.experience && s.experience.perCardChars) || 400,
-        experienceDailyCalls: (s.experience && s.experience.dailyReviewCalls != null) ? s.experience.dailyReviewCalls : 1,
         experienceDailyCards: (s.experience && s.experience.dailyReviewCards) || 3,
-        experienceIntervalHours: (s.experience && s.experience.reviewIntervalHours) || 24,
         maintenanceEnabled: !s.maintenance || s.maintenance.enabled !== false,
         maintenanceAt: (s.maintenance && s.maintenance.at) || '04:00',
         maintenanceInsight: !s.maintenance || s.maintenance.insight !== false,
@@ -231,11 +229,12 @@ window.__ModuleLoader__.load({
       const stageNow = data ? onboardingStageOfClient(data.settings) : 'welcome'
       const jobStatus = data && data.ledger && data.ledger.job ? data.ledger.job.status : ''
       const backupRunning = !!(data && data.backup && data.backup.running)
+      const maintenanceRunning = !!(data && data.maintenance && data.maintenance.status && data.maintenance.status.status === 'running')
       useEffect(() => {
-        if (jobStatus !== 'running' && stageNow !== 'learning' && !backupRunning) return undefined
+        if (jobStatus !== 'running' && stageNow !== 'learning' && !backupRunning && !maintenanceRunning) return undefined
         const t = setInterval(() => { void load() }, backupRunning ? 2000 : 3000)
         return () => clearInterval(t)
-      }, [jobStatus, stageNow, backupRunning, load])
+      }, [jobStatus, stageNow, backupRunning, maintenanceRunning, load])
       const loadAudit = async () => { setNotice(''); try { const a = await rpc('audit.list', { limit: 80 }); setAudit(a.items) } catch (e) { setAudit(null); setNotice(String(e && e.message ? e.message : e)) } }
       useEffect(() => { if (tab === 'logs' && !audit) { void loadAudit() } }, [tab])
 
@@ -340,7 +339,7 @@ window.__ModuleLoader__.load({
             channels: { sessionId: form.sessionId || '', newSessionCwd: form.newSessionCwd || '', windowsToast: form.windowsToast !== false },
             sync: { enabled: !!form.syncEnabled, url: form.syncUrl || '', user: form.syncUser || '', intervalMinutes: Number(form.syncInterval) || 5 },
             tasks: { stallDays: Math.min(30, Math.max(1, Number(form.tasksStallDays) || 3)) },
-            discovery: { enabled: !!form.discoveryEnabled, hours: Number(form.discoveryHours) || 24, mode: form.discoveryMode || 'ask' },
+            discovery: { enabled: !!form.discoveryEnabled, mode: form.discoveryMode || 'ask' },
             backup: { enabled: !!form.backupEnabled, dir: form.backupDir || '', dailyAt: form.backupDailyAt || '03:00' },
             maintenance: {
               enabled: !!form.maintenanceEnabled,
@@ -357,9 +356,7 @@ window.__ModuleLoader__.load({
               maxCards: Math.min(10, Math.max(1, Number(form.experienceMaxCards) || 5)),
               maxInjectionChars: Math.min(8000, Math.max(500, Number(form.experienceMaxChars) || 2000)),
               perCardChars: Math.min(1000, Math.max(120, Number(form.experiencePerCardChars) || 400)),
-              dailyReviewCalls: Math.min(4, Math.max(0, Number(form.experienceDailyCalls) || 0)),
               dailyReviewCards: Math.min(10, Math.max(1, Number(form.experienceDailyCards) || 3)),
-              reviewIntervalHours: Math.min(168, Math.max(1, Number(form.experienceIntervalHours) || 24)),
             },
           }
           if (form.syncToken) patch.sync.token = form.syncToken

@@ -56,6 +56,7 @@ await ok('experience injection block respects budgets and labels untrusted refer
   ]
   const block = buildInjectionBlock(cards, { maxCards: 2, maxChars: 2000, perCardChars: 400 })
   assert.ok(block.includes('仅作方法参考'))
+  assert.ok(block.includes('无需为同一批内容重复调用 kb_search') && block.includes('ref: k1'), 'prefetched experience tells the agent not to search the same batch again and keeps a reference id')
   assert.ok(block.includes('等老板决定时') && block.includes('先查原会话'))
   const one = buildInjectionBlock(cards, { maxCards: 1, maxChars: 2000, perCardChars: 400 })
   assert.ok(one.includes('A') && !one.includes('先查原会话'))

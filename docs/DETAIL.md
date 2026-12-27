@@ -211,10 +211,20 @@
 - **读/写/注入调整**：经验复盘不再由 tick 的独立 24h 计时器触发（`maybeAutoReview` 保留供兼容/测试，但引擎 tick 不再调用）；主动建议不再由 tick 独立每日触发；`experience.reviewNow` 接受 `conservative` 选项，保守模式过滤 `reviewNeeded` 任务。经验注入上限/写入目标与用户习惯留在内部等规则不变。
 - **agent-mesh 结果**：`trackDispatchTasks` 保持独立 60 秒轮询，并在正常 ready tick 中移到 trigger 循环/维护之前（仍在 N16 盘点冻结、无总开关/welcome/learning、等待换会话等现有早退之后）；完成/失败结果不丢，通知 `notified` 去重与失败重试语义不变。盘点冻结仍最多延迟约 15 分钟，这是保留的既有语义，不改变 agent-mesh 网关/其他 agent 调用。
 - **设置 UI**：新增「每晚维护」卡片：开关、开始时间、了解你/经验复盘/主动建议三个子项、状态/阶段/错误与「立即维护」按钮；移除独立的经验复盘间隔、每日复盘次数、主动建议间隔字段（后端旧字段保留兼容）；触发器页只显示心跳与任务与会话巡检，说明 nightly maintenance 在设置中。
-- **测试**：新增 `test/maintenance.mjs` 6 项（后台单飞且每日一次、保守过滤 reviewNeeded、04:00 后 8 小时补跑窗口、派活结果先于维护、旧 E5/E6/E7/E9 迁移、了解你阶段/跳过经验）；`test/engine.mjs` 隔离真实 DSH_HOME 防外部计划任务干扰；全量 15 套。
+- **测试**：新增 `test/maintenance.mjs` 6 项（隐患修复后为 10 项）（后台单飞且每日一次、保守过滤 reviewNeeded、04:00 后 8 小时补跑窗口、派活结果先于维护、旧 E5/E6/E7/E9 迁移、了解你阶段/跳过经验）；`test/engine.mjs` 隔离真实 DSH_HOME 防外部计划任务干扰；全量 15 套。
 
+### 自动化任务合并隐患排查修复（2026-12-27）
+
+- **经验自动开关**：维护阶段检查 `experience.enabled` 与 `experience.autoWrite`；关闭自动复盘后不调用经验 LLM（手动 `reviewNow` 单独可用）；前端不再保存隐藏旧字段 `dailyReviewCalls/reviewIntervalHours/discoveryHours`。
+- **互斥**：`maintenanceBlockedReason` 对盘点 `due/active/expired` 全部阻止；`tick` 盘点 due 分支若 `maintenancePromise` 存在则返回 `skipped:"maintenance-running"` 延后；`runMaintenanceNow` 在 03 点窗口被拦住。各维护阶段前调用 `abortReason` 检查 `stopped`、总开关、维护开关（手动维护豁免维护开关）、ownerRotation requested/ownerActivation phase；中止后剩余阶段 skipped、最终 partial。
+- **补跑**：`maintenanceLatestDue(now, at)` 返回最近已到期 due（今天/昨天）与 due 日期，8 小时补跑窗口按 due 计算；修 `at>16:00` 跨午夜失效。
+- **手动运行/轮询**：`runMaintenanceNow` 启动后台 `maintenancePromise` 后立即返回 `{ok:true,started:true,summary,status}`；client 在 `maintenance.status.status==="running"` 时 3 秒轮询 overview。
+- **E5 超时/停止**：E5 状态 timeout/error 且 ledger.job 仍 running 时 discovery 也 skipped；`stop()` 设置 `stopped=true` 阻止后续阶段（不强行中断进行中的 LLM 请求）。
+- **shared-memory 去重**：shared-memory 插件注入全局 `TOOL_SHARED_MEMORY` 系统提示与 kb 三工具；大总管不写重复系统提示，只在任务消息附预筛卡片。`buildInjectionBlock` header 增加“已预先筛好，本轮无需对同一批内容重复调用 kb_search；需要全文/其他项目再按需使用 kb_get/kb_search”，每卡带 `ref`，`maxChars <= header+40` 时返回空；`injectionForText` 继续按 key 合并内部/共享缓存去重。shared-memory 全局提示本身保留（未改该插件）。
+- **测试**：`test/maintenance.mjs` 10 项、`test/experience.mjs` 7 项；`npm test` 15 套。
 ## 变更记录
 
+- 2026-12-27（合并隐患排查修复，未发布）：修复 autoWrite 未生效、维护与盘点可能并发、at 跨午夜补跑失效、运行中关闭开关仍跑后续阶段；手动立即维护改为后台启动+轮询；shared-memory 预筛经验加防重复检索说明与 ref/预算去重。详见正文与 CHANGELOG。
 - 2026-12-27（自动化任务合并，未发布）：按老板确认的方案，将 E5 了解你改为每晚维护、经验复盘/主动建议并入同一后台维护任务、E6/E7/E9 合并为任务与会话巡检；保留 agent-mesh 派活结果独立轮询并提前处理、盘点冻结/备份/心跳/探针/换会话独立；新增设置页每晚维护卡片与迁移/审计/测试。依据：老板 2026-12-27 方案确认与「ok没问题，开工」。
 - 2026-12-27（经验学习 shared-memory 第一阶段 + 设置页）：按 Harness² 思路与老板决定，新增内部/外部记忆分层说明（任务状态/用户习惯留内部，shared-memory 仅存工作法经验）、写入/读取/预算/审计/设置页控件与“不把用户习惯放外部、不常驻注入、不每步复盘”的边界；实现 `lib/experience.js`、`experience.json`、`experience.review` RPC 与设置页卡片。依据：老板 2026-12-27 确认“用户习惯不放 shared-memory；注入限制放宽；设置一步做好”。仅改开发工作树（未发布新 npm 版本）。
 - 2026-12-24：按审计修复与界面改版重写本文——任务项目进度表（折叠/汇总/详情/暂停恢复条件）、用户习惯编号列表（类别/依据/置信度）、大总管会话归入工作区、派活续接优先与任务归口、新结果基线与重试、状态权威与 overrides 移除、跳过候选记忆、并发写保护、E9 实际进展基准、toast 转义等。依据：老板 2026-12-24 要求与审计结果。

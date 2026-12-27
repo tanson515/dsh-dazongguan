@@ -163,5 +163,84 @@ await ok('maintenance runs the insight stage and skips experience when insight j
   } finally { fs.rmSync(d, { recursive: true, force: true }) }
 })
 
+await ok('autoWrite=false disables automatic nightly experience review (manual review remains separate)', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-maint-autowrite-'))
+  try {
+    const st = createStore(d)
+    let calls = 0
+    const fake = { async *stream() { calls += 1; yield { type: 'text-delta', text: '{"cards":[]}' }; yield { type: 'finish', reason: { kind: 'stop' } } } }
+    const cf = { get(name) { if (name === 'llm') return fake; if (name === 'sessionController') return { async prompt() { return { accepted: true } }, async create() { return { sessionId: 's' } }, async list() { return { items: [] } }, async state() { return { running: false, pendingInput: [] } } }; return undefined } }
+    const en = createEngine({ ctx: cf, store: st })
+    const s = st.loadSettings(); s.onboardingDone = true; s.onboardingStage = 'ready'; s.channels.sessionId = 's'; s.llm = { ...s.llm, enabled: true, provider: 'fake', model: 'fake' }; s.source = s.source; s.sources = { ...s.sources, session: false }; s.experience = { ...s.experience, enabled: true, autoWrite: false, writeTarget: 'off' }; s.maintenance = { enabled: true, at: '04:00', insight: false, experience: true, discovery: false }; st.saveSettings(s); st.saveTriggers([])
+    st.upsertTask({ id: 'task-aw', title: '关闭自动复盘测试', status: 'done', notes: '完成', updatedAt: Date.now() })
+    Date.now = () => new Date(2026, 11, 27, 4, 5, 0).getTime()
+    await en.tick()
+    const end = origNow() + 3000
+    let ms = st.loadMaintenance()
+    while (ms.status === 'running' && origNow() < end) { await sleep(20); ms = st.loadMaintenance() }
+    assert.equal(ms.status, 'done')
+    assert.equal(ms.stages.experience.status, 'skipped')
+    assert.equal(ms.stages.experience.reason, 'auto-write-off')
+    assert.equal(calls, 0)
+    const manual = await en.experience.reviewNow({ force: true, manual: true, now: Date.parse('2026-12-27T04:06:00+08:00') })
+    assert.equal(manual.ok, true)
+    assert.equal(calls, 1)
+  } finally { fs.rmSync(d, { recursive: true, force: true }) }
+})
+
+await ok('catch-up window works across midnight when start time is late (23:00, started next day 00:30)', async () => {
+  store.saveMaintenance({ date: '', status: 'idle', startedAt: 0, finishedAt: 0, stages: {}, error: '' })
+  store.saveSettings({ maintenance: { ...store.loadSettings().maintenance, enabled: true, at: '23:00', insight: false, experience: false, discovery: false } })
+  const fixed = new Date(2026, 11, 29, 0, 30, 0).getTime()
+  Date.now = () => fixed
+  await engine.tick()
+  const st = await waitIdle()
+  assert.equal(st.date, '2026-12-28', 'run belongs to the scheduled date before midnight')
+  assert.equal(st.status, 'done')
+  await sleep(20)
+})
+
+await ok('manual maintenance is blocked during nightly reconciliation window (due/active), not only active', async () => {
+  store.saveSettings({ maintenance: { ...store.loadSettings().maintenance, enabled: true, at: '04:00' } })
+  store.saveState({ ...store.loadState(), nightlyReconcile: { date: '2026-12-30', status: 'requested', requestedAt: Date.now(), requestedBy: 'manual' } })
+  const fixed = new Date(2026, 11, 30, 3, 30, 0).getTime()
+  Date.now = () => fixed
+  const r = await engine.runMaintenanceNow()
+  assert.equal(r.ok, false)
+  assert.equal(r.skipped, 'reconcile-active')
+})
+
+await ok('manual maintenance returns immediately after starting background job; disabling master stops later stages', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-maint-stop-'))
+  try {
+    const st = createStore(d)
+    let calls = 0
+    let en = null
+    const fake = { async *stream() {
+      calls += 1
+      if (calls === 1) {
+        const s = st.loadSettings(); s.enabled = false; st.saveSettings(s)
+        yield { type: 'text-delta', text: JSON.stringify({ cards: [], reply: '' }) }
+      } else yield { type: 'text-delta', text: '' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    } }
+    const cf = { get(name) { if (name === 'llm') return fake; if (name === 'sessionController') return { async prompt() { return { accepted: true } }, async create() { return { sessionId: 's' } }, async list() { return { items: [] } }, async state() { return { running: false, pendingInput: [] } } }; return undefined } }
+    en = createEngine({ ctx: cf, store: st })
+    const s = st.loadSettings(); s.onboardingDone = true; s.onboardingStage = 'ready'; s.channels.sessionId = 's'; s.llm = { ...s.llm, enabled: true, provider: 'fake', model: 'fake' }; s.sources = { ...s.sources, session: false }; s.experience = { ...s.experience, enabled: true, autoWrite: true, writeTarget: 'off' }; s.discovery = { ...s.discovery, enabled: true }; s.maintenance = { enabled: false, at: '04:00', insight: false, experience: true, discovery: true }; st.saveSettings(s); st.saveTriggers([])
+    st.upsertTask({ id: 'task-stop', title: '运行中关闭总开关测试', status: 'done', notes: '完成', updatedAt: Date.now() })
+    const r = await en.runMaintenanceNow()
+    assert.equal(r.started, true, 'RPC-style call returns after scheduling, not after full maintenance')
+    assert.equal(st.loadMaintenance().status, 'running')
+    const end = origNow() + 3000
+    let ms = st.loadMaintenance()
+    while (ms.status === 'running' && origNow() < end) { await sleep(20); ms = st.loadMaintenance() }
+    assert.equal(ms.stages.experience.status, 'done')
+    assert.equal(ms.stages.discovery.status, 'skipped')
+    assert.equal(ms.stages.discovery.reason, 'master-disabled')
+    assert.equal(ms.status, 'partial')
+    assert.equal(calls, 1, 'discovery LLM must not be called after master switch was turned off')
+  } finally { fs.rmSync(d, { recursive: true, force: true }) }
+})
+
 console.log(`${passed} maintenance checks passed`)
 fs.rmSync(dir, { recursive: true, force: true })
