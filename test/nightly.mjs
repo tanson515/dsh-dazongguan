@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { inspectNightlyReconcile, beginNightlyReconcile, failNightlyReconcile, timeoutNightlyReconcile, finishNightlyReconcile, markNightlyReview, clearNightlyReview, requestNightlyReconcile, buildNightlyReconcilePrompt, collectMissingTaskCandidates, pendingMissingReviews, decideMissingCandidate, writeRestoreReconcileMarker, peekRestoreReconcileMarker, markRestoreReconcileMarkerConsumed, restoreReconcileMarkerPath, matchesNightlyRun, NIGHTLY_DEADLINE_MS } from '../lib/nightly-reconcile.js'
+import { inspectNightlyReconcile, beginNightlyReconcile, failNightlyReconcile, timeoutNightlyReconcile, finishNightlyReconcile, markNightlyReview, clearNightlyReview, requestNightlyReconcile, buildNightlyReconcilePrompt, collectMissingTaskCandidates, pendingMissingReviews, decideMissingCandidate, writeRestoreReconcileMarker, peekRestoreReconcileMarker, markRestoreReconcileMarkerConsumed, restoreReconcileMarkerPath, matchesNightlyRun, NIGHTLY_DEADLINE_MS, NIGHTLY_RETRY_MAX, NIGHTLY_RETRY_DELAYS_MS } from '../lib/nightly-reconcile.js'
 import { buildResumeReviewBlock } from '../lib/resume.js'
 
 let passed = 0
@@ -185,6 +185,43 @@ await ok('N16 restore marker is written atomically enough for worker→restart h
   } finally {
     if (root.startsWith(os.tmpdir()) && path.basename(root).startsWith('dzg-n16-restore-')) fs.rmSync(root, { recursive: true, force: true })
   }
+})
+
+await ok('N16 timeout/fail auto-retries with backoff before noon, inherits retry count into a fresh run id, and stops when exhausted', () => {
+  const s = mem([])
+  const b1 = beginNightlyReconcile(s, at(3), '2026-12-26')
+  const to1 = timeoutNightlyReconcile(s, at(3, 15))
+  assert.equal(to1.retryCount, 1)
+  assert.equal(to1.nextRetryAt, at(3, 15) + NIGHTLY_RETRY_DELAYS_MS[0])
+  assert.equal(inspectNightlyReconcile(s.loadState(), at(3, 29)).phase, 'none', 'before nextRetryAt no retry')
+  const due = inspectNightlyReconcile(s.loadState(), to1.nextRetryAt)
+  assert.equal(due.phase, 'due'); assert.equal(due.retry, true)
+  const b2 = beginNightlyReconcile(s, to1.nextRetryAt, '2026-12-26')
+  assert.notEqual(b2.runId, b1.runId); assert.equal(b2.retryCount, 1, 'retry count inherited across attempts')
+  const to2 = timeoutNightlyReconcile(s, to1.nextRetryAt + NIGHTLY_DEADLINE_MS)
+  assert.equal(to2.retryCount, 2)
+  assert.equal(to2.nextRetryAt, to1.nextRetryAt + NIGHTLY_DEADLINE_MS + NIGHTLY_RETRY_DELAYS_MS[1])
+  // 中午 12:00 后不再重试
+  const sLate = mem([]); beginNightlyReconcile(sLate, at(3), '2026-12-26')
+  const tl = timeoutNightlyReconcile(sLate, at(11, 50)); assert.equal(tl.nextRetryAt, at(12, 5))
+  assert.equal(inspectNightlyReconcile(sLate.loadState(), at(12, 6)).phase, 'none', 'retries only before noon')
+  // 用尽次数
+  sLate.saveState({ nightlyReconcile: { date: '2026-12-26', status: 'timeout', retryCount: NIGHTLY_RETRY_MAX, nextRetryAt: at(3, 30) } })
+  assert.equal(inspectNightlyReconcile(sLate.loadState(), at(4)).phase, 'none')
+  // 失败同样是可重试状态
+  const sFail = mem([]); beginNightlyReconcile(sFail, at(3), '2026-12-26')
+  const f = failNightlyReconcile(sFail, at(3, 5), 'session unavailable')
+  assert.equal(f.retryCount, 1); assert.equal(f.nextRetryAt, at(3, 5) + NIGHTLY_RETRY_DELAYS_MS[0])
+  assert.equal(inspectNightlyReconcile(sFail.loadState(), f.nextRetryAt).phase, 'due')
+  // 成功后清零重试时间
+  const sOk = mem([]); beginNightlyReconcile(sOk, at(3), '2026-12-26')
+  finishNightlyReconcile(sOk, 'done', at(3, 4))
+  assert.equal(sOk.loadState().nightlyReconcile.nextRetryAt, 0)
+  assert.equal(inspectNightlyReconcile(sOk.loadState(), at(3, 30)).phase, 'none')
+  // 跨天旧的重试记录不占新一天
+  const sNext = mem([]); beginNightlyReconcile(sNext, at(3, 30, 26), '2026-12-26') // placeholder date overwritten below
+  sNext.saveState({ nightlyReconcile: { date: '2026-12-26', status: 'timeout', retryCount: 2, nextRetryAt: at(6, 0, 26) } })
+  assert.equal(inspectNightlyReconcile(sNext.loadState(), at(3, 10, 27)).phase, 'due', 'next day starts fresh at 03:00')
 })
 
 console.log(`\n${passed} nightly reconcile checks passed`)

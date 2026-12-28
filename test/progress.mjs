@@ -1,0 +1,240 @@
+// 白天增量进展核对（E6 progress）回归：纯函数规则 + 注入假扫描/摘要的主流程（无变化零 LLM、冷却、失败不推进游标、批次上限）。
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { createStore } from '../lib/store.js'
+import { sessionFingerprint, latestItemActivity } from '../lib/insight.js'
+import { mergeProgressItems, applyProgressToTasks, mapItemStatusToTaskStatus, runProgressSync } from '../lib/progress.js'
+
+let passed = 0
+async function ok(name, fn) {
+  try { await fn(); passed += 1; console.log('ok -', name) }
+  catch (e) { console.error('FAIL -', name, '\n ', e?.stack || e); process.exitCode = 1 }
+}
+const T0 = new Date(2026, 11, 28, 10, 0, 0).getTime()
+const sess = (id, updatedAt, extra = {}) => ({ key: 'opencode:' + id, agent: 'opencode', id, title: '会话' + id, cwd: 'D:/proj', updatedAt, createdAt: T0, userCount: 2, lastAssistant: 'latest', role: 'dev', ...extra })
+const fp = (s) => sessionFingerprint(s)
+
+await ok('status mapping never auto-completes: done maps to review', () => {
+  assert.equal(mapItemStatusToTaskStatus('done'), 'review')
+  assert.equal(mapItemStatusToTaskStatus('waiting'), 'waiting')
+  assert.equal(mapItemStatusToTaskStatus('continue'), 'doing')
+  assert.equal(mapItemStatusToTaskStatus(''), 'doing')
+})
+
+await ok('progress merge updates existing item and creates a new item for a new group', () => {
+  const s1 = sess('s1', T0 + 3600000)
+  const s2 = sess('s2', T0 + 7200000, { cwd: 'D:/newproj', title: '新项目' })
+  const ledger = {
+    items: [{ id: 'wi:abc', title: '旧项', groups: ['opencode::D:/proj'], status: 'continue', agents: ['opencode'], samples: ['旧进展'], nextSteps: ['旧下一步'], recentAt: T0, sessionCount: 1 }],
+    sessionMeta: { 'opencode:s1': { key: s1.key, agent: 'opencode', id: 's1', title: s1.title, cwd: 'D:/proj', updatedAt: T0 } },
+    sessions: { 'opencode:s1': { fp: 'old', state: 'continue', doing: '旧', nextStep: '旧下一步', result: '' } },
+  }
+  const cache = {
+    'opencode:s1': { fp: fp(s1), state: 'done', doing: '新进展：已完成验收前准备', result: '准备完毕', nextStep: '等老板验收', updatedAt: s1.updatedAt },
+    'opencode:s2': { fp: fp(s2), state: 'continue', doing: '新项目开工', result: '', nextStep: '先写计划', updatedAt: s2.updatedAt },
+  }
+  const r = mergeProgressItems(ledger, [s1, s2], cache, T0 + 7200000)
+  const old = r.ledger.items.find((x) => x.id === 'wi:abc')
+  assert.equal(old.status, 'done', 'single session done → item done')
+  assert.equal(old.archiveReady, true)
+  assert.equal(old.recentAt, s1.updatedAt)
+  assert.ok(old.samples.includes('新进展：已完成验收前准备'))
+  assert.equal(old.nextSteps[0], '等老板验收')
+  const nu = r.ledger.items.find((x) => x.id !== 'wi:abc')
+  assert.equal(nu.title, '新项目开工')
+  assert.equal(nu.status, 'continue')
+  assert.deepEqual(nu.groups, ['opencode::D:/newproj'])
+  assert.equal(nu.sessionCount, 1)
+  assert.equal(nu.nextSteps[0], '先写计划')
+  assert.equal(r.ledger.sessionMeta['opencode:s2'].cwd, 'D:/newproj')
+  assert.equal(r.ledger.lastScanAt, undefined, 'progress merge must not advance night scan cursor')
+  assert.equal(r.ledger.resultsSeen, undefined, 'progress merge must not touch results delivery baseline')
+})
+
+await ok('progress merge aggregates multi-session item: any continue keeps it doing even if one session done', () => {
+  const s1 = sess('s1', T0 + 1000)
+  const s2 = sess('s2', T0 + 2000)
+  const ledger = {
+    items: [{ id: 'wi:m', title: '多项', groups: ['opencode::D:/proj'], status: 'continue', recentAt: T0 }],
+    sessionMeta: { 'opencode:s1': { key: s1.key, agent: 'opencode', id: 's1', cwd: 'D:/proj', updatedAt: T0 }, 'opencode:s2': { key: s2.key, agent: 'opencode', id: 's2', cwd: 'D:/proj', updatedAt: s2.updatedAt } },
+    sessions: {},
+  }
+  const cache = {
+    'opencode:s1': { fp: fp(s1), state: 'done', doing: '子任务A完成', result: 'A完成', nextStep: '', updatedAt: s1.updatedAt },
+    'opencode:s2': { fp: fp(s2), state: 'continue', doing: '子任务B还在做', result: '', nextStep: '继续B', updatedAt: s2.updatedAt },
+  }
+  const r = mergeProgressItems(ledger, [s1], cache, T0 + 3000)
+  assert.equal(r.ledger.items[0].status, 'continue')
+  assert.equal(r.ledger.items[0].recentAt, s2.updatedAt, 'uses latest known session activity')
+})
+
+await ok('task sync: done→review, preserves paused/review/human-modified/done tasks; nextStep only when baseline matches', () => {
+  const s = sess('s1', T0 + 3600000)
+  const ledger = {
+    items: [
+      { id: 'wi:a', title: 'A', status: 'done', groups: ['opencode::D:/proj'], samples: ['A 已完成'], nextSteps: ['请验收'], recentAt: s.updatedAt, agents: ['opencode'] },
+      { id: 'wi:p', title: 'P', status: 'done', groups: ['g:p'], samples: ['P 已完成'], nextSteps: ['不覆盖'], recentAt: s.updatedAt, agents: ['opencode'] },
+      { id: 'wi:r', title: 'R', status: 'done', groups: ['g:r'], samples: ['R 完成'], nextSteps: ['不应覆盖 review 下一步'], recentAt: s.updatedAt, agents: ['opencode'] },
+      { id: 'wi:h', title: 'H', status: 'done', groups: ['g:h'], samples: ['H 完成'], nextSteps: ['不应覆盖人工'], recentAt: s.updatedAt, agents: ['opencode'] },
+      { id: 'wi:d', title: 'D', status: 'done', groups: ['g:d'], samples: ['D 完成'], nextSteps: ['不应覆盖 done'], recentAt: s.updatedAt, agents: ['opencode'] },
+    ],
+    sessionMeta: { 'opencode:s1': { key: s.key, agent: 'opencode', id: 's1', cwd: 'D:/proj', updatedAt: s.updatedAt } },
+  }
+  const tasks = [
+    { id: 't-a', insightId: 'wi:a', status: 'doing', nextStep: '旧自动下一步', autoProgress: { status: 'doing', nextStep: '旧自动下一步', at: T0 }, updatedAt: T0 },
+    { id: 't-p', insightId: 'wi:p', status: 'paused', nextStep: '等老板说继续', autoProgress: { status: 'doing', nextStep: 'old', at: T0 }, updatedAt: T0 },
+    { id: 't-r', insightId: 'wi:r', status: 'review', nextStep: '等你试听', autoProgress: { status: 'review', nextStep: '等你试听', at: T0 }, updatedAt: T0 },
+    { id: 't-h', insightId: 'wi:h', status: 'doing', nextStep: '人工下一步', autoProgress: { status: 'waiting', nextStep: '人工下一步', at: T0 }, updatedAt: T0 },
+    { id: 't-d', insightId: 'wi:d', status: 'done', nextStep: '', updatedAt: T0 },
+  ]
+  const r = applyProgressToTasks(tasks, ledger.items, { touchedIds: ledger.items.map((x) => x.id), now: T0 + 7200000 })
+  const by = new Map(r.tasks.map((t) => [t.id, t]))
+  assert.equal(by.get('t-a').status, 'review', 'agent says done → waiting for boss confirmation, never auto done')
+  assert.equal(by.get('t-a').nextStep, '请验收')
+  assert.equal(by.get('t-a').progressNote, 'A 已完成')
+  assert.ok(by.get('t-a').updatedAt > T0)
+  assert.deepEqual(by.get('t-a').autoProgress.status, 'review')
+  assert.equal(by.get('t-p').status, 'paused')
+  assert.equal(by.get('t-p').nextStep, '等老板说继续')
+  assert.equal(by.get('t-r').status, 'review')
+  assert.equal(by.get('t-r').nextStep, '等你试听')
+  assert.equal(by.get('t-r').progressNote, 'R 完成', 'review task still gets progress note')
+  assert.equal(by.get('t-h').status, 'doing', 'human-changed status (≠ baseline) is not auto overwritten')
+  assert.equal(by.get('t-h').nextStep, '人工下一步')
+  assert.equal(by.get('t-d').status, 'done')
+  assert.equal(r.tasks.some((t) => t.insightId === 'wi:p' && t.status === 'done'), false)
+})
+
+await ok('task sync creates a new task for a new item with review (if done) / doing and baseline', () => {
+  const items = [
+    { id: 'wi:new1', title: '新工作', status: 'done', groups: ['g'], summary: '完成了', suggestion: '', samples: ['做完了'], nextSteps: ['等确认'], recentAt: T0, agents: ['opencode'], roles: [] },
+    { id: 'wi:new2', title: '进行中工作', status: 'continue', groups: ['g2'], summary: '在做', suggestion: '', samples: ['进展'], nextSteps: ['继续'], recentAt: T0, agents: ['dsh'], roles: [] },
+  ]
+  const r = applyProgressToTasks([], items, { touchedIds: items.map((x) => x.id), now: T0 })
+  assert.equal(r.created, 2)
+  const t1 = r.tasks.find((t) => t.insightId === 'wi:new1')
+  const t2 = r.tasks.find((t) => t.insightId === 'wi:new2')
+  assert.equal(t1.status, 'review'); assert.equal(t1.source, 'insight'); assert.equal(t1.id, 'task-insight-new1')
+  assert.equal(t1.autoProgress.status, 'review')
+  assert.equal(t2.status, 'doing'); assert.equal(t2.nextStep, '继续')
+})
+
+await ok('latestItemActivity prefers real session activity over stale item.recentAt', () => {
+  const s = sess('s1', T0 + 5000000)
+  const item = { id: 'wi:x', groups: ['opencode::D:/proj'], recentAt: T0 }
+  const ledger = { sessionMeta: { [s.key]: { key: s.key, agent: 'opencode', id: 's1', cwd: 'D:/proj', updatedAt: s.updatedAt } } }
+  assert.equal(latestItemActivity(item, ledger, 1), s.updatedAt)
+  assert.equal(latestItemActivity(item, { sessionMeta: {} }, 42), T0)
+})
+
+function tmpStore() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-progress-'))
+  const store = createStore(dir)
+  const s = store.loadSettings()
+  s.enabled = true; s.onboardingDone = true; s.onboardingStage = 'ready'; s.channels.sessionId = 'session-owner'
+  s.llm = { ...s.llm, enabled: true, provider: 'fake', model: 'fake' }
+  store.saveSettings(s)
+  store.saveTriggers([])
+  return { dir, store }
+}
+function withProgressLedger(store, extra = {}) {
+  store.saveLedger({
+    generatedAt: T0, days: 7, lastScanAt: T0, items: [], sessionMeta: {}, sessions: {}, resultsSeen: { 'opencode:old': 'old' },
+    habits: {}, roster: {}, ...extra,
+  })
+  store.saveState({ ...store.loadState(), progressSync: { lastScanAt: T0 } })
+}
+
+await ok('runProgressSync: no change → zero LLM, advances scan cursor, keeps habits/results untouched', async () => {
+  const { dir, store } = tmpStore()
+  try {
+    const sOld = sess('old', T0, { title: '已摘要旧会话' })
+    withProgressLedger(store, { sessions: { [sOld.key]: { fp: fp(sOld), state: 'continue', doing: '旧', nextStep: '', result: '' } } })
+    let calls = 0
+    const r = await runProgressSync({
+      store, llm: { complete() { throw new Error('must not call') } }, now: T0 + 60000,
+      collect: async () => ({ sessions: [sOld] }), summarize: async () => { calls += 1; return 0 }, audit: () => {},
+    })
+    assert.equal(r.ok, true); assert.equal(r.changed, 0); assert.equal(r.summary, '无新变化'); assert.equal(calls, 0)
+    assert.equal(store.loadState().progressSync.lastScanAt, T0 + 60000)
+    assert.deepEqual(store.loadLedger().resultsSeen, { 'opencode:old': 'old' })
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
+await ok('runProgressSync: changed session → summarize once, update task with review + progressNote, cooldown blocks next round', async () => {
+  const { dir, store } = tmpStore()
+  try {
+    const sOld = sess('old', T0, { title: '旧' })
+    withProgressLedger(store, {
+      items: [{ id: 'wi:abc', title: '旧项', groups: ['opencode::D:/proj'], status: 'continue', recentAt: T0, samples: ['旧'], nextSteps: ['旧'] }],
+      sessions: { [sOld.key]: { fp: fp(sOld), state: 'continue', doing: '旧', nextStep: '旧', result: '' } },
+      sessionMeta: { [sOld.key]: { key: sOld.key, agent: 'opencode', id: 'old', cwd: 'D:/proj', updatedAt: T0 } },
+    })
+    store.saveTasks([{ id: 'task-insight-abc', insightId: 'wi:abc', title: '旧项', status: 'doing', nextStep: '旧', autoProgress: { status: 'doing', nextStep: '旧', at: T0 }, source: 'insight', updatedAt: T0 }])
+    const sNew = sess('old', T0 + 120000, { title: '旧', userCount: 3 })
+    let calls = 0; let lastAudit = []
+    const r = await runProgressSync({
+      store, llm: { complete: async () => ({ text: 'x' }) }, now: T0 + 200000,
+      collect: async () => ({ sessions: [sNew] }),
+      summarize: async ({ sessions, cache, retries }) => { calls += 1; assert.equal(retries, 1); assert.equal(sessions.length, 1); cache[sNew.key] = { fp: fp(sNew), state: 'continue', doing: '正在补齐最后验证', result: '', nextStep: '跑完最后一次冒烟', updatedAt: sNew.updatedAt }; return 1 },
+      audit: (e) => lastAudit.push(e),
+    })
+    assert.equal(r.ok, true); assert.equal(r.changed, 1); assert.equal(r.summarized, 1); assert.equal(r.updated, 1); assert.equal(calls, 1)
+    const t = store.loadTasks()[0]
+    assert.equal(t.status, 'doing')
+    assert.equal(t.nextStep, '跑完最后一次冒烟')
+    assert.equal(t.progressNote, '正在补齐最后验证')
+    assert.equal(t.autoProgress.status, 'doing')
+    assert.ok(lastAudit.some((e) => e.type === 'progress_synced' && e.tasksChanged === 1))
+    const st = store.loadState().progressSync
+    assert.equal(st.lastScanAt, T0 + 200000)
+    assert.equal(st.lastStatus, 'ok')
+    const before = calls
+    const r2 = await runProgressSync({ store, llm: { complete: async () => ({ text: 'x' }) }, now: T0 + 260000, collect: async () => { throw new Error('must not collect during cooldown') }, summarize: async () => { calls += 1; return 0 } })
+    assert.equal(r2.skipped, 'cooldown'); assert.equal(calls, before)
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
+await ok('runProgressSync: summarize failure does not advance cursor; retries later', async () => {
+  const { dir, store } = tmpStore()
+  try {
+    withProgressLedger(store)
+    const sNew = sess('n1', T0 + 1000)
+    const audits = []
+    const opts = { store, llm: { complete: async () => ({ text: '' }) }, collect: async () => ({ sessions: [sNew] }), summarize: async () => 0, audit: (e) => audits.push(e) }
+    const r = await runProgressSync({ ...opts, now: T0 + 60000 })
+    assert.equal(r.ok, false); assert.equal(r.skipped, 'summarize-empty')
+    assert.equal(store.loadState().progressSync.lastScanAt, T0)
+    assert.ok(audits.some((e) => e.type === 'progress_sync_error'))
+    const state = store.loadState(); state.progressSync.lastLLMAt = 0; store.saveState(state)
+    let called = 0
+    const r2 = await runProgressSync({ ...opts, now: T0 + 120000, summarize: async ({ cache }) => { called += 1; cache[sNew.key] = { fp: fp(sNew), state: 'continue', doing: '恢复后摘要', nextStep: '', result: '', updatedAt: sNew.updatedAt }; return 1 } })
+    assert.equal(called, 1); assert.equal(r2.ok, true); assert.equal(store.loadState().progressSync.lastScanAt, T0 + 120000)
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
+await ok('runProgressSync caps one round at 8 changed sessions and carries the rest to the next round', async () => {
+  const { dir, store } = tmpStore()
+  try {
+    withProgressLedger(store)
+    const sessions = []
+    for (let i = 0; i < 10; i++) sessions.push(sess('b' + i, T0 + 1000 * (i + 1), { cwd: 'D:/p' + i, title: '项目' + i }))
+    let rounds = []
+    const summarize = async ({ sessions: batch, cache }) => { rounds.push(batch.length); for (const s of batch) cache[s.key] = { fp: fp(s), state: 'continue', doing: '进展' + s.id, nextStep: '继续' + s.id, result: '', updatedAt: s.updatedAt }; return batch.length }
+    const r1 = await runProgressSync({ store, llm: { complete: async () => ({ text: 'x' }) }, now: T0 + 100000, collect: async () => ({ sessions }), summarize, audit: () => {} })
+    assert.equal(rounds[0], 8)
+    assert.equal(r1.changed, 10); assert.equal(r1.summarized, 8); assert.equal(r1.remaining, 2)
+    assert.equal(store.loadState().progressSync.lastScanAt, T0 - 3000, 'cursor stays (3s overlap) until all changed sessions processed')
+    assert.equal(store.loadTasks().length, 8)
+    const state = store.loadState(); state.progressSync.lastLLMAt = 0; store.saveState(state)
+    const r2 = await runProgressSync({ store, llm: { complete: async () => ({ text: 'x' }) }, now: T0 + 200000, collect: async () => ({ sessions }), summarize, audit: () => {} })
+    assert.deepEqual(rounds, [8, 2])
+    assert.equal(r2.changed, 2); assert.equal(r2.summarized, 2); assert.equal(r2.remaining, 0)
+    assert.equal(store.loadState().progressSync.lastScanAt, T0 + 200000)
+    assert.equal(store.loadTasks().length, 10)
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
+console.log(`\n${passed} progress checks passed`)

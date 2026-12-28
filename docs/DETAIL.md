@@ -237,8 +237,18 @@
 - **经验卡解析/存储**：`parseExperienceCards` 强制每任务最多 1 条并选择内置 type（pitfall/decision/command/note，默认 note）；`buildSharedMemoryDraft` 按 type 写入 frontmatter。
 - **owner 边界**：`SHARED_MEMORY_WRITE_BOUNDARY` 加入 `ownerGuidanceText` 和回退提示，明确用户习惯/隐私/任务状态/凭据/原始聊天禁止写入 shared-memory。
 - **测试**：`test/experience.mjs` 9 项、`test/maintenance.mjs` 12 项、`test/smoke.mjs` 13 项；全量 16 套。
+## 白天增量进展同步与失败自愈（2026-12-28）
+
+- 背景：老板反馈任务看板没更新、大总管像没推进任务；核实当天白天看板滞后，且维护/洞察/N16 盘点遇到 429/超时后不会自动重试。
+- 新增 `lib/progress.js`（E6 子项 `progress`，默认开）：增量扫会话 → 仅变化且过 10 分钟冷却才调摘要（每轮≤8 个，无变化零 LLM）→ 轻量归并 items 与 sessionMeta → 同步任务看板。自动同步只把完成置 `review`，永不自动 done；不改 `paused/done/review` 或人工改过状态（`autoProgress` 基线）；不改 habits/roster、不推进 ledger.lastScanAt、不发老板通知。
+- E2 心跳停滞提醒与 E9 看板巡检改用 `latestItemActivity`（item.groups 名下会话最大 updatedAt，回退 recentAt），避免洞察停摆误报停滞。
+- 自愈：N16 盘点失败/超时在当日 12:00 前按退避重试（最多 7 次，继承 retryCount，新 runId）；每晚维护失败在 8 小时补跑窗口内自动重试（10/20/30/60 分钟退避，最多 10 次）；洞察 job error 自动续跑剩余队列（5/10/20/30/60 分钟退避，最多 10 次）。
+- 前端：设置面板平时每 10 秒自动轮询（忙碌时 2–3 秒，页面隐藏不轮询）；维护状态显示尝试次数/下次重试时间；更正此前「维护运行轮询字段写错」的误报（原判断正确）。
+- 测试：新增 `test/progress.mjs` 10 项；maintenance 15、nightly 6、smoke 13；全量 17 套通过；session-flow 测试隔离真实 opencode 数据避免环境干扰。
+
 ## 变更记录
 
+- 2026-12-28（白天进展同步 + 失败自愈）：新增 E6 `progress` 增量进展同步（只 review 不自动 done，基线保护）、N16/维护/洞察失败自动重试、停滞判断用真实活动时间、设置面板平时 10 秒轮询；测试 17 套（新增 progress 10 项）。详见正文。
 - 2026-12-27（自检补充）：`chooseSharedMemoryPython` 优先 DSH 自带 Python 而非 profile 裸 `python` 命令（env 显式覆盖/已存在 profile 绝对路径仍优先）；experience 测试补断言，全量 16 套通过。
 - 2026-12-27（按最初需求核对后的修复）：主动建议改 scheduled 保留暂停/无变化跳过；过滤低置信度/退休经验不注入；每任务最多 1 条 + 内置 type；owner 常驻规则增加 shared-memory 写入边界。测试 experience9/maintenance12/smoke13，全量16套。
 - 2026-12-27（工具随包与版本管理，未发布；同日纠正）：新增 lib/tool-deps.js；dsh-shared-memory 加入随包依赖；agent-mesh/shared-memory 缺失安装、低版本更新、高版本/相同沿用、停用尊重；缺失时派活工具不注册/追踪跳过；按老板纠正 **shared-memory 不可用只停外部共享读写，内部复盘/保存/注入内部经验卡继续**；测试新增 tool-deps 8 项，全量 16 套。详见正文与 CHANGELOG。

@@ -138,7 +138,7 @@ await ok('legacy E5/E6/E7/E9 triggers migrate to E2 + merged E6 patrol without l
     assert.deepEqual(list.map((x) => x.id), ['E2', 'E6'])
     assert.equal(list[1].name, '任务与会话巡检')
     assert.equal(list[1].params.watch, 'all')
-    assert.deepEqual(list[1].params.checks, { pending: true, jobs: false, board: true })
+    assert.deepEqual(list[1].params.checks, { pending: true, jobs: false, board: true, progress: true })
     assert.equal(st.loadSettings().maintenance.enabled, true, 'new maintenance setting defaults on when legacy settings file has no maintenance key')
   } finally { fs.rmSync(d, { recursive: true, force: true }) }
 })
@@ -288,6 +288,162 @@ await ok('scheduled discovery bypasses only the interval, still respects reject-
     const r2 = await en.proactive.maybeRunDiscovery(now + 60 * 1000, { scheduled: true })
     assert.equal(r2.skipped, 'unchanged')
     assert.equal(llmCalls, 1, 'unchanged input must skip LLM even in nightly scheduled mode')
+  } finally { fs.rmSync(d, { recursive: true, force: true }) }
+})
+
+await ok('nightly maintenance retries a failed stage inside the catch-up window, honors backoff, and stops after success', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-maint-retry-'))
+  const realNow = Date.now
+  const base = new Date(2026, 11, 29, 4, 0, 5).getTime()
+  try {
+    const st = createStore(d)
+    let fail = true
+    let llmCalls = 0
+    const fake = {
+      async *stream() {
+        llmCalls += 1
+        if (fail) { yield { type: 'finish', reason: { kind: 'error', failure: { message: '429 GoUsageLimitError' } } }; return }
+        yield { type: 'text-delta', text: JSON.stringify({ cards: [] }) }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      },
+    }
+    const cf = {
+      get(name) {
+        if (name === 'llm') return fake
+        if (name === 'sessionController') return {
+          async prompt() { return { accepted: true } }, async create() { return { sessionId: 's' } },
+          async list() { return { items: [] } }, async state() { return { running: false, pendingInput: [] } },
+        }
+        return undefined
+      },
+    }
+    const en = createEngine({ ctx: cf, store: st })
+    const s = st.loadSettings()
+    s.enabled = true; s.onboardingDone = true; s.onboardingStage = 'ready'; s.channels.sessionId = 's'; s.channels.windowsToast = false
+    s.llm = { ...s.llm, enabled: true, provider: 'fake', model: 'fake' }
+    s.maintenance = { enabled: true, at: '04:00', insight: false, experience: true, discovery: false }
+    s.experience = { ...s.experience, enabled: true, autoWrite: true, writeTarget: 'off', read: false }
+    s.discovery = { enabled: false, hours: 24, mode: 'ask' }
+    st.saveSettings(s); st.saveTriggers([])
+    st.saveTasks([{ id: 'task-maint-retry', title: '待复盘完成项', status: 'done', source: 'user', agent: '大总管', resultSummary: '做完', updatedAt: base - 60000 }])
+    st.saveExperience({ ...st.loadExperience(), lastReviewAt: 0, lastReviewStatus: '', cardsToday: 0, callsToday: 0 })
+    let clock = base
+    Date.now = () => clock
+    const waitFinished = async (want) => {
+      for (let i = 0; i < 250; i++) {
+        const m = st.loadMaintenance()
+        if (m.status !== 'running' && (!want || want(m))) return m
+        await sleep(20)
+      }
+      return st.loadMaintenance()
+    }
+    await en.tick()
+    let m = await waitFinished((x) => x.attempts === 1)
+    assert.equal(m.status, 'partial'); assert.equal(m.attempts, 1)
+    assert.equal(m.stages.experience.status, 'error')
+    assert.equal(m.nextRetryAt, base + 10 * 60000, 'first failure schedules retry in 10 minutes')
+    assert.equal(llmCalls, 1)
+    clock = base + 5 * 60000
+    await en.tick(); await sleep(60)
+    m = st.loadMaintenance()
+    assert.equal(m.attempts, 1, 'before nextRetryAt must not rerun')
+    assert.equal(m.status, 'partial')
+    fail = false
+    clock = m.nextRetryAt + 1000
+    await en.tick()
+    m = await waitFinished((x) => x.attempts === 2)
+    assert.equal(m.status, 'done'); assert.equal(m.attempts, 2); assert.equal(m.nextRetryAt, 0)
+    assert.ok(llmCalls >= 2, 'failed stage was retried and succeeded')
+    const audit = st.loadAudit(200)
+    assert.ok(audit.some((a) => a.type === 'maintenance_started' && a.attempts === 2))
+    assert.ok(audit.some((a) => a.type === 'maintenance_finished' && a.attempts === 2 && a.nextRetryAt === 0))
+    clock = m.finishedAt + 20 * 60000
+    const callsAfter = llmCalls
+    await en.tick(); await sleep(80)
+    assert.equal(st.loadMaintenance().attempts, 2, 'successful maintenance is not rerun same day')
+    assert.equal(st.loadMaintenance().status, 'done')
+    assert.equal(llmCalls, callsAfter)
+  } finally { Date.now = realNow; fs.rmSync(d, { recursive: true, force: true }) }
+})
+
+await ok('insight job stuck in error auto-resumes remaining work after backoff; future nextRetryAt is respected', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-insight-retry-'))
+  try {
+    const st = createStore(d)
+    const fake = { async *stream() { yield { type: 'text-delta', text: '[]' }; yield { type: 'finish', reason: { kind: 'stop' } } } }
+    const cf = {
+      get(name) {
+        if (name === 'llm') return fake
+        if (name === 'sessionController') return { async prompt() { return { accepted: true } }, async create() { return { sessionId: 's' } }, async list() { return { items: [] } }, async state() { return { running: false, pendingInput: [] } } }
+        return undefined
+      },
+    }
+    const en = createEngine({ ctx: cf, store: st })
+    const s = st.loadSettings()
+    s.enabled = true; s.onboardingDone = true; s.onboardingStage = 'ready'; s.channels.sessionId = 's'; s.channels.windowsToast = false
+    s.llm = { ...s.llm, enabled: true, provider: 'fake', model: 'fake' }
+    s.maintenance = { enabled: false, at: '04:00', insight: false, experience: false, discovery: false }
+    s.discovery = { enabled: false, hours: 24, mode: 'ask' }
+    st.saveSettings(s); st.saveTriggers([])
+    const now0 = Date.now()
+    const baseLedger = {
+      generatedAt: now0, days: 7, lastScanAt: now0, items: [{ id: 'wi:keep', title: '旧工作项', groups: ['opencode::D:/x'], status: 'done', recentAt: now0 }],
+      roster: { generatedAt: now0, agents: [] }, sessions: {}, sessionMeta: {}, resultsSeen: {}, pendingResults: [], newResults: [],
+    }
+    const jobErr = { status: 'error', phase: 'merge', phase_wrong: undefined, total: 1, done: 1, queue: [], error: '429', retryCount: 0, nextRetryAt: now0 - 1000, failBatches: 3 }
+    st.saveLedger({ ...baseLedger, job: jobErr })
+    await en.tick()
+    for (let i = 0; i < 200; i++) { if (st.loadLedger().job === null) break; await sleep(20) }
+    assert.equal(st.loadLedger().job, null, 'error job resumed, finalized and cleared')
+    assert.ok(st.loadAudit(100).some((a) => a.type === 'insight_job_auto_retry' && a.retryCount === 1))
+    // 未来 nextRetryAt：不应立刻重试
+    st.saveLedger({ ...baseLedger, job: { ...jobErr, retryCount: 1, nextRetryAt: Date.now() + 3600000 } })
+    await en.tick(); await sleep(120)
+    const job = st.loadLedger().job
+    assert.equal(job?.status, 'error')
+    assert.equal(st.loadAudit(100).filter((a) => a.type === 'insight_job_auto_retry').length, 1, 'not due → no extra auto retry')
+    // 次数用尽：不再重试
+    st.saveLedger({ ...baseLedger, job: { ...jobErr, retryCount: 11, nextRetryAt: 0 } })
+    await en.tick(); await sleep(120)
+    assert.equal(st.loadLedger().job?.status, 'error')
+    assert.equal(st.loadAudit(100).filter((a) => a.type === 'insight_job_auto_retry').length, 1, 'exhausted retries stop')
+  } finally { fs.rmSync(d, { recursive: true, force: true }) }
+})
+
+await ok('E6 merged patrol includes daytime progress sync sub-check; no change → zero LLM; existing triggers gain progress by default', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-e6-progress-'))
+  try {
+    const st = createStore(d)
+    let llmCalls = 0
+    const fake = { async *stream() { llmCalls += 1; yield { type: 'text-delta', text: 'x' }; yield { type: 'finish', reason: { kind: 'stop' } } } }
+    const cf = {
+      get(name) {
+        if (name === 'llm') return fake
+        if (name === 'sessionController') return { async prompt() { return { accepted: true } }, async create() { return { sessionId: 's' } }, async list() { return { items: [] } }, async state() { return { running: false, pendingInput: [] } } }
+        return undefined
+      },
+    }
+    const en = createEngine({ ctx: cf, store: st })
+    const s = st.loadSettings()
+    s.enabled = true; s.onboardingDone = true; s.onboardingStage = 'ready'; s.channels.sessionId = 's'; s.channels.windowsToast = false
+    s.llm = { ...s.llm, enabled: true, provider: 'fake', model: 'fake' }
+    s.maintenance = { enabled: false, at: '04:00', insight: false, experience: false, discovery: false }
+    s.discovery = { enabled: false, hours: 24, mode: 'ask' }
+    st.saveSettings(s)
+    // 旧 E6 只有 pending/jobs/board：加载后应自动补 progress=true
+    st.saveTriggers([{ id: 'E6', name: '任务与会话巡检', kind: 'task', schedule: { type: 'interval', minutes: 5 }, params: { watch: 'all', checks: { pending: false, jobs: false, board: false } }, action: 'A1', level: 'L1', enabled: true, builtin: true, cooldownMinutes: 5 }])
+    const tl = st.loadTriggers()
+    assert.deepEqual(tl[0].params.checks, { pending: false, jobs: false, board: false, progress: true })
+    // 只开 progress 子项；真实读取本地会话但游标=now，无新会话 → 零 LLM
+    const now0 = Date.now()
+    st.saveState({ ...st.loadState(), progressSync: { lastScanAt: now0 + 60000 } })
+    st.saveLedger({ generatedAt: now0, days: 7, lastScanAt: now0 + 60000, items: [], roster: { generatedAt: now0, agents: [] }, sessions: {}, sessionMeta: {} })
+    const r = await en.tick()
+    assert.equal(r.skipped, undefined)
+    const done = st.loadAudit(50).find((a) => a.type === 'trigger_done' && a.triggerId === 'E6')
+    assert.ok(done, 'E6 trigger ran')
+    assert.match(done.summary, /进展同步/)
+    assert.equal(llmCalls, 0, 'unchanged progress sync must not call LLM')
   } finally { fs.rmSync(d, { recursive: true, force: true }) }
 })
 

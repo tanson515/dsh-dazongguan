@@ -66,7 +66,7 @@ ok('default triggers merged (2026-12-27): E2 heartbeat + E6 task/session patrol 
   assert.equal(t.find((x) => x.id === 'E2').params.patrol, true)
   assert.equal(t.find((x) => x.id === 'E6').schedule.minutes, 5)
   assert.equal(t.find((x) => x.id === 'E6').params.watch, 'all')
-  assert.deepEqual(t.find((x) => x.id === 'E6').params.checks, { pending: true, jobs: true, board: true })
+  assert.deepEqual(t.find((x) => x.id === 'E6').params.checks, { pending: true, jobs: true, board: true, progress: true })
 })
 
 ok('trigger sanitize', () => {

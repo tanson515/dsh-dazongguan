@@ -10,6 +10,11 @@ import { createEngine } from '../lib/engine.js'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-session-'))
 const store = createStore(dir)
+// 隔离：不读取真实用户目录下的 opencode/Hermes 数据，避免本机真实失败会话挤占待确认测试批次。
+const origUserProfile = process.env.USERPROFILE
+const origHome = process.env.HOME
+process.env.USERPROFILE = dir
+process.env.HOME = dir
 const calls = { create: 0, prompt: [], rename: [] }
 const ctx = {
   get(name) {
@@ -98,5 +103,7 @@ await ok('deliverToSession marks the injected prompt as schedule context (not th
   assert.ok(String(sent[0].content[0].text).includes('hello'))
 })
 
+if (origUserProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = origUserProfile
+if (origHome === undefined) delete process.env.HOME; else process.env.HOME = origHome
 fs.rmSync(dir, { recursive: true, force: true })
 console.log(`\n${passed} session-flow checks passed`)

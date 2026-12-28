@@ -104,7 +104,7 @@ window.__ModuleLoader__.load({
     const TRIGGER_INFO = {
       E2: ['心跳巡检', '唤醒大总管：自己判断这一轮推进什么（派活 / 核实 / 跟进 / 收尾）', 'Heartbeat — wake 大总管 to pick and do the next useful thing'],
       E5: ['了解你', '看 DSH / opencode / Hermes 的会话 → 工作项 / 习惯 / 助手一览；新任务交大总管深入调研写任务档案', 'Getting to know you — scan sessions and hand new tasks to 大总管 for dossiers'],
-      E6: ['任务与会话巡检', '合并检查：会话卡住/未收尾、任务结果、看板到期/卡住（原 E6/E7/E9）', 'Merged task & session patrol (pending / job results / board)'],
+      E6: ['任务与会话巡检', '合并检查：会话卡住/未收尾、任务结果、看板到期/卡住、白天新会话进展同步（原 E6/E7/E9 + 新增进展核对）', 'Merged task & session patrol (pending / job results / board) + daytime progress sync'],
       E7: ['任务完成 / 失败', '跟踪的会话与 DSH 定时任务结果', 'Job results check'],
       E9: ['任务看板巡检', '任务到期 / 卡住提醒（投递会话 + toast）', 'Task board due/stall reminder'],
     }
@@ -231,8 +231,14 @@ window.__ModuleLoader__.load({
       const backupRunning = !!(data && data.backup && data.backup.running)
       const maintenanceRunning = !!(data && data.maintenance && data.maintenance.status && data.maintenance.status.status === 'running')
       useEffect(() => {
-        if (jobStatus !== 'running' && stageNow !== 'learning' && !backupRunning && !maintenanceRunning) return undefined
-        const t = setInterval(() => { void load() }, backupRunning ? 2000 : 3000)
+        // 面板开着就自动刷新：后台任务/学习/备份/维护运行中加快（2–3 秒），平时每 10 秒；页面隐藏时不轮询。
+        const busy = jobStatus === 'running' || stageNow === 'learning' || backupRunning || maintenanceRunning
+        const ms = busy ? (backupRunning ? 2000 : 3000) : 10000
+        const t = setInterval(() => {
+          try { if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return } catch { /* non-browser test */ }
+          void load()
+        }, ms)
+        try { if (t && typeof t.unref === 'function') t.unref() } catch { /* browser timer */ }
         return () => clearInterval(t)
       }, [jobStatus, stageNow, backupRunning, maintenanceRunning, load])
       const loadAudit = async () => { setNotice(''); try { const a = await rpc('audit.list', { limit: 80 }); setAudit(a.items) } catch (e) { setAudit(null); setNotice(String(e && e.message ? e.message : e)) } }
@@ -735,7 +741,7 @@ window.__ModuleLoader__.load({
       const mtStageLabel = (st) => ({ done: '完成', running: '进行中', skipped: '跳过', error: '失败', timeout: '超时', partial: '部分失败', failed: '失败' }[st] || (st || '未开始'))
       const mtStagesText = Object.entries(mts.stages || {}).map(([k, v]) => `${({ insight: '了解你', experience: '经验复盘', discovery: '主动建议' }[k] || k)}：${mtStageLabel(v && v.status)}`).join(' · ')
       const mtStatusText = mts.date
-        ? T(`上次维护 ${mts.date}：${mtStageLabel(mts.status)}${mts.finishedAt ? ' · ' + fmtTime(mts.finishedAt) : ''}${mtStagesText ? ' · ' + mtStagesText : ''}${mts.error ? ' · ' + mts.error : ''}`, `Last maintenance ${mts.date}: ${mts.status || ''}${mtStagesText ? ' · ' + mtStagesText : ''}`)
+        ? T(`上次维护 ${mts.date}：${mtStageLabel(mts.status)}${mts.attempts > 1 ? `（第 ${mts.attempts} 次尝试）` : ''}${mts.finishedAt ? ' · ' + fmtTime(mts.finishedAt) : ''}${mtStagesText ? ' · ' + mtStagesText : ''}${mts.nextRetryAt ? ' · 将于 ' + fmtTime(mts.nextRetryAt) + ' 自动重试' : ''}${mts.error ? ' · ' + mts.error : ''}`, `Last maintenance ${mts.date}: ${mts.status || ''}${mts.attempts > 1 ? ` (attempt ${mts.attempts})` : ''}${mtStagesText ? ' · ' + mtStagesText : ''}${mts.nextRetryAt ? ' · retry at ' + fmtTime(mts.nextRetryAt) : ''}`)
         : T('还没有运行过每晚维护（默认每天 04:00；04:00 后 8 小时内启动会补跑一次）', 'Nightly maintenance has not run yet (default 04:00; catch-up within 8 hours)')
       const ex = data.experience || {}
       const exs = ex.state || {}
@@ -762,7 +768,7 @@ window.__ModuleLoader__.load({
             field(T('包含：了解你（增量）', 'Include: insight (incremental)'), h('input', { type: 'checkbox', checked: !!form.maintenanceInsight, onChange: (e) => set('maintenanceInsight', e.target.checked) })),
             field(T('包含：经验复盘', 'Include: experience review'), h('input', { type: 'checkbox', checked: !!form.maintenanceExperience, onChange: (e) => set('maintenanceExperience', e.target.checked) })),
             field(T('包含：主动建议评审', 'Include: worth-doing review'), h('input', { type: 'checkbox', checked: !!form.maintenanceDiscovery, onChange: (e) => set('maintenanceDiscovery', e.target.checked) }))),
-          h('div', { style: { ...S.hint, marginTop: 6 } }, T('每天只自动跑一次；若 04:00 时 DSH 没开，在 04:00–12:00 内启动会补跑一次；超过则等下一晚。任务盘点未正常完成时，经验复盘会保守处理（不依赖未核对的完成状态）。', 'Runs once per day; catch-up applies within 8 hours after start time. If nightly reconciliation did not finish, experience review is conservative.')),
+          h('div', { style: { ...S.hint, marginTop: 6 } }, T('每天自动跑一次；若 04:00 时 DSH 没开，在 04:00–12:00 内启动会补跑。遇到额度不足/超时等失败会在补跑窗口内自动重试（最多 10 次）；成功或次数用尽则停。任务盘点未正常完成时，经验复盘会保守处理（不依赖未核对的完成状态）。', 'Runs once per day; catch-up applies within 8 hours after start time. Failed stages retry automatically within that window (up to 10 attempts). If nightly reconciliation did not finish, experience review is conservative.')),
           h('div', { style: { ...S.softPanel, marginTop: 12 } },
             h('div', { style: S.row },
               h('span', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)', flex: '1 1 320px', minWidth: 0 } }, mtStatusText),
