@@ -8,6 +8,8 @@
 
 - 2026-12-28（体检修复）：①维护重试只在「下一次重试仍落在补跑窗口内」才写 nextRetryAt（晚上手动失败不再虚假承诺自动重试）；旧格式 `partial`（attempts=0 且无 nextRetryAt）窗口内可立即补跑；手动「立即维护」不再累加自动重试次数 attempts，重试次数/60 分钟退避与文档一致（维护 10/20/30/60…、洞察 5/10/20/30/60…，洞察最多 10 次且修掉多算 1 次的边界）。②旧事件归档防复活：按最近 7 天 `events_auto_archived` 审计里的 event id 对重新入箱的存量（如过期计划任务提醒）强制再归档并写入 archivedEventKeys，同时在 ingest 跳过已归档 dedupeKey 30 天。③进展同步：会话聚合只统计与 item 最新活动相差 ≤24h 的活跃会话（旧 continue 不再永久卡住多会话任务）；change 分批使用 deferred 公平队列（上轮未处理的优先，避免持续有新变化时旧会话饥饿）。④失败告警：单条 DSH/Hermes/opencode 失败候选不再单独进 ingest（不抢 llm.judge 名额、不与聚合告警重复），达阈值后每 agent 各自一条聚合告警；冷却改为告警事件确实入箱/已存在后才写入；计数按唯一会话（meta.sessionId）而非报错次数；DSH 扫描改为只从日志尾部回找最后 turn/end 并增量缓存。测试 maintenance 16、progress 12、alerts 7，全量 18 套通过。自检收尾：归档 event id 一次性从审计迁移进 state.archivedEventIds（7 天），之后每 tick 不再读审计文件，复活旧事件下一 tick 再清理；洞察重试次数用尽时 nextRetryAt=0 不再写未来重试时间；补充复活事件二次清理测试。
 
+- 2026-12-28（二次自检）：①修聚合告警冷却从未生效：冷却回写原来拿候选 id 去比事件 ev.id（ingest 会把候选 id 转成 dedupeKey、事件 id 是 hashId('ev',…)，永远匹配不上），改为按 dedupeKey 匹配；并只在告警**投递成功**（或已入箱且已投递）后写 `agentFailAlertAt`/审计 `agent_failure_alert`，投递失败不消耗冷却、保留事件下轮重试且不重复入箱。②关注超时提醒的 `watchTimeoutNotifiedAt` 同样延后到提醒事件确实入箱/已存在后再标，入箱失败不丢提醒。③新增 alerts 端到端集成测试（隔离临时 DSH_HOME/USERPROFILE/LOCALAPPDATA + fake sessionController）：2 条 DSH 失败不入箱、不调 llm.judge；第 3 条生成一条「DSH 连续会话失败（3 个）」；首轮投递失败不写冷却、下一轮重试成功且仍只有一条事件；重复轮次不重复审计；关注超时提醒入箱后标一次。alerts 增至 8 项，全量 18 套通过。
+
 ## 0.2.2（2026-12-27）
 
 - 发布范围：GitHub `v0.2.2`、npm 官方 `dsh-dazongguan@0.2.2`、插件市场 `awesome-dsh-plugin`（条目说明更新为 0.2.2 能力）。

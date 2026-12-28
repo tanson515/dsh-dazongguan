@@ -230,4 +230,94 @@ await ok('Hermes scanner: failure/abnormal end reasons count; normal close and a
   } finally { fs.rmSync(d, { recursive: true, force: true }) }
 })
 
+await ok('engine end-to-end: single DSH failures stay out of ingest; 3 failures create one aggregate event; failed delivery does not consume cooldown and retries on next round', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-alert-e2e-'))
+  const prevEnv = { DSH_HOME: process.env.DSH_HOME, USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME, LOCALAPPDATA: process.env.LOCALAPPDATA }
+  try {
+    const dshHome = path.join(root, 'dshhome')
+    const base = path.join(dshHome, 'sessions', 'ws1')
+    fs.mkdirSync(base, { recursive: true })
+    const NOW = Date.now()
+    const addFailSession = (sid, title, ageMs = 2 * MIN) => {
+      const dir = path.join(base, sid); fs.mkdirSync(dir, { recursive: true })
+      const lines = [
+        JSON.stringify({ type: 'session', id: sid, cwd: 'D:/proj', createdAt: NOW - 600000 }),
+        JSON.stringify({ type: 'session/title', data: { title } }),
+        JSON.stringify({ type: 'turn/end', time: NOW - ageMs, data: { reason: { kind: 'error' } } }),
+      ]
+      fs.writeFileSync(path.join(dir, 'session.v4.jsonl'), lines.join('\n') + '\n')
+    }
+    addFailSession('s-e2e-1', '失败会话一')
+    addFailSession('s-e2e-2', '失败会话二')
+    process.env.DSH_HOME = dshHome
+    process.env.USERPROFILE = path.join(root, 'user'); process.env.HOME = path.join(root, 'user')
+    process.env.LOCALAPPDATA = path.join(root, 'localappdata')
+    const st = createStore(path.join(root, 'data'))
+    let llmCalls = 0
+    const fakeLlm = { async *stream() { llmCalls += 1; yield { type: 'text-delta', text: '{}' }; yield { type: 'finish', reason: { kind: 'stop' } } } }
+    let promptFail = false; let promptCalls = 0
+    const sc = {
+      commands: { async prompt() { promptCalls += 1; if (promptFail) throw new Error('owner session busy'); return { accepted: true } } },
+      async list() { return { items: [] } }, async state() { return { running: false, pendingInput: [] } }, async create() { return { sessionId: 's' } },
+    }
+    const cf = { get(name) { if (name === 'llm') return fakeLlm; if (name === 'sessionController') return sc; return undefined } }
+    const en = createEngine({ ctx: cf, store: st })
+    const s = st.loadSettings()
+    s.enabled = true; s.onboardingDone = true; s.onboardingStage = 'ready'; s.channels.sessionId = 's'; s.channels.windowsToast = false
+    s.llm = { ...s.llm, enabled: true, provider: 'fake', model: 'fake' }
+    s.maintenance = { enabled: false, at: '04:00', insight: false, experience: false, discovery: false }
+    s.discovery = { enabled: false, hours: 24, mode: 'ask' }
+    s.experience = { ...s.experience, enabled: false, read: false }
+    st.saveSettings(s)
+    st.saveTriggers([{ id: 't-pending-e2e', name: '失败聚合端到端', kind: 'task', schedule: { type: 'interval', minutes: 5 }, params: { watch: 'pending' }, action: 'A1', level: 'L1', enabled: true, builtin: false, cooldownMinutes: 5 }])
+    // 2 个失败（未达阈值）：不生成单条事件、不调用 LLM judge、不投递
+    await en.runAllNow()
+    assert.equal(st.loadEvents().length, 0, 'below threshold: no individual failure event enters the inbox')
+    assert.equal(llmCalls, 0, 'single failure candidates are not sent to llm.judge')
+    assert.equal(promptCalls, 0)
+    // 第 3 个失败 → 聚合告警入箱；这次投递失败
+    addFailSession('s-e2e-3', '失败会话三')
+    promptFail = true
+    await en.runAllNow()
+    let evs = st.loadEvents()
+    assert.equal(evs.length, 1, '3 failures in 30min → exactly one aggregate event')
+    assert.match(evs[0].title, /^DSH 连续会话失败（3 个）$/)
+    assert.equal(evs[0].dedupeKey.startsWith('agent-fail-cluster:'), true)
+    assert.notEqual(evs[0].delivered, true, 'delivery failed this round')
+    assert.equal((st.loadState().agentFailAlertAt || {}).dsh, undefined, 'failed delivery must not consume the 30-minute cooldown')
+    assert.ok(st.loadAudit(80).some((a) => a.type === 'deliver_error'))
+    assert.ok(st.loadAudit(80).some((a) => a.type === 'agent_failure_alert' && a.agent === 'dsh' && a.count === 3))
+    assert.equal(llmCalls, 0, 'aggregate noJudge also bypasses llm.judge')
+    // 下一轮投递恢复：重试同一条事件、不重复入箱，成功后写入冷却
+    promptFail = false
+    const beforePrompt = promptCalls
+    await en.runAllNow()
+    evs = st.loadEvents()
+    assert.equal(evs.length, 1, 'retry must not create a second aggregate event')
+    assert.equal(evs[0].delivered, true, 'pending aggregate event delivered on retry')
+    assert.ok(promptCalls > beforePrompt)
+    assert.ok(st.loadState().agentFailAlertAt.dsh > 0, 'cooldown recorded after successful delivery')
+    // 再跑一轮：事件仍只有 1 条，不重复审计 agent_failure_alert
+    await en.runAllNow()
+    assert.equal(st.loadEvents().length, 1)
+    assert.equal(st.loadAudit(200).filter((a) => a.type === 'agent_failure_alert').length, 1)
+    // 关注查看任务超 24h 未回写：提醒事件入箱后才标 watchTimeoutNotifiedAt，且只提醒一次
+    st.saveWatches({ version: 1, seeded: true, items: [{ id: 'w-e2e', topic: '关注超时测试', enabled: true, lastQueuedAt: NOW - 26 * 3600000 }] })
+    st.saveTasks([{ id: 'task-watch-e2e', title: '查看：关注超时测试', source: 'watch-check', watchId: 'w-e2e', status: 'doing', createdAt: NOW - 26 * 3600000, updatedAt: NOW - 26 * 3600000 }])
+    await en.runAllNow()
+    evs = st.loadEvents()
+    assert.equal(evs.length, 2, 'watch timeout reminder event added alongside the failure aggregate')
+    assert.ok(evs.some((e) => /^关注查看超时未回写：/.test(e.title)))
+    const wt = st.loadTasks().find((t) => t.id === 'task-watch-e2e')
+    assert.ok(wt.watchTimeoutNotifiedAt > 0, 'marked only after its reminder event was added')
+    assert.ok(st.loadAudit(200).some((a) => a.type === 'watch_timeout_reminder' && a.taskId === 'task-watch-e2e'))
+    await en.runAllNow()
+    assert.equal(st.loadTasks().find((t) => t.id === 'task-watch-e2e').watchTimeoutNotifiedAt, wt.watchTimeoutNotifiedAt, 'reminder not regenerated next round')
+    assert.equal(st.loadEvents().length, 2)
+  } finally {
+    for (const [k, v] of Object.entries(prevEnv)) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
 console.log(`\n${passed} alerts checks passed`)
