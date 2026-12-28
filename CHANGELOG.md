@@ -2,6 +2,7 @@
 
 ## 0.3.0（2026-12-29）
 
+- 发布验证（2026-12-29）：npm 官方 `dsh-dazongguan@0.3.0` 已发布为 `latest`（2026-12-29 01:47 +08；shasum `c5491c150970840043c74a2a7af9e16c8e5f0baf`，355.9 kB / 41 files；下载 tarball 核对公开文档「老板」=0）；GitHub tag/Release `v0.3.0` 指向发布提交 `31e39bc`（双语说明）；插件市场 `awesome-dsh-plugin` PR #27692（仅改 `data/plugins/tanson515__dsh-dazongguan.yml` 的 en/zh 描述，open 等 CI 与维护者合并；条目无 version 字段，自动跟随 npm latest）。
 - 发布范围：GitHub `v0.3.0`、npm 官方 `dsh-dazongguan@0.3.0`、插件市场 `awesome-dsh-plugin` 条目说明更新。
 - 本版本亮点：DSH 0.4 兼容（`engines.dsh >=0.3.0-rc.1 <0.5.0-0`，workspace v3 工作区适配，0.3 行为保留）；白天增量进展同步与任务看板自动刷新；任意 agent 连续会话失败聚合告警；每晚维护、洞察任务与任务盘点的自动退避重试与自愈；旧事件自动归档与防复活；关注查看超时未回写提醒；报告语言与表格规范、任务运行时探针与完成验收、会话续接、每晚维护合并、Agent 数据备份还原、随包工具自动版本管理等能力在本版本完成/修正。全量测试 19 套通过。
 
