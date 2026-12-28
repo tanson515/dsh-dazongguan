@@ -248,7 +248,7 @@
 
 ## 变更记录
 
-- 2026-12-28（补遗三项）：opencode 30 分钟内 ≥3 个失败会话聚合成一条绕过 LLM 过滤的高优先级告警（冷却 30 分钟）；已投递 24 小时未确认的 new 事件自动归档（保留 await/未送达/失败投递）；关注查看任务超 24 小时未回写生成一次提醒并防重复（watchTimeoutNotifiedAt）。新增 test/alerts.mjs 4 项，全量 18 套。详见 `lib/alerts.js` 与 CHANGELOG。
+- 2026-12-28（补遗三项）：opencode 30 分钟内 ≥3 个失败会话聚合成一条绕过 LLM 过滤的高优先级告警（冷却 30 分钟）；已投递 24 小时未确认的 new 事件自动归档（保留 await/未送达/失败投递；归档 dedupeKey 记 30 天防可复现提醒重新入箱）；关注查看任务超 24 小时未回写生成一次提醒并防重复（watchTimeoutNotifiedAt）。新增 test/alerts.mjs 4 项，全量 18 套。详见 `lib/alerts.js` 与 CHANGELOG。
 - 2026-12-28（白天进展同步 + 失败自愈）：新增 E6 `progress` 增量进展同步（只 review 不自动 done，基线保护）、N16/维护/洞察失败自动重试、停滞判断用真实活动时间、设置面板平时 10 秒轮询；测试 17 套（新增 progress 10 项）。详见正文。
 - 2026-12-27（自检补充）：`chooseSharedMemoryPython` 优先 DSH 自带 Python 而非 profile 裸 `python` 命令（env 显式覆盖/已存在 profile 绝对路径仍优先）；experience 测试补断言，全量 16 套通过。
 - 2026-12-27（按最初需求核对后的修复）：主动建议改 scheduled 保留暂停/无变化跳过；过滤低置信度/退休经验不注入；每任务最多 1 条 + 内置 type；owner 常驻规则增加 shared-memory 写入边界。测试 experience9/maintenance12/smoke13，全量16套。

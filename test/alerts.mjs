@@ -119,6 +119,7 @@ await ok('engine tick auto-archives old delivered events and writes an audit rec
     assert.deepEqual(evs, ['ev-new', 'ev-old-2'])
     const a = st.loadAudit(50).find((x) => x.type === 'events_auto_archived')
     assert.ok(a && a.count === 1 && a.ids.includes('ev-old-1'))
+    assert.ok(st.loadState().archivedEventKeys && st.loadState().archivedEventKeys.k1, 'archived dedupeKey remembered so repeat scanners do not re-add it')
   } finally { fs.rmSync(d, { recursive: true, force: true }) }
 })
 
