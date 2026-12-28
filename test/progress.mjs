@@ -237,4 +237,60 @@ await ok('runProgressSync caps one round at 8 changed sessions and carries the r
   } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 })
 
+await ok('progress merge ignores a stale (>24h) continue session once the newest session is done', () => {
+  const oldS = sess('old', T0 - 48 * 3600000)
+  const newS = sess('new', T0)
+  const ledger = {
+    items: [{ id: 'wi:x', title: '多会话任务', groups: ['opencode::D:/proj'], status: 'continue', recentAt: oldS.updatedAt }],
+    sessionMeta: {
+      'opencode:old': { key: oldS.key, agent: 'opencode', id: 'old', cwd: 'D:/proj', updatedAt: oldS.updatedAt },
+      'opencode:new': { key: newS.key, agent: 'opencode', id: 'new', cwd: 'D:/proj', updatedAt: newS.updatedAt },
+    },
+    sessions: {},
+  }
+  const cache = {
+    'opencode:old': { fp: fp(oldS), state: 'continue', doing: '很久以前还在继续', nextStep: '旧下一步', result: '', updatedAt: oldS.updatedAt },
+    'opencode:new': { fp: fp(newS), state: 'done', doing: '新会话把活做完了', nextStep: '等确认', result: '完成', updatedAt: newS.updatedAt },
+  }
+  const r = mergeProgressItems(ledger, [newS], cache, T0 + 1000)
+  assert.equal(r.ledger.items[0].status, 'done', 'stale continue session must not pin a multi-session item to continue forever')
+  assert.equal(r.ledger.items[0].recentAt, newS.updatedAt)
+  // 两个会话都活跃（24h 内）时，任一 continue 仍让任务保持 continue
+  const recentOld = sess('old2', T0 - 2 * 3600000)
+  const ledger2 = { items: [{ id: 'wi:y', title: '活跃多会话', groups: ['opencode::D:/proj'], status: 'continue' }], sessionMeta: { 'opencode:old2': { key: recentOld.key, agent: 'opencode', id: 'old2', cwd: 'D:/proj', updatedAt: recentOld.updatedAt }, 'opencode:new': { key: newS.key, agent: 'opencode', id: 'new', cwd: 'D:/proj', updatedAt: newS.updatedAt } }, sessions: {} }
+  const cache2 = { ...cache, [recentOld.key]: { fp: fp(recentOld), state: 'continue', doing: '另一个活跃会话', nextStep: '', result: '', updatedAt: recentOld.updatedAt } }
+  assert.equal(mergeProgressItems(ledger2, [newS], cache2, T0 + 1000).ledger.items[0].status, 'continue')
+})
+
+await ok('fair batching: deferred older changes are prioritized next round even when new sessions keep arriving', async () => {
+  const { dir, store } = tmpStore()
+  try {
+    withProgressLedger(store)
+    const sessions = []
+    for (let i = 0; i < 10; i++) sessions.push(sess('f' + i, T0 + 1000 * (i + 1), { cwd: 'D:/p' + i, title: '项目' + i }))
+    const rounds = []
+    let summaryCalls = 0
+    const summarize = async ({ sessions: batch, cache }) => {
+      summaryCalls += 1
+      rounds.push(batch.map((s) => s.id))
+      for (const s of batch) cache[s.key] = { fp: fp(s), state: 'continue', doing: '进展' + s.id, nextStep: '继续' + s.id, result: '', updatedAt: s.updatedAt }
+      return batch.length
+    }
+    const r1 = await runProgressSync({ store, llm: { complete: async () => ({ text: 'x' }) }, now: T0 + 100000, collect: async () => ({ sessions }), summarize, audit: () => {} })
+    assert.equal(r1.summarized, 8); assert.equal(r1.remaining, 2)
+    const deferredKeys = Object.keys(store.loadState().progressSync.deferred || {})
+    assert.equal(deferredKeys.length, 2)
+    // 第二轮前又来了一个更新的会话（f10）与一次更新的活动：上一轮 deferred 的两个旧会话必须优先于新会话处理
+    const extra = sess('f10', T0 + 50000, { cwd: 'D:/p10', title: '项目10' })
+    sessions.push(extra)
+    const state = store.loadState(); state.progressSync.lastLLMAt = 0; store.saveState(state)
+    const r2 = await runProgressSync({ store, llm: { complete: async () => ({ text: 'x' }) }, now: T0 + 600000, collect: async () => ({ sessions }), summarize, audit: () => {} })
+    assert.equal(summaryCalls, 2)
+    assert.deepEqual(rounds[1].slice(0, 2).sort(), deferredKeys.map((k) => k.split(':')[1]).sort(), 'deferred sessions come first in the next batch')
+    assert.ok(rounds[1].includes('f10'), 'new change still gets processed in the leftover capacity')
+    assert.equal(r2.remaining, 0)
+    assert.equal(Object.keys(store.loadState().progressSync.deferred || {}).length, 0)
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
 console.log(`\n${passed} progress checks passed`)

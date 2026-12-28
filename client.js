@@ -741,7 +741,7 @@ window.__ModuleLoader__.load({
       const mtStageLabel = (st) => ({ done: '完成', running: '进行中', skipped: '跳过', error: '失败', timeout: '超时', partial: '部分失败', failed: '失败' }[st] || (st || '未开始'))
       const mtStagesText = Object.entries(mts.stages || {}).map(([k, v]) => `${({ insight: '了解你', experience: '经验复盘', discovery: '主动建议' }[k] || k)}：${mtStageLabel(v && v.status)}`).join(' · ')
       const mtStatusText = mts.date
-        ? T(`上次维护 ${mts.date}：${mtStageLabel(mts.status)}${mts.attempts > 1 ? `（第 ${mts.attempts} 次尝试）` : ''}${mts.finishedAt ? ' · ' + fmtTime(mts.finishedAt) : ''}${mtStagesText ? ' · ' + mtStagesText : ''}${mts.nextRetryAt ? ' · 将于 ' + fmtTime(mts.nextRetryAt) + ' 自动重试' : ''}${mts.error ? ' · ' + mts.error : ''}`, `Last maintenance ${mts.date}: ${mts.status || ''}${mts.attempts > 1 ? ` (attempt ${mts.attempts})` : ''}${mtStagesText ? ' · ' + mtStagesText : ''}${mts.nextRetryAt ? ' · retry at ' + fmtTime(mts.nextRetryAt) : ''}`)
+        ? T(`上次维护 ${mts.date}：${mtStageLabel(mts.status)}${mts.attempts > 0 ? `（自动尝试 ${mts.attempts} 次）` : ''}${mts.finishedAt ? ' · ' + fmtTime(mts.finishedAt) : ''}${mtStagesText ? ' · ' + mtStagesText : ''}${mts.nextRetryAt ? ' · 将于 ' + fmtTime(mts.nextRetryAt) + ' 自动重试' : ''}${mts.error ? ' · ' + mts.error : ''}`, `Last maintenance ${mts.date}: ${mts.status || ''}${mts.attempts > 0 ? ` (auto attempts ${mts.attempts})` : ''}${mtStagesText ? ' · ' + mtStagesText : ''}${mts.nextRetryAt ? ' · retry at ' + fmtTime(mts.nextRetryAt) : ''}`)
         : T('还没有运行过每晚维护（默认每天 04:00；04:00 后 8 小时内启动会补跑一次）', 'Nightly maintenance has not run yet (default 04:00; catch-up within 8 hours)')
       const ex = data.experience || {}
       const exs = ex.state || {}

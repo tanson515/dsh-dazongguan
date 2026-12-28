@@ -403,7 +403,7 @@ await ok('insight job stuck in error auto-resumes remaining work after backoff; 
     assert.equal(job?.status, 'error')
     assert.equal(st.loadAudit(100).filter((a) => a.type === 'insight_job_auto_retry').length, 1, 'not due → no extra auto retry')
     // 次数用尽：不再重试
-    st.saveLedger({ ...baseLedger, job: { ...jobErr, retryCount: 11, nextRetryAt: 0 } })
+    st.saveLedger({ ...baseLedger, job: { ...jobErr, retryCount: 10, nextRetryAt: 0 } })
     await en.tick(); await sleep(120)
     assert.equal(st.loadLedger().job?.status, 'error')
     assert.equal(st.loadAudit(100).filter((a) => a.type === 'insight_job_auto_retry').length, 1, 'exhausted retries stop')
@@ -445,6 +445,62 @@ await ok('E6 merged patrol includes daytime progress sync sub-check; no change �
     assert.match(done.summary, /进展同步/)
     assert.equal(llmCalls, 0, 'unchanged progress sync must not call LLM')
   } finally { fs.rmSync(d, { recursive: true, force: true }) }
+})
+
+await ok('manual maintenance failure outside catch-up window does not promise retry, does not consume auto attempts; legacy partial retries inside window', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-maint-window-'))
+  const realNow = Date.now
+  try {
+    const st = createStore(d)
+    let fail = true
+    const fake = {
+      async *stream() {
+        if (fail) { yield { type: 'finish', reason: { kind: 'error', failure: { message: '429 quota' } } }; return }
+        yield { type: 'text-delta', text: JSON.stringify({ cards: [] }) }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      },
+    }
+    const cf = {
+      get(name) {
+        if (name === 'llm') return fake
+        if (name === 'sessionController') return { async prompt() { return { accepted: true } }, async create() { return { sessionId: 's' } }, async list() { return { items: [] } }, async state() { return { running: false, pendingInput: [] } } }
+        return undefined
+      },
+    }
+    const en = createEngine({ ctx: cf, store: st })
+    const s = st.loadSettings()
+    s.enabled = true; s.onboardingDone = true; s.onboardingStage = 'ready'; s.channels.sessionId = 's'; s.channels.windowsToast = false
+    s.llm = { ...s.llm, enabled: true, provider: 'fake', model: 'fake' }
+    s.maintenance = { enabled: true, at: '04:00', insight: false, experience: true, discovery: false }
+    s.experience = { ...s.experience, enabled: true, autoWrite: true, writeTarget: 'off', read: false }
+    s.discovery = { enabled: false, hours: 24, mode: 'ask' }
+    st.saveSettings(s); st.saveTriggers([])
+    st.saveTasks([{ id: 'task-window-retry', title: '窗口测试任务', status: 'done', source: 'user', resultSummary: '做完', updatedAt: new Date(2026, 11, 29, 21, 0, 0).getTime() }])
+    st.saveExperience({ ...st.loadExperience(), lastReviewAt: 0, lastReviewStatus: '', cardsToday: 0, callsToday: 0 })
+    const waitFinished = async () => { for (let i = 0; i < 250; i++) { const m = st.loadMaintenance(); if (m.status !== 'running') return m; await sleep(20) } return st.loadMaintenance() }
+    const clock0 = new Date(2026, 11, 29, 22, 0, 5).getTime()
+    let clock = clock0
+    Date.now = () => clock
+    const r = await en.runMaintenanceNow()
+    assert.equal(r.ok, true)
+    let m = await waitFinished()
+    assert.equal(m.status, 'partial'); assert.equal(m.stages.experience.status, 'error')
+    assert.equal(m.attempts, 0, 'manual run must not consume auto retry attempts')
+    assert.equal(m.nextRetryAt, 0, 'outside catch-up window must not promise auto retry')
+    clock = clock0 + 15 * 60000
+    await en.tick(); await sleep(80)
+    m = st.loadMaintenance()
+    assert.equal(m.status, 'partial'); assert.equal(m.attempts, 0, 'no auto retry outside the catch-up window')
+    // 次日 04:00：旧格式 partial（attempts=0、无 nextRetryAt）应在窗口内立即补跑，且手动失败没提前消耗自动重试额度
+    const nextDay = new Date(2026, 11, 30, 4, 0, 5).getTime()
+    clock = nextDay; Date.now = () => clock
+    st.saveMaintenance({ date: '2026-12-30', status: 'partial', startedAt: nextDay - 60000, finishedAt: nextDay - 30000, stages: { experience: { status: 'error' } }, error: '部分阶段失败或超时', attempts: 0, nextRetryAt: 0 })
+    fail = false
+    await en.tick()
+    m = await waitFinished()
+    assert.equal(m.status, 'done'); assert.equal(m.attempts, 1, 'legacy partial record retries in-window as the first auto attempt'); assert.equal(m.nextRetryAt, 0)
+    assert.ok(st.loadAudit(100).some((a) => a.type === 'maintenance_started' && a.date === '2026-12-30' && a.attempts === 1))
+  } finally { Date.now = realNow; fs.rmSync(d, { recursive: true, force: true }) }
 })
 
 console.log(`${passed} maintenance checks passed`)

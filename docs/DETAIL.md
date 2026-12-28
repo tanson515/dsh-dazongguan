@@ -248,6 +248,7 @@
 
 ## 变更记录
 
+- 2026-12-28（体检修复）：维护重试窗口校验/旧格式 partial/手动不耗自动次数/退避与次数文档一致；旧事件强制再归档存量与 dedupeKey；进展同步活跃会话 24h 窗口 + deferred 公平分批；失败单条不进 ingest、冷却后置、按唯一会话计数；DSH 日志尾部回找 + 缓存。测试 maintenance 16、progress 12、alerts 7；全量 18 套。详见 CHANGELOG。
 - 2026-12-28（补遗三项）：任意 agent 按 agent 分组，30 分钟内 ≥3 个失败/异常结束会话聚合成一条绕过 LLM 过滤的高优先级告警（每 agent 冷却 30 分钟；opencode idle_outcome=failed、DSH turn/end error、Hermes end_reason 失败/异常结束已接入；Antigravity 暂无稳定失败字段，聚合器按 meta.sessionFailed/meta.agent 通用）；已投递 24 小时未确认的 new 事件自动归档（保留 await/未送达/失败投递；归档 dedupeKey 记 30 天防可复现提醒重新入箱）；关注查看任务超 24 小时未回写生成一次提醒并防重复（watchTimeoutNotifiedAt）。新增 test/alerts.mjs 7 项（含任意 agent 分组/每 agent 冷却、DSH/Hermes 扫描器），全量 18 套。详见 `lib/alerts.js` 与 CHANGELOG。
 - 2026-12-28（白天进展同步 + 失败自愈）：新增 E6 `progress` 增量进展同步（只 review 不自动 done，基线保护）、N16/维护/洞察失败自动重试、停滞判断用真实活动时间、设置面板平时 10 秒轮询；测试 17 套（新增 progress 10 项）。详见正文。
 - 2026-12-27（自检补充）：`chooseSharedMemoryPython` 优先 DSH 自带 Python 而非 profile 裸 `python` 命令（env 显式覆盖/已存在 profile 绝对路径仍优先）；experience 测试补断言，全量 16 套通过。

@@ -6,6 +6,8 @@
 
 - 2026-12-28（补遗三项）：①任意 agent 连续会话失败聚合告警：按 agent 分组，30 分钟内同一 agent ≥3 个会话失败/异常结束合成一条高优先级候选（`noJudge` 绕过逐条 LLM 噪音过滤，每 agent 30 分钟冷却，旧失败/未收尾不计入），投递给大总管核实并提示老板；各 agent 失败信号：opencode `idle_outcome=failed`、DSH 会话日志最后一个 `turn/end` 为 `error`、Hermes `end_reason` 为明确失败或异常结束（orphan_reap/crash 等）；Antigravity 暂无稳定会话失败字段，聚合器按 `meta.sessionFailed/meta.agent` 通用，后续扫描器接入即自动纳入；②旧事件自动归档：已投递但仍 `new` 且超过 24 小时的事件自动标为归档移出收件箱（审计 `events_auto_archived`；归档时把 dedupeKey 记入 state 30 天，防止同一可复现提醒如过期计划任务重新入箱刷屏；不动 `awaiting_confirm`、未送达、投递失败与 A0）；③关注查看任务超时未回写提醒：`watch-check` 任务超过 24 小时仍未回写（且关注项 `lastCheckedAt` 不晚于任务创建）生成一次提醒并标 `watchTimeoutNotifiedAt`，避免每天悄悄复用旧任务；写回后正常归档。新增 `lib/alerts.js`、DSH/Hermes 失败会话扫描（`lib/sources.js`）与 `test/alerts.mjs` 7 项；全量 18 套通过。
 
+- 2026-12-28（体检修复）：①维护重试只在「下一次重试仍落在补跑窗口内」才写 nextRetryAt（晚上手动失败不再虚假承诺自动重试）；旧格式 `partial`（attempts=0 且无 nextRetryAt）窗口内可立即补跑；手动「立即维护」不再累加自动重试次数 attempts，重试次数/60 分钟退避与文档一致（维护 10/20/30/60…、洞察 5/10/20/30/60…，洞察最多 10 次且修掉多算 1 次的边界）。②旧事件归档防复活：按最近 7 天 `events_auto_archived` 审计里的 event id 对重新入箱的存量（如过期计划任务提醒）强制再归档并写入 archivedEventKeys，同时在 ingest 跳过已归档 dedupeKey 30 天。③进展同步：会话聚合只统计与 item 最新活动相差 ≤24h 的活跃会话（旧 continue 不再永久卡住多会话任务）；change 分批使用 deferred 公平队列（上轮未处理的优先，避免持续有新变化时旧会话饥饿）。④失败告警：单条 DSH/Hermes/opencode 失败候选不再单独进 ingest（不抢 llm.judge 名额、不与聚合告警重复），达阈值后每 agent 各自一条聚合告警；冷却改为告警事件确实入箱/已存在后才写入；计数按唯一会话（meta.sessionId）而非报错次数；DSH 扫描改为只从日志尾部回找最后 turn/end 并增量缓存。测试 maintenance 16、progress 12、alerts 7，全量 18 套通过。
+
 ## 0.2.2（2026-12-27）
 
 - 发布范围：GitHub `v0.2.2`、npm 官方 `dsh-dazongguan@0.2.2`、插件市场 `awesome-dsh-plugin`（条目说明更新为 0.2.2 能力）。

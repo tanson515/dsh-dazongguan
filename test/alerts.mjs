@@ -61,6 +61,11 @@ await ok('old delivered unconfirmed events are auto-archived, while pending/unde
   assert.ok(r.events.some((e) => e.id === 'old-but-awaiting'), 'awaiting_confirm still needs owner action')
   assert.ok(r.events.some((e) => e.id === 'old-undelivered'), 'undelivered events keep retrying')
   assert.ok(r.events.some((e) => e.id === 'old-delivery-error'), 'failed delivery is not silently archived')
+  // 已归档 event id 由审计强制再归档（清理旧版本留下的“复活”存量），不误伤其它近期事件
+  const forced = pruneDeliveredEvents(events, { now: NOW, forceIds: ['just-under-24h', 'old-but-awaiting'] })
+  assert.ok(forced.removedIds.includes('just-under-24h'))
+  assert.ok(forced.removedIds.includes('old-delivered'))
+  assert.ok(!forced.removedIds.includes('old-but-awaiting'), 'forceIds still respects awaiting_confirm protection')
   assert.equal(EVENT_AUTO_ARCHIVE_MS, 24 * 3600000)
 })
 
@@ -125,10 +130,12 @@ await ok('engine tick auto-archives old delivered events and writes an audit rec
 })
 
 await ok('any agent: failures are grouped per agent (never mixed) and cooldown is tracked per agent', () => {
-  const mk = (agent, label, id, ageMs, extra = {}) => ({ id: `${agent}:${id}`, title: `${label} 会话失败：${id}`, summary: '目录 D:/proj · 2026/12/28 21:00:00', source: agent, createdAt: NOW - ageMs, score: 2.4, meta: { sessionFailed: true, agent, reason: 'error' }, ...extra })
+  const mk = (agent, label, id, ageMs, extra = {}) => ({ id: `${agent}:${id}`, title: `${label} 会话失败：${id}`, summary: '目录 D:/proj · 2026/12/28 21:00:00', source: agent, createdAt: NOW - ageMs, score: 2.4, meta: { sessionFailed: true, agent, sessionId: id, reason: 'error' }, ...extra })
   const items = [
     mk('opencode', 'opencode', 'o1', 60000), mk('opencode', 'opencode', 'o2', 120000), mk('opencode', 'opencode', 'o3', 180000),
     mk('dsh', 'DSH', 'd1', 65000), mk('dsh', 'DSH', 'd2', 125000), mk('dsh', 'DSH', 'd3', 185000),
+    // 同一会话 d1 在窗口内又报错一次（不同事件 id、同 sessionId）：仍只算 1 个失败会话，不会把 3 个会话放大成 4 个
+    { ...mk('dsh', 'DSH', 'd1-again', 1000), meta: { sessionFailed: true, agent: 'dsh', sessionId: 'd1', reason: 'error' } },
     mk('hermes', 'Hermes', 'h1', 70000), mk('hermes', 'Hermes', 'h2', 130000),
     { id: 'plain-title-from-other', title: 'DSH 会话失败：not flagged', summary: '', source: 'unknown', createdAt: NOW - 1000 },
   ]
@@ -138,7 +145,7 @@ await ok('any agent: failures are grouped per agent (never mixed) and cooldown i
     assert.equal(a.meta.count, 3)
     assert.equal(a.noJudge, true)
     assert.match(a.title, /连续会话失败（3 个）/)
-    assert.ok(a.meta.sessionIds.every((id) => id.startsWith(a.meta.agent + ':')))
+    assert.deepEqual([...a.meta.sessionIds].sort(), a.meta.agent === 'dsh' ? ['d1', 'd2', 'd3'] : ['o1', 'o2', 'o3'], 'counts unique sessions (d1-again shares sessionId d1), not repeated errors')
   }
   assert.match(alerts.find((a) => a.meta.agent === 'dsh').title, /^DSH 连续会话失败/)
   const onlyOpen = buildAgentFailureAlerts(items, { now: NOW, lastAlertAt: { dsh: NOW - 1000, opencode: NOW - 1000 } })
