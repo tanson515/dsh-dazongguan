@@ -8,6 +8,9 @@ import { createEngine } from '../lib/engine.js'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-maintenance-'))
 const store = createStore(dir)
+// 让依赖引擎 tick 的维护/洞察测试不受真实凌晨 03:00–03:59 任务盘点窗口影响（与功能无关，只做时间隔离）。
+function localToday() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
+function noNightlyWindow(st) { try { st.saveState({ ...st.loadState(), nightlyReconcile: { date: localToday(), status: 'done' } }) } catch { /* ignore */ } }
 let fakeLlm = null
 let prompts = []
 const ctx = {
@@ -228,6 +231,7 @@ await ok('manual maintenance returns immediately after starting background job; 
     en = createEngine({ ctx: cf, store: st })
     const s = st.loadSettings(); s.onboardingDone = true; s.onboardingStage = 'ready'; s.channels.sessionId = 's'; s.llm = { ...s.llm, enabled: true, provider: 'fake', model: 'fake' }; s.sources = { ...s.sources, session: false }; s.experience = { ...s.experience, enabled: true, autoWrite: true, writeTarget: 'off' }; s.discovery = { ...s.discovery, enabled: true }; s.maintenance = { enabled: false, at: '04:00', insight: false, experience: true, discovery: true }; st.saveSettings(s); st.saveTriggers([])
     st.upsertTask({ id: 'task-stop', title: '运行中关闭总开关测试', status: 'done', notes: '完成', updatedAt: Date.now() })
+    noNightlyWindow(st)
     const r = await en.runMaintenanceNow()
     assert.equal(r.started, true, 'RPC-style call returns after scheduling, not after full maintenance')
     assert.equal(st.loadMaintenance().status, 'running')
@@ -392,6 +396,7 @@ await ok('insight job stuck in error auto-resumes remaining work after backoff; 
     }
     const jobErr = { status: 'error', phase: 'merge', phase_wrong: undefined, total: 1, done: 1, queue: [], error: '429', retryCount: 0, nextRetryAt: now0 - 1000, failBatches: 3 }
     st.saveLedger({ ...baseLedger, job: jobErr })
+    noNightlyWindow(st)
     await en.tick()
     for (let i = 0; i < 200; i++) { if (st.loadLedger().job === null) break; await sleep(20) }
     assert.equal(st.loadLedger().job, null, 'error job resumed, finalized and cleared')
@@ -436,7 +441,7 @@ await ok('E6 merged patrol includes daytime progress sync sub-check; no change �
     assert.deepEqual(tl[0].params.checks, { pending: false, jobs: false, board: false, progress: true })
     // 只开 progress 子项；真实读取本地会话但游标=now，无新会话 → 零 LLM
     const now0 = Date.now()
-    st.saveState({ ...st.loadState(), progressSync: { lastScanAt: now0 + 60000 } })
+    st.saveState({ ...st.loadState(), progressSync: { lastScanAt: now0 + 60000 }, nightlyReconcile: { date: localToday(), status: 'done' } })
     st.saveLedger({ generatedAt: now0, days: 7, lastScanAt: now0 + 60000, items: [], roster: { generatedAt: now0, agents: [] }, sessions: {}, sessionMeta: {} })
     const r = await en.tick()
     assert.equal(r.skipped, undefined)

@@ -745,9 +745,9 @@ await ok('owner agent pre-step always injects plain-language rules into direct c
   assert.ok(msg, 'plain guide injected even when there are no habit rows')
   const guide = msg.content[0].text
   assert.ok(guide.includes('【说人话 · 必须遵守】') && guide.includes('写进界面的字也必须遵守') && guide.includes('发送前自检'))
-  assert.ok(guide.includes('汇报规范 · 必须遵守（表格版式 + 白话内容）'), 'persistent guide carries the fixed report template')
-  assert.ok(guide.includes('| 任务 | 负责 | 现状 | 要你定 | 时间节点 | 变化 |'), 'persistent guide carries the status tables template')
-  assert.ok(guide.includes('纯闲聊、简单确认不要套用本模板') && guide.includes('没有任务快照时不要凭空编表'), 'persistent report template is scoped to formal reports so direct chats are not forced into tables')
+  assert.ok(guide.includes('汇报规范 · 必须遵守（清单卡片版式 + 白话内容）'), 'persistent guide carries the fixed report template')
+  assert.ok(guide.includes('```dzg-card') && guide.includes('"kind":"decision"') && guide.includes('不要默认输出大段 Markdown 表格'), 'persistent guide carries the card + list report template')
+  assert.ok(guide.includes('纯闲聊、简单确认不要套用本模板') && guide.includes('没有任务快照时不要凭空编卡'), 'persistent report template is scoped to formal reports so direct chats are not forced into cards')
   const other = await handler({ agent: { session: { id: 'other-session' } } }, async () => ({ kind: 'allow', messages: [] }))
   assert.ok(!other.messages.some((m) => m.source?.kind === 'dazongguan-habits'), 'other agents sessions not injected')
 })
@@ -782,7 +782,7 @@ await ok('lossless token: owner-ready E2 omits duplicate guides and unchanged ol
     assert.ok(!txt.includes('旧完成省略测试A'), 'unchanged old done row is omitted from snapshot')
     assert.ok(txt.includes('旧完成变化测试B') && txt.includes('新完成测试C'), 'changed done and newly done rows remain in snapshot')
     assert.ok(!txt.includes('【说人话 · 必须遵守】') && !txt.includes('写进界面的字也必须遵守'), 'owner-ready E2 omits duplicate plain guides')
-    assert.ok(!txt.includes('汇报规范 · 必须遵守（表格版式 + 白话内容）') && txt.includes('按常驻【汇报规范】'), 'owner-ready E2 relies on persistent report guide')
+    assert.ok(!txt.includes('汇报规范 · 必须遵守（清单卡片版式 + 白话内容）') && txt.includes('按常驻【汇报规范】'), 'owner-ready E2 relies on persistent report guide')
     const stamps = store.loadState().lastTaskReport || {}
     assert.ok(stamps['task-token-olddone'] && stamps['task-token-changeddone'] && stamps['task-token-newdone'], 'all done tasks still tracked for future change detection')
   } finally {
@@ -811,7 +811,7 @@ await ok('lossless token fallback: non-owner trigger session still gets the full
     assert.ok(hit, 'custom trigger session received E2')
     const txt = hit.content[0].text
     assert.ok(txt.includes('【说人话 · 必须遵守】') && txt.includes('发送前自检'), 'non-owner message remains self-contained with full plain conversation guide')
-    assert.ok(txt.includes('汇报规范 · 必须遵守（表格版式 + 白话内容）'), 'non-owner message remains self-contained with full report template')
+    assert.ok(txt.includes('汇报规范 · 必须遵守（清单卡片版式 + 白话内容）'), 'non-owner message remains self-contained with full report template')
   } finally {
     store.saveSettings(prevSettings)
     store.saveTasks(prevTasks)
@@ -838,7 +838,7 @@ await ok('owner guidance uses a single DSH systemPrompt section (no per-step use
   try {
     store.saveSettings({ ...prevSettings, onboardingDone: true, onboardingStage: 'ready', channels: { ...prevSettings.channels, sessionId: 'session-tone-owner' } })
     const guide = sectionDef.text({ session: { id: 'session-tone-owner' } })
-    assert.ok(guide.includes('【说人话 · 必须遵守】') && guide.includes('汇报规范 · 必须遵守（表格版式 + 白话内容）'))
+    assert.ok(guide.includes('【说人话 · 必须遵守】') && guide.includes('汇报规范 · 必须遵守（清单卡片版式 + 白话内容）'))
     assert.ok(guide.includes('纯闲聊、简单确认不要套用本模板'), 'section carries the report scope guard')
     assert.equal(sectionDef.text({ session: { id: 'other-session' } }), '', 'non-owner agent gets no section text')
     assert.equal(sectionDef.text({}), '', 'missing session gets no section text')

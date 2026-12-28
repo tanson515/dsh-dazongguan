@@ -1,5 +1,9 @@
 # 变更记录
 
+## 未发版（2026-12-29）
+
+- 2026-12-29（回复版式：清单 + 卡片）：①正式汇报规范改为「一句话结论 + 重点卡片 + 简短清单」：更新 PLAIN_GUIDE、REPORT_GUIDE_BODY、reportSuffix、保活/盘点/新结果/了解你等提示，不再默认输出 6 列大表格（仅用户明确要求对比表时用表格）；引用块卡片与短清单作为无客户端渲染时的回退。②新增 DSH 对话内真卡片：client.js 在 `conversation.chat.markdown.fence` HOC slot 注册 dzg-card 语言层（id `dazongguan/card`，order 0），把 ```dzg-card JSON 围栏解析渲染为带左侧状态色条、类型标签、标题、meta、正文、下一步与选项胶囊的卡片；kind 支持 decision/problem/done/doing/paused/todo/insight/habit/agent/note；坏 JSON、缺 title/body、流式未完整时回退显示原始代码块不吞消息；主题变量适配深浅色。DSH 0.3.0-rc.5 实机 slots 已确认存在该扩展点。③首次「了解你」报告 buildLearningReport 改为事项用 dzg-card 卡片（最多 6 张）+ 习惯/助手用简短清单，无表格语法。④新增 test/cards.mjs 5 项（slot 注册、卡片解析渲染、坏 JSON/流式回退与动作上限、首次报告合法围栏、汇报规范模板断言），client-smoke 校验 4 个注册；全量 20 套通过。⑤测试稳定性：maintenance / alerts 中走真实 tick 的用例标记当天盘点已完成，避免在凌晨 03:00–03:59 窗口误触发盘点导致误报（仅测试夹具隔离，不改业务逻辑）。
+
 ## 0.3.0（2026-12-29）
 
 - 发布验证（2026-12-29）：npm 官方 `dsh-dazongguan@0.3.0` 已发布为 `latest`（2026-12-29 01:47 +08；shasum `c5491c150970840043c74a2a7af9e16c8e5f0baf`，355.9 kB / 41 files；下载 tarball 核对公开文档「老板」=0）；GitHub tag/Release `v0.3.0` 指向发布提交 `31e39bc`（双语说明）；插件市场 `awesome-dsh-plugin` PR #27692（仅改 `data/plugins/tanson515__dsh-dazongguan.yml` 的 en/zh 描述，open 等 CI 与维护者合并；条目无 version 字段，自动跟随 npm latest）。

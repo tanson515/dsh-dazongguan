@@ -94,7 +94,7 @@ ok('overview ledger view keeps roster so Agent 一览 renders with real RPC shap
 })
 
 ok('N10 plain-language guide: conclusion/impact/action, examples, self-check, field rules', () => {
-  for (const k of ['先说结论', '对老板有什么影响', '要不要老板', '固定表格版式', 'Markdown 表格', '表头和单元格也都要说人话', '术语', '日志原文', '技术细节', '不要编', '表格版式与白话不冲突', '正例', '反例', '发送前自检']) assert.ok(PLAIN_GUIDE.includes(k), 'guide missing: ' + k)
+  for (const k of ['先说结论', '对老板有什么影响', '要不要老板', '重点卡片 + 简短清单', '引用块', 'dzg-card', '不再默认输出大段 Markdown 表格', '术语', '日志原文', '技术细节', '不要编', '卡片/清单版式与白话不冲突', '正例', '反例', '发送前自检']) assert.ok(PLAIN_GUIDE.includes(k), 'guide missing: ' + k)
   for (const k of ['写进界面的字也必须遵守', '任务标题', '下一步', '备注', '档案', '术语', '技术细节', '正例', '反例', '自检', '不编']) assert.ok(PLAIN_FIELD_GUIDE.includes(k), 'field guide missing: ' + k)
   assert.ok(PLAIN_ALL_GUIDE.includes(PLAIN_GUIDE) && PLAIN_ALL_GUIDE.includes(PLAIN_FIELD_GUIDE), 'combined guide includes both')
   const idxSrc = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8')
@@ -134,7 +134,7 @@ ok('N11 learning intro, wait reply and report are plain and contain progress/tab
     habits: { habits: [{ statement: '汇报先说结论', status: 'active' }, { statement: '旧习惯', status: 'retired' }] },
     days: 7,
   })
-  assert.ok(report.includes('我已经完成「了解你」') && report.includes('| 事项 | 现在到哪一步 | 接下来我会做 |') && report.includes('报价机器人排查') && report.includes('汇报先说结论') && report.includes('DSH') && !report.includes('旧习惯'))
+  assert.ok(report.includes('我已经完成「了解你」') && report.includes('```dzg-card') && report.includes('"title":"报价机器人排查"') && report.includes('报价机器人排查') && report.includes('汇报先说结论') && report.includes('DSH') && !report.includes('旧习惯') && !report.includes('| 事项 |'))
   assert.ok(!report.includes('undefined'))
 })
 

@@ -957,6 +957,79 @@ window.__ModuleLoader__.load({
         h('path', { d: 'M12 12l5.5-5.5' }),
         h('circle', { cx: 15.5, cy: 8, r: 1.1, fill: 'currentColor', stroke: 'none' }))
     }
+
+    // ── dzg-card：把 ```dzg-card JSON 围栏渲染成对话卡片（conversation.chat.markdown.fence HOC） ──
+    // 宿主 0.3.0-rc.5 与 0.4 都提供该 slot；解析失败/流式未完整时回退渲染原始代码块（children），不吞消息。
+    const CARD_KINDS = {
+      decision: { icon: '⏳', zh: '等你决定', en: 'Decision', color: '#D97706', bg: 'rgba(217,119,6,.11)' },
+      problem: { icon: '⚠️', zh: '异常', en: 'Issue', color: '#D9534F', bg: 'rgba(217,83,79,.11)' },
+      done: { icon: '✅', zh: '已完成', en: 'Done', color: '#1A9C62', bg: 'rgba(26,156,98,.11)' },
+      doing: { icon: '🏃', zh: '在跑', en: 'In progress', color: '#339CFF', bg: 'rgba(51,156,255,.11)' },
+      paused: { icon: '⏸', zh: '已暂停', en: 'Paused', color: '#8A94A6', bg: 'rgba(138,148,166,.13)' },
+      todo: { icon: '📋', zh: '待办', en: 'To do', color: '#7C6AE6', bg: 'rgba(124,106,230,.11)' },
+      insight: { icon: '📝', zh: '笔记', en: 'Note', color: '#339CFF', bg: 'rgba(51,156,255,.11)' },
+      habit: { icon: '🧠', zh: '习惯', en: 'Habit', color: '#7C6AE6', bg: 'rgba(124,106,230,.11)' },
+      agent: { icon: '🤖', zh: '助手', en: 'Agent', color: '#339CFF', bg: 'rgba(51,156,255,.11)' },
+      note: { icon: '📌', zh: '备注', en: 'Note', color: '#8A94A6', bg: 'rgba(138,148,166,.13)' },
+    }
+    function dzgCardText(value, max = 800) {
+      if (Array.isArray(value)) return value.map((v) => dzgCardText(v, max)).filter(Boolean).join(' · ')
+      if (value == null) return ''
+      return String(value).replace(/```/g, '｀｀｀').replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max)
+    }
+    function parseDzgCard(raw) {
+      let o
+      try { o = JSON.parse(String(raw || '').trim()) } catch { return null }
+      if (!o || typeof o !== 'object' || Array.isArray(o)) return null
+      const rawKind = String(o.kind || '').toLowerCase()
+      const kind = Object.prototype.hasOwnProperty.call(CARD_KINDS, rawKind) ? rawKind : 'note'
+      const title = dzgCardText(o.title, 140)
+      const meta = dzgCardText(o.meta, 100)
+      const body = dzgCardText(o.body, 600)
+      const next = dzgCardText(o.next, 240)
+      const rawActions = Array.isArray(o.actions) ? o.actions : (typeof o.actions === 'string' && o.actions.trim() ? [o.actions] : [])
+      const actions = rawActions.map((x) => dzgCardText(x, 120)).filter(Boolean).slice(0, 4)
+      if (!title && !body) return null
+      return { kind, title, meta, body, next, actions }
+    }
+    function DzgCardFence({ code, children }) {
+      const card = parseDzgCard(code)
+      if (!card) return children != null ? children : null
+      const tone = CARD_KINDS[card.kind] || CARD_KINDS.note
+      return h('div', {
+        className: 'dzg-chat-card',
+        'data-kind': card.kind,
+        style: {
+          margin: '8px 0', padding: '11px 13px', borderRadius: 12,
+          border: '1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2))',
+          borderLeft: '3px solid ' + tone.color,
+          background: 'var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-layer-2))',
+          color: 'var(--dsw-alias-label-primary)',
+          boxShadow: '0 1px 2px rgba(15,23,42,.05)',
+          display: 'flex', flexDirection: 'column', gap: 6,
+          lineHeight: 1.6, maxWidth: '100%', boxSizing: 'border-box',
+        },
+      },
+      h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+        h('span', {
+          style: {
+            display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, fontWeight: 650,
+            lineHeight: 1.4, padding: '2px 8px', borderRadius: 999, color: tone.color, background: tone.bg, whiteSpace: 'nowrap',
+          },
+        }, tone.icon + ' ' + T(tone.zh, tone.en)),
+        card.title ? h('span', { style: { fontSize: 13.5, fontWeight: 700, color: 'var(--dsw-alias-label-primary)', minWidth: 0, overflowWrap: 'anywhere' } }, card.title) : null,
+        card.meta ? h('span', { style: { marginLeft: 'auto', fontSize: 11.5, color: 'var(--dsw-alias-label-tertiary)', overflowWrap: 'anywhere' } }, card.meta) : null),
+      card.body ? h('div', { style: { fontSize: 12.5, color: 'var(--dsw-alias-label-secondary)', overflowWrap: 'anywhere' } }, card.body) : null,
+      card.next ? h('div', { style: { fontSize: 12.5, color: 'var(--dsw-alias-label-secondary)', overflowWrap: 'anywhere' } }, '👉 ' + card.next) : null,
+      card.actions.length ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 1 } },
+        ...card.actions.map((x, i) => h('span', {
+          key: String(i),
+          style: {
+            fontSize: 12, fontWeight: 500, lineHeight: 1.5, padding: '3px 9px', borderRadius: 8,
+            background: tone.bg, color: 'var(--dsw-alias-label-primary)', border: '1px solid ' + tone.bg, overflowWrap: 'anywhere',
+          },
+        }, x))) : null)
+    }
     return {
       inject: ['slots'],
       apply(ctx) {
@@ -969,6 +1042,8 @@ window.__ModuleLoader__.load({
         catch (e) { console.warn('[dsh-dazongguan] failed to register main panel: ' + ((e && e.message) || e)) }
         try { ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: 'dazongguan', order: 30, label: () => T('大总管', 'Dazongguan') }, PanelIcon)) }
         catch (e) { console.warn('[dsh-dazongguan] failed to register sidebar entry: ' + ((e && e.message) || e)) }
+        try { ctx.slots.inject('conversation.chat.markdown.fence', () => ctx.slots.register({ name: 'conversation.chat.markdown.fence', id: 'dazongguan/card', key: 'dzg-card', order: 0 }, DzgCardFence)) }
+        catch (e) { console.warn('[dsh-dazongguan] failed to register chat card: ' + ((e && e.message) || e)) }
       },
     }
   },

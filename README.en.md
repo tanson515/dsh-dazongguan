@@ -23,6 +23,8 @@
 | Data backup & category restore | Off by default. Turning it on runs a full backup immediately, then daily increments: 1 MiB content-chunk deduplication, consistent SQLite `VACUUM INTO` snapshots, and credentials stored locally in a folder readable only by the current Windows user. Restore any selection of DSH Butler data / DSH / opencode / Hermes / Mnemon: a safety backup of live state runs first, a detached helper stops the DSH process tree, restores and verifies files, and rolls back on failure. Automatic restart supports Windows Desktop only. Old backups are never auto-deleted. |
 | Bilingual panel | Settings, task board, “Getting to know you”, watchers, triggers, run log and configuration surfaces, including nightly-maintenance, progress, proactive-suggestion and backup/restore cards that refresh automatically while background jobs run. |
 
+| Card & checklist replies | Formal reports default to “one-sentence conclusion + key cards + a short checklist”: decisions, issues and other key items use `dzg-card` fences that the DSH chat UI renders as cards with status accents, labels and option chips; remaining states are short one-line bullets, with full tables and details kept in the task board. The first “Getting to know you” report also uses cards + checklists; casual chat stays short and tables are used only when explicitly requested. |
+
 ## Delegation rule
 
 Work on the same task or project should return to the **original responsible agent's original session** first (check `dazongguan_dispatch action=agents` for ownership and pass `session` when sending). Do not reassign work to another agent just because it is development work. Only change agents when the original session is genuinely too long or unavailable, or when the user explicitly asks. If the original session is too long, stay with the same agent: create a new session and include the task summary, project directory, existing documents and acceptance criteria. Brand-new tasks choose an agent by matching skills to the job.
@@ -56,7 +58,7 @@ Work on the same task or project should return to the **original responsible age
 
 ```powershell
 pnpm install        # dev dependencies for render tests: jsdom / react / react-dom
-npm test            # 19 suites: smoke / task-runtime / nightly / session-rollover / engine / session-flow / insight / watch / sync / client-smoke / mesh / render / backup / experience / maintenance / progress / workspace-compat / alerts / tool-deps
+npm test            # 20 suites: smoke / task-runtime / nightly / session-rollover / engine / session-flow / insight / watch / sync / client-smoke / mesh / render / backup / experience / maintenance / progress / workspace-compat / cards / alerts / tool-deps
 ```
 
 - The project uses no third-party runtime dependencies (Node built-ins and DSH host services only); bundled tools carry their own dependencies as noted above.
@@ -84,4 +86,5 @@ See [CHANGELOG.md](CHANGELOG.md) for full details.
 
 ## Document change log
 
+- 2026-12-29: formal replies now use cards + checklists (real `dzg-card` fences rendered as cards in DSH chat) and the first “Getting to know you” report follows the same style; added capability notes and updated test count to 20 suites. Reason: feedback that large tables were hard to read; the user chose “checklists first, then real cards” covering all formal replies and the first learning report.
 - 2026-12-29: rewrote the Chinese and English READMEs as user-facing product documentation, removing internal forms of address, conversational debugging notes and development codes, and adding the 0.3.0 release and DSH 0.4 compatibility information. Reason: feedback that the public README contained too much internal address and process narration, unsuitable for GitHub / npm / marketplace; cleaned up alongside the 0.3.0 release.

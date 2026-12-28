@@ -18,6 +18,7 @@ async function ok(name, fn) {
 }
 const NOW = new Date(2026, 11, 28, 21, 30, 0).getTime()
 const MIN = 60000
+function localToday() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 
 await ok('opencode: 3 recent failed sessions aggregate into one no-judge alert; old/idle/fewer/last-alerted do not', () => {
   const fail = (id, ageMs) => ({ id: 'oc-failed:' + id, title: 'opencode 会话失败：' + id, summary: '目录 D:/p · 2026/12/28 21:00:00', source: 'opencode', createdAt: NOW - ageMs, score: 2.3 })
@@ -120,6 +121,8 @@ await ok('engine tick auto-archives old delivered events and writes an audit rec
       { id: 'ev-old-2', dedupeKey: 'k2', title: '旧待确认', action: 'A1', status: 'awaiting_confirm', delivered: true, foundAt: Date.now() - 30 * 3600000, createdAt: Date.now() - 30 * 3600000 },
       { id: 'ev-new', dedupeKey: 'k3', title: '刚投递', action: 'A1', status: 'new', delivered: true, foundAt: Date.now() - 1000, createdAt: Date.now() - 1000 },
     ])
+    // 不受真实凌晨 03:00–03:59 盘点窗口影响：标记今天盘点已完成，让 tick 跑正常巡检路径。
+    st.saveState({ ...st.loadState(), nightlyReconcile: { date: localToday(), status: 'done' } })
     await en.tick()
     const evs = st.loadEvents().map((e) => e.id).sort()
     assert.deepEqual(evs, ['ev-new', 'ev-old-2'])

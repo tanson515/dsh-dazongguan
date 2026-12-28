@@ -25,6 +25,8 @@
 | 数据备份与按类别还原 | 默认关闭，打开后立即首次全量、之后每日增量；1 MiB 内容块去重、SQLite 用 `VACUUM INTO` 做一致快照，凭证随备份保存在仅当前 Windows 用户可读的目录。可按「大总管数据 / DSH / opencode / Hermes / Mnemon」勾选一键还原：先做现网安全备份，独立助手结束 DSH 进程树后写回并校验，失败自动回滚；仅桌面版支持自动重启。旧备份永不自动删除。 |
 | 双语面板 | 设置页包含任务、了解你、关注、触发规则、运行日志与设置；提供每晚维护、进展同步状态、主动建议、Agent 数据备份（进度/占用/还原）等卡片，后台任务运行时自动刷新状态。 |
 
+| 清单与卡片回复 | 正式汇报默认用「一句话结论 + 重点卡片 + 简短清单」：等你决定、异常等关键项用 `dzg-card` 围栏，由 DSH 对话界面渲染为带状态色条、标签、选项胶囊的卡片；其余状态用短清单一行带过，大段表格与完整明细留在任务面板。首次「了解你」报告同样用卡片 + 清单；简单闲聊保持短回复，用户明确要求对比表时才输出表格。 |
+
 ## 派活规则
 
 同一条任务或项目优先**回到原负责 agent 的原会话续接**（先查 `dazongguan_dispatch action=agents` 看任务归口，发送时带 `session`）。不要仅因为“是开发工作”就改派其他 agent；只有原会话确实过长/不可用，或用户明确要求换人时才调整。原会话过长时也留在同一 agent：新建会话，并在消息里写清任务总结、项目目录、已有文档与验收标准。全新任务才按能力匹配选择 agent。
@@ -58,7 +60,7 @@
 
 ```powershell
 pnpm install        # 渲染测试所需开发依赖：jsdom / react / react-dom
-npm test            # 19 套：smoke / task-runtime / nightly / session-rollover / engine / session-flow / insight / watch / sync / client-smoke / mesh / render / backup / experience / maintenance / progress / workspace-compat / alerts / tool-deps
+npm test            # 20 套：smoke / task-runtime / nightly / session-rollover / engine / session-flow / insight / watch / sync / client-smoke / mesh / render / backup / experience / maintenance / progress / workspace-compat / cards / alerts / tool-deps
 ```
 
 - 项目无运行时第三方依赖（仅 Node 内置模块与 DSH 宿主服务）；随包工具自身依赖见安装说明。
@@ -86,4 +88,5 @@ DSH 插件管理 → 大总管：
 
 ## 文档变更记录
 
+- 2026-12-29：大总管正式回复版式改为清单 + 卡片（`dzg-card` 真卡片围栏 + 简短清单），首次「了解你」报告同步改版；补充对应能力说明与测试数量 20 套。依据：用户反馈大总管回复大表格不好看，希望改成清单或卡片回复；经确认采用「先清单、再真卡片」并覆盖所有正式回复与首次了解报告。
 - 2026-12-29：重写面向用户的中英文 README，去掉内部称呼、对话式调试流水账与开发代号，集中说明能力、安装、数据安全与 0.3.0 发布信息；同步 DSH 0.4 兼容说明。依据：用户反馈公开 README 中出现大量内部称呼与过程记录，不适合作为 GitHub / npm / 插件市场的对外说明；本次随 0.3.0 发布整理。
