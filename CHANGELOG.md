@@ -10,6 +10,8 @@
 
 - 2026-12-28（二次自检）：①修聚合告警冷却从未生效：冷却回写原来拿候选 id 去比事件 ev.id（ingest 会把候选 id 转成 dedupeKey、事件 id 是 hashId('ev',…)，永远匹配不上），改为按 dedupeKey 匹配；并只在告警**投递成功**（或已入箱且已投递）后写 `agentFailAlertAt`/审计 `agent_failure_alert`，投递失败不消耗冷却、保留事件下轮重试且不重复入箱。②关注超时提醒的 `watchTimeoutNotifiedAt` 同样延后到提醒事件确实入箱/已存在后再标，入箱失败不丢提醒。③新增 alerts 端到端集成测试（隔离临时 DSH_HOME/USERPROFILE/LOCALAPPDATA + fake sessionController）：2 条 DSH 失败不入箱、不调 llm.judge；第 3 条生成一条「DSH 连续会话失败（3 个）」；首轮投递失败不写冷却、下一轮重试成功且仍只有一条事件；重复轮次不重复审计；关注超时提醒入箱后标一次。alerts 增至 8 项，全量 18 套通过。
 
+- 2026-12-28（DSH 0.4 兼容）：`engines.dsh` 放宽为 `>=0.3.0-rc.1 <0.5.0-0`（0.4.0-rc.1 通过 DSH 的 includePrerelease 版本判定），新增 `lib/workspace-compat.js` 适配 workspace v3：`workspacePathOf` 优先 `registry.environments.mainDirectory(ws.defaultEnvironmentId)`、不可用时回退 0.3 的 `ws.path`；`resolveWorkspaceByPath` 优先 0.4 `registry.resolveByPath(dir)`、回退 list 归一化比较；识别 `WORKSPACE_SESSION_OWNED`（会话已归属其它工作区时返回归属工作区，不误触发换大总管会话）。`lib/engine.js`、`lib/owner-lifecycle-runtime.js`、`lib/owner-bootstrap.js` 已移除对 `Workspace.path` 的直接依赖，审计/接管 path 改走兼容层；`sessionController.create({workspaceId})` 用法不变。新增 `test/workspace-compat.mjs` 4 项（0.4 v3 夹具：已有工作区复用、新建工作区审计 path 来自 mainDirectory、不含 path 字段；0.3 回退）；全量 19 套通过。本机仍是 DSH 0.3.0-rc.5，未升级/未改真实工作区存储，0.4 侧为源码/类型核对 + 夹具验证，未实机跑 0.4。
+
 ## 0.2.2（2026-12-27）
 
 - 发布范围：GitHub `v0.2.2`、npm 官方 `dsh-dazongguan@0.2.2`、插件市场 `awesome-dsh-plugin`（条目说明更新为 0.2.2 能力）。
