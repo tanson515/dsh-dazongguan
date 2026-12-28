@@ -126,6 +126,11 @@ await ok('engine tick auto-archives old delivered events and writes an audit rec
     const a = st.loadAudit(50).find((x) => x.type === 'events_auto_archived')
     assert.ok(a && a.count === 1 && a.ids.includes('ev-old-1'))
     assert.ok(st.loadState().archivedEventKeys && st.loadState().archivedEventKeys.k1, 'archived dedupeKey remembered so repeat scanners do not re-add it')
+    assert.ok(st.loadState().archivedEventIds && st.loadState().archivedEventIds['ev-old-1'], 'archived event id remembered so a re-ingested stale event is force-archived again')
+    // 模拟旧版本/扫描器把同 id 的近期事件重新入箱：下一次 tick 应自动再次归档（不必等 24h，也不必重读审计）
+    st.saveEvents([...st.loadEvents(), { id: 'ev-old-1', dedupeKey: 'k1', title: '复活的旧提醒', action: 'A1', status: 'new', delivered: true, foundAt: Date.now(), createdAt: Date.now() }])
+    await en.tick()
+    assert.ok(!st.loadEvents().some((e) => e.id === 'ev-old-1'), 'resurrected archived event is cleaned up on the next tick')
   } finally { fs.rmSync(d, { recursive: true, force: true }) }
 })
 
