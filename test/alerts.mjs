@@ -5,8 +5,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { createStore } from '../lib/store.js'
 import { createEngine } from '../lib/engine.js'
+import { scanDshFailedSessions, scanHermesFailedSessions, hermesEndFailureKind } from '../lib/sources.js'
 import {
-  buildOpencodeFailureAlert, pruneDeliveredEvents, buildWatchTimeoutAlerts,
+  buildOpencodeFailureAlert, buildAgentFailureAlerts, pruneDeliveredEvents, buildWatchTimeoutAlerts,
   OPENCODE_FAIL_WINDOW_MS, EVENT_AUTO_ARCHIVE_MS, WATCH_CHECK_TIMEOUT_MS,
 } from '../lib/alerts.js'
 
@@ -120,6 +121,100 @@ await ok('engine tick auto-archives old delivered events and writes an audit rec
     const a = st.loadAudit(50).find((x) => x.type === 'events_auto_archived')
     assert.ok(a && a.count === 1 && a.ids.includes('ev-old-1'))
     assert.ok(st.loadState().archivedEventKeys && st.loadState().archivedEventKeys.k1, 'archived dedupeKey remembered so repeat scanners do not re-add it')
+  } finally { fs.rmSync(d, { recursive: true, force: true }) }
+})
+
+await ok('any agent: failures are grouped per agent (never mixed) and cooldown is tracked per agent', () => {
+  const mk = (agent, label, id, ageMs, extra = {}) => ({ id: `${agent}:${id}`, title: `${label} 会话失败：${id}`, summary: '目录 D:/proj · 2026/12/28 21:00:00', source: agent, createdAt: NOW - ageMs, score: 2.4, meta: { sessionFailed: true, agent, reason: 'error' }, ...extra })
+  const items = [
+    mk('opencode', 'opencode', 'o1', 60000), mk('opencode', 'opencode', 'o2', 120000), mk('opencode', 'opencode', 'o3', 180000),
+    mk('dsh', 'DSH', 'd1', 65000), mk('dsh', 'DSH', 'd2', 125000), mk('dsh', 'DSH', 'd3', 185000),
+    mk('hermes', 'Hermes', 'h1', 70000), mk('hermes', 'Hermes', 'h2', 130000),
+    { id: 'plain-title-from-other', title: 'DSH 会话失败：not flagged', summary: '', source: 'unknown', createdAt: NOW - 1000 },
+  ]
+  const alerts = buildAgentFailureAlerts(items, { now: NOW })
+  assert.deepEqual(alerts.map((a) => a.meta.agent).sort(), ['dsh', 'opencode'], 'hermes only has 2; unflagged non-opencode title is ignored')
+  for (const a of alerts) {
+    assert.equal(a.meta.count, 3)
+    assert.equal(a.noJudge, true)
+    assert.match(a.title, /连续会话失败（3 个）/)
+    assert.ok(a.meta.sessionIds.every((id) => id.startsWith(a.meta.agent + ':')))
+  }
+  assert.match(alerts.find((a) => a.meta.agent === 'dsh').title, /^DSH 连续会话失败/)
+  const onlyOpen = buildAgentFailureAlerts(items, { now: NOW, lastAlertAt: { dsh: NOW - 1000, opencode: NOW - 1000 } })
+  assert.equal(onlyOpen.length, 0, 'both agents inside per-agent cooldown → no alerts')
+  const oneCooling = buildAgentFailureAlerts(items, { now: NOW, lastAlertAt: { dsh: NOW - 1000, opencode: NOW - 31 * MIN } })
+  assert.deepEqual(oneCooling.map((a) => a.meta.agent), ['opencode'], 'cooling dsh does not suppress opencode')
+  const later = NOW + 31 * MIN
+  const fresh = ['opencode', 'dsh', 'hermes'].map((agent) => [1, 2, 3].map((i) => ({ ...mk(agent, agent === 'dsh' ? 'DSH' : agent === 'hermes' ? 'Hermes' : 'opencode', agent + '-later-' + i, 60000 * i), createdAt: later - 60000 * i }))).flat()
+  assert.deepEqual(buildAgentFailureAlerts(fresh, { now: later, lastAlertAt: { opencode: NOW, dsh: NOW, hermes: NOW } }).map((a) => a.meta.agent).sort(), ['dsh', 'hermes', 'opencode'], 'after cooldown each agent alerts independently')
+})
+
+await ok('DSH session scanner: only final turn/end reason=error counts; completed/aborted are not failures; cached reads still return the item', () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-dshfail-'))
+  try {
+    const ws = path.join(d, 'ws1'); fs.mkdirSync(ws)
+    const mkLog = (sid, title, lastKind, t) => {
+      const dir = path.join(ws, sid); fs.mkdirSync(dir)
+      const lines = [
+        JSON.stringify({ type: 'session', id: sid, cwd: 'D:/proj', createdAt: t - 10000 }),
+        JSON.stringify({ type: 'session/title', data: { title } }),
+        JSON.stringify({ type: 'turn/end', time: t - 5000, data: { reason: { kind: 'completed' } } }),
+        JSON.stringify({ type: 'turn/end', time: t, data: { reason: { kind: lastKind } } }),
+      ]
+      fs.writeFileSync(path.join(dir, 'session.v4.jsonl'), lines.join('\n') + '\n')
+    }
+    mkLog('s-bad', '编译失败任务', 'error', NOW - 2 * MIN)
+    mkLog('s-ok', '正常完成', 'completed', NOW - 2 * MIN)
+    mkLog('s-abort', '用户取消', 'aborted', NOW - 2 * MIN)
+    mkLog('s-max', '超长输出', 'max-tokens', NOW - 2 * MIN)
+    const items = scanDshFailedSessions(NOW, 1, { root: d })
+    assert.equal(items.length, 1)
+    assert.equal(items[0].source, 'dsh')
+    assert.equal(items[0].title, 'DSH 会话失败：编译失败任务')
+    assert.equal(items[0].meta.sessionFailed, true)
+    assert.equal(items[0].meta.agent, 'dsh')
+    assert.equal(items[0].meta.reason, 'error')
+    assert.equal(items[0].createdAt, NOW - 2 * MIN)
+    assert.match(items[0].summary, /结束原因 error/)
+    const again = scanDshFailedSessions(NOW + 1000, 1, { root: d })
+    assert.equal(again.length, 1, 'second read from mtime/size cache still returns item')
+    assert.equal(again[0].id, items[0].id)
+  } finally { fs.rmSync(d, { recursive: true, force: true }) }
+})
+
+await ok('Hermes scanner: failure/abnormal end reasons count; normal close and archived sessions do not; generic aggregator combines scanned hermes failures', async () => {
+  assert.equal(hermesEndFailureKind('cli_close'), '')
+  assert.equal(hermesEndFailureKind('agent_close'), '')
+  assert.equal(hermesEndFailureKind('ws_orphan_reap'), 'abnormal_end')
+  assert.equal(hermesEndFailureKind('startup_orphan_reap'), 'abnormal_end')
+  assert.equal(hermesEndFailureKind('provider_error'), 'failed')
+  assert.equal(hermesEndFailureKind('request_timeout'), 'failed')
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-hermesfail-'))
+  try {
+    const p = path.join(d, 'state.db')
+    const { DatabaseSync } = await import('node:sqlite')
+    const db = new DatabaseSync(p)
+    db.exec('create table sessions (id text, title text, display_name text, cwd text, started_at real, ended_at real, end_reason text, last_activity_at real, archived integer, auto_archived integer)')
+    const ins = db.prepare('insert into sessions (id,title,display_name,cwd,started_at,ended_at,end_reason,last_activity_at,archived,auto_archived) values (?,?,?,?,?,?,?,?,?,?)')
+    const sec = (msAgo) => (NOW - msAgo) / 1000
+    ins.run('h1', '日报任务', '', 'D:/h', sec(300000), sec(60000), 'provider_error', sec(60000), 0, 0)
+    ins.run('h2', '', '飞书会话', 'D:/h', sec(300000), sec(120000), 'ws_orphan_reap', sec(120000), 0, 0)
+    ins.run('h3', '行情查询', '', 'D:/h', sec(300000), sec(180000), 'request_timeout', sec(180000), 0, 0)
+    ins.run('h4', '正常关闭', '', 'D:/h', sec(300000), sec(30000), 'cli_close', sec(30000), 0, 0)
+    ins.run('h5', '已归档失败', '', 'D:/h', sec(300000), sec(60000), 'provider_error', sec(60000), 1, 0)
+    db.close()
+    const items = await scanHermesFailedSessions(NOW, 1, { dbPath: p })
+    assert.equal(items.length, 3)
+    assert.ok(items.every((x) => x.meta.sessionFailed === true && x.meta.agent === 'hermes' && x.source === 'hermes'))
+    assert.ok(items.some((x) => x.title === 'Hermes 会话失败：日报任务' && x.meta.reason === 'provider_error'))
+    assert.ok(items.some((x) => x.title === 'Hermes 会话失败：飞书会话' && x.meta.reason === 'ws_orphan_reap'))
+    const alerts = buildAgentFailureAlerts(items, { now: NOW })
+    assert.equal(alerts.length, 1)
+    assert.equal(alerts[0].meta.agent, 'hermes')
+    assert.equal(alerts[0].meta.count, 3)
+    assert.match(alerts[0].title, /^Hermes 连续会话失败（3 个）/)
+    assert.match(alerts[0].summary, /provider_error|ws_orphan_reap|request_timeout/)
   } finally { fs.rmSync(d, { recursive: true, force: true }) }
 })
 
