@@ -57,3 +57,11 @@
 ## 变更记录
 
 - 2026-12-29：创建本文档，记录老板指示、agent-mesh 0.3.0 升级事实（来自维护会话报告/提交）与大总管消费设计/接口/验证/阻塞；依据：老板 2026-12-29 指示及 agent-mesh 维护会话交接报告 `upgrade-report-20261229.md`。
+
+### 最终线上核对（2026-12-30 00:0x，热重载后）
+
+- 本机 4317 `/health` 仍为 `version:"0.2.2", ipc:true`；`/agents/dsh/sessions?limit=2` 仍 `supported:false`（未绕过 npm 2FA/未擅装 0.3.0）。
+- `dazongguan_dispatch action=sessions agent=dsh` 实测走本地「了解你」索引回退，返回 12 条，含 `session-6e5d4681… · agent-mesh开发和运维` 与 `session-7d376310… · 大总管开发和维护`；不显示已归档三条。
+- `dazongguan_dispatch action=cancel taskId=t_my8vh61a_df8954`（旧网关已有任务）实测返回：`当前 agent-mesh 网关不支持取消运行中任务（路由不存在，需要 0.3.0+）；任务 t_my8vh61a_df8954 仍存在，status=done。本次未取消。` 未误报成功、未改任务；审计记 `dispatch_cancel_failed`。
+- 新特性在 0.3.0 网关生效路径已由隔离真实 0.3.0 gateway 契约实测覆盖；待 npm/本机 0.3.0 生效后可再做一次线上 `action=sessions` 原生 & `action=cancel` 实测。
+- 最终提交 `cc71533` 已推 origin/main；全量 23 套测试 EXIT=0；热重载 applied、未重启 DSH、未发版、未改真实任务/会话。
