@@ -7,7 +7,7 @@ import path from 'node:path'
 import { createStore } from '../lib/store.js'
 import { createEngine } from '../lib/engine.js'
 import { parseDshSessionLog } from '../lib/dsh-session-log.js'
-import { discoverSessionChanges, buildSessionDiscoveryBlock, collectDiscoverySources, markDiscoveryNotified, discoverySummaryText } from '../lib/session-discovery.js'
+import { discoverSessionChanges, buildSessionDiscoveryBlock, collectDiscoverySources, markDiscoveryNotified, discoverySummaryText, recordSessionNoCard } from '../lib/session-discovery.js'
 import { reconcileWatchSchedules, readDshSchedules, buildWatchScheduleBlock, matchWatchSchedule, watchScheduleShortNotice } from '../lib/watch-schedule.js'
 import { computeExecHealth, buildExecHealthBlock, summarizeTurnLog } from '../lib/exec-health.js'
 import { filterStaleNewResults, isFreshActivity, latestTaskActivity } from '../lib/insight.js'
@@ -237,6 +237,42 @@ await ok('首次扫描时：更早创建但今天有新活动的会话记为“�
   st.saveTasks([{ id: 'task-active-same', title: '继续推进的老项目（继续中）', status: 'doing', source: 'agent' }])
   const pActive = await discoverSessionChanges({ store: st, settings: st.loadSettings(), now: NOW + 2000, paths: { dshRoot: path.join(rootA, 'sessions'), workspaceFile: path.join(rootA, 'workspace.json'), opencodeDb: path.join(ROOT, 'no-oc.db'), hermesDb: path.join(ROOT, 'no-h.db') } })
   assert.equal(pActive.changes[0].linkedTaskId, 'task-active-same'); assert.equal(pActive.unlinked.length, 0)
+})
+
+await ok('SELF-REVIEW 2026-12-29: 无 turn/end 的未收尾会话不谎报“进行中”；no_card 登记原因后不再重复算未关联', async () => {
+  const rootA = path.join(ROOT, 'aborted-dsh')
+  const ws = path.join(rootA, 'sessions', '--ABORTED--')
+  fs.mkdirSync(path.join(ws, 'session-aborted'), { recursive: true })
+  const file = path.join(ws, 'session-aborted', 'session.v4.jsonl')
+  // 模拟被强行停止的会话：有 user/tool 活动，但日志没有任何 turn/end（临时误开会话的真实形态）
+  const lines = [
+    { type: 'session', id: 'session-aborted', cwd: 'D:/DSH Workspace', createdAt: NOW - 3600000, agentPreset: 'default' },
+    { type: 'session/title', time: NOW - 3590000, data: { title: '误开的临时排查会话' } },
+    { type: 'user/message', time: NOW - 3580000, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '帮我只读排查一下配置' }] } },
+    { type: 'tool/call', time: NOW - 3570000, data: { name: 'grep' } },
+    { type: 'tool/result', time: NOW - 3560000, data: {} },
+  ].map((x) => JSON.stringify(x)).join('\n') + '\n'
+  fs.writeFileSync(file, lines, 'utf8')
+  const st = makeStore('store-nocard')
+  const paths = { dshRoot: path.join(rootA, 'sessions'), workspaceFile: path.join(rootA, 'workspace.json'), opencodeDb: path.join(ROOT, 'no-oc.db'), hermesDb: path.join(ROOT, 'no-h.db') }
+  const p = await discoverSessionChanges({ store: st, settings: st.loadSettings(), now: NOW, paths })
+  assert.equal(p.today, 1); assert.ok(p.changes[0].flags.includes('new')); assert.equal(p.changes[0].outcome, ''); assert.equal(p.changes[0].lastTurnEndAt, 0)
+  const block = buildSessionDiscoveryBlock(p)
+  assert.ok(block.includes('未收尾/可能已中断（日志无 turn/end）'), '没有收尾记录的强制停止残留不能显示为进行中')
+  assert.ok(!block.includes('｜进行中｜'))
+  assert.ok(p.candidates[0].summary.includes('状态：未收尾/可能已中断'))
+  // 基线落盘后登记不立卡
+  const st0 = st.loadState(); st0.sessionDiscovery = p.nextState; st.saveState(st0)
+  assert.equal(recordSessionNoCard(st, { sessionId: 'session-aborted', reason: '', now: NOW + 1000 }).ok, false, '原因必填')
+  const rec = recordSessionNoCard(st, { sessionId: 'session-aborted', reason: '派活误开的临时会话，已停止，只读无交付，不立卡', now: NOW + 1000 })
+  assert.equal(rec.ok, true); assert.equal(rec.marked.length, 1)
+  const p2 = await discoverSessionChanges({ store: st, settings: st.loadSettings(), now: NOW + 2000, paths })
+  assert.equal(p2.unlinked.length, 0); assert.equal(p2.noCardItems.length, 1); assert.ok(p2.noCardItems[0].reason.includes('误开'))
+  assert.equal(p2.candidates.length, 0)
+  const b2 = buildSessionDiscoveryBlock(p2)
+  assert.ok(b2.includes('已核实不立卡：派活误开的临时会话') && b2.includes('不重复催'))
+  assert.ok(discoverySummaryText(p2).includes('已核实不立卡 1'))
+  assert.ok(st.loadAudit(50).some((a) => a.type === 'session_discovery_no_card' && String(a.reason).includes('误开')))
 })
 
 // ── 关注 ↔ DSH 日程对账 ─────────────────────────────────────────────────────

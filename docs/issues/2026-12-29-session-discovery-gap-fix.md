@@ -118,3 +118,13 @@
 **第二轮验证**：`test/discovery.mjs` 16 项、`test/progress.mjs` 14 项、`test/insight.mjs` 22 项；全量 `npm test` **21 套全部通过**（EXIT=0，日志 `D:\DSH Workspace\.tmp\npm-test-selfcheck.log`）。第二轮修复提交、文档同步与热重载验证见提交记录与内部执行记录。
 
 **第二轮提交与热重载实测**：代码+`CHANGELOG`/`DETAIL`/本说明提交 `54c8ff4` 已推送 `origin/main`。再次用 `plugin_manager set_plugin include:dazongguan` 停用→启用热重载（`application=applied`，未重启 DSH）后，真实 E6 于 **18:41:25–18:41:34** 执行新代码：`session_discovery` 审计扫描 DSH 12 工作区/12 会话、opencode 0、Hermes 1、盲区仅 Antigravity；今日 12 变化（新建 6、新消息/活动 8；其中新完成 5）、未关联 7、`added=0`（基线已存在，不重复通知）、`delivered=true`；触发摘要含新口径「其中新完成 5」「进展同步 核对 1 个新变化，更新 1 条任务」「关注对账：重复 1」；state.sessionDiscovery 更新于 18:41:25；价格 watch 仍启用并保持 DSH 日程关联，JEPA 仍暂停；热重载后审计无 error 类记录（近 6 分钟）。
+
+## 七、运行中复查：20:06 真实状态与误报清理
+
+- **E2 新固定块已真实送达**：只读 owner 会话日志确认 19:18:58 的心跳提示包含「执行健康 · 实测（114 轮/成功 78/失败 36，今日 36 轮全成功）」「今日新会话 / 变更会话（2026-12-29，DSH 12 工作区/12 会话、Hermes 1、opencode 0，Antigravity 盲区）」「关注 ↔ DSH 日程对账（价格与 DSH 每日 10 点重复，JEPA 已停）」三块；大总管在 19:20:49 的回复逐项处置了 12 个今日会话（6 个已关联、3 个日常/已叫停不立卡、3 个误开临时会话不立卡），引用了真实失败统计并汇报了 4 项暂停复查。
+- **发现功能误报（大总管在回复里指出）**：三个误开临时会话（`session-a99ac07f…`《大总管会话漏读根因分析与修复》、`session-5f962a65…`《大总管会话发现漏报根因修复》、《停止任务并交接原维护会话》）被列为今日新会话且前两个仍显示「进行中」。只读日志查实：这两个会话是在 17:54 被直接停掉/进程被中断的，日志只有工具调用，**从来没有 `turn/end`**；原展示把它当成「进行中」是状态口径误报（不是新任务）。已修：
+  1. `lib/session-discovery.js` 新增 `statusLabelOf`：DSH 会话日志没有任何 `turn/end`（`lastTurnEndAt=0`）时显示「未收尾/可能已中断（日志无 turn/end）」，不写「进行中」；`lastTurnEndAt` 写入今日索引与候选摘要。E2 块、候选摘要、`discoverySummaryText` 同步。
+  2. 新增「已核实不立卡」登记：`dazongguan_task action=no_card`（带 `sessionId`/`sessionIds` + `reason`，原因必填）→ `recordSessionNoCard` 写入 `state.sessionDiscovery.noCard` 与当日索引项、审计 `session_discovery_no_card`；发现块/摘要把该会话标「已核实不立卡：原因」并从「未关联任务」计数剔除，不再每小时重复催；原因落盘可审计。E2/E6 块说明已同步教大总管使用。
+  3. 新增隔离回归 `SELF-REVIEW 2026-12-29: 无 turn/end 的未收尾会话不谎报“进行中”；no_card 登记原因后不再重复算未关联`（discovery 17 项）；全量 `npm test` 21 套通过（日志 `D:\DSH Workspace\.tmp\npm-test-livecheck.log`）。
+- **真实待投递核对**：`filterStaleNewResults` 对真实 10 条 pending 结果只读验证：7 条 >24h（12-27 旧通道测试）下次投递会丢弃并审计，3 条近 24h（短剧 18:13、摄像头/3D 12-28 22:44）保留；`progressSync` 已无 `unlinked`，真实任务 26 张；`state.sessionDiscovery` 基线覆盖 12 个会话，`sess-disc:` 事件 13 条全部 delivered。
+- **待热重载实测后补记**：no_card 登记 6 个已核实不立卡的会话（价格、Skydive、JEPA、三个误开临时会话）及真实 E6/E2 效果。
