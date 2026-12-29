@@ -9,6 +9,7 @@ import { createEngine, batchNewResults } from '../lib/engine.js'
 import { createLlm } from '../lib/llm.js'
 import { finishNightlyReconcile, requestNightlyReconcile, writeRestoreReconcileMarker, peekRestoreReconcileMarker } from '../lib/nightly-reconcile.js'
 import { requestOwnerSessionRollover } from '../lib/owner-lifecycle-state.js'
+import { dispatchMessageHash } from '../lib/dispatch-session-bind.js'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-engine-'))
 // 隔离真实 DSH 计划任务/会话文件，避免测试候选数随外部计划任务临近而漂移
@@ -701,6 +702,48 @@ await ok('dispatch notify failure retry keeps updatedAt stable; archived dispatc
     globalThis.fetch = prevFetch
     store.removeTask('task-dispatch-fail-t'); store.removeTask('task-dispatch-arch-t')
     store.saveState({ ...store.loadState(), lastTaskReport: prevReport })
+  }
+})
+
+await ok('SELF-REVIEW 2026-12-29: explicit newSession dispatch auto-binds new DSH session id from log (time+cwd+message hash), even though mesh result.sessionId is null', async () => {
+  const prevFetch = globalThis.fetch
+  const prevReport = store.loadState().lastTaskReport || {}
+  const trackedNow = Date.now() + 30 * 60000
+  const t0 = Date.now()
+  const msg = '显式新开会话自动回写测试：请做这件事 ' + t0
+  const sid = 'session-bind-new-1'
+  const sessionDir = path.join(process.env.DSH_HOME, 'sessions', '--ws-bind--', sid)
+  fs.mkdirSync(sessionDir, { recursive: true })
+  const log = [
+    { type: 'session', id: sid, cwd: 'D:/DSH Workspace', createdAt: t0 - 500, agentPreset: 'default' },
+    { type: 'session/title', time: t0 - 400, data: { title: '新开的临时会话' } },
+    { type: 'user/message', time: t0 - 300, data: { source: { kind: 'user' }, content: [{ type: 'text', text: msg }] } },
+    { type: 'assistant/message', time: t0 - 200, data: { content: [{ type: 'text', text: '收到' }] } },
+  ].map((x) => JSON.stringify(x)).join('\n') + '\n'
+  fs.writeFileSync(path.join(sessionDir, 'session.v4.jsonl'), log, 'utf8')
+  store.upsertTask({
+    id: 'task-bind-new-t', title: '新开会话回写测试', status: 'doing', source: 'dispatch', agent: 'dsh', meshTaskId: 'mesh-bind-new-t',
+    dispatchSession: '', previousDispatchSession: 'session-old-origin', explicitNewSession: true, pendingSessionBind: true,
+    dispatchCwd: 'D:/DSH Workspace', dispatchMessageHash: dispatchMessageHash(msg), dispatchStartedAt: t0 - 600, trackedDone: false, notified: false, updatedAt: t0 - 600,
+  })
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('/tasks/mesh-bind-new-t')) return new Response(JSON.stringify({ taskId: 'mesh-bind-new-t', status: 'running', result: null }), { status: 200, headers: { 'content-type': 'application/json' } })
+    throw new Error('unexpected fetch ' + url)
+  }
+  try {
+    const r = await engine.trackDispatchTasks(trackedNow)
+    assert.ok(r.checked >= 1)
+    const t = store.loadTasks().find((x) => x.id === 'task-bind-new-t')
+    assert.equal(t.dispatchSession, sid, 'new DSH session id is written back to task')
+    assert.equal(t.continued, true); assert.equal(t.pendingSessionBind, false); assert.equal(t.sessionAuto, false)
+    assert.equal(t.explicitNewSession, true, 'explicitNewSession kept as history'); assert.equal(t.previousDispatchSession, 'session-old-origin')
+    assert.ok(t.sessionBoundAt >= trackedNow)
+    assert.ok(store.loadAudit(80).some((a) => a.type === 'dispatch_session_bound' && a.taskId === 'task-bind-new-t' && a.sessionId === sid && a.source === 'dsh-log'))
+  } finally {
+    globalThis.fetch = prevFetch
+    store.removeTask('task-bind-new-t')
+    store.saveState({ ...store.loadState(), lastTaskReport: prevReport })
+    try { fs.rmSync(sessionDir, { recursive: true, force: true }) } catch { /* ignore */ }
   }
 })
 

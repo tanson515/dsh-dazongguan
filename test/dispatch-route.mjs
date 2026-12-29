@@ -3,7 +3,10 @@
 // 显式 newSession:true 才能在原 agent 新开会话；列表从了解你索引兜底 DSH 近期会话。
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { normalizeAgentName, originalSessionOfTask, planDispatchRoute, recentAgentSessions } from '../lib/dispatch-route.js'
+import { dispatchMessageHash, findNewDshSession } from '../lib/dispatch-session-bind.js'
 import { buildDispatchLink } from '../lib/resume.js'
 
 let passed = 0
@@ -100,6 +103,40 @@ await ok('buildDispatchLink：自动续接写回原会话与 sessionAuto；显�
   assert.equal(fresh.dispatchSession, ''); assert.equal(fresh.continued, false); assert.equal(fresh.dispatchResumed, false); assert.equal(fresh.explicitNewSession, true); assert.equal(fresh.previousDispatchSession, 'session-7d376310-77e3-4143-9206-a6038f045a8a')
   const legacy = buildDispatchLink({ id: 't', status: 'paused', dispatchSession: 'old' }, { agent: 'opencode', meshTaskId: 'm', session: 'old', now: 2000 })
   assert.equal(legacy.continued, true); assert.equal(legacy.dispatchResumed, true)
+  const newLink = buildDispatchLink(task, { agent: 'dsh', meshTaskId: 'm-new', session: '', cwd: 'D:/DSH Workspace', messageHash: 'hash123', startedAt: 123456, pendingSessionBind: true, explicitNewSession: true, now: 3000 })
+  assert.equal(newLink.pendingSessionBind, true); assert.equal(newLink.dispatchStartedAt, 123456); assert.equal(newLink.dispatchMessageHash, 'hash123'); assert.equal(newLink.dispatchCwd, 'D:/DSH Workspace'); assert.equal(newLink.sessionBoundAt, 0); assert.equal(newLink.explicitNewSession, true)
+})
+
+await ok('SELF-REVIEW 2026-12-29: dispatchMessageHash + findNewDshSession 精确定位显式新开的 DSH 会话（时间+cwd+首条消息 hash；排除旧会话）', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dzg-dsh-bind-'))
+  const now = Date.now()
+  const msg = '新开会话回写测试\n第二行'
+  const makeSession = (sid, { cwd = 'D:/DSH Workspace', title = '测试会话', createdAt = now - 500, text = msg } = {}) => {
+    const dir = path.join(root, 'sessions', '--ws--', sid)
+    fs.mkdirSync(dir, { recursive: true })
+    const lines = [
+      { type: 'session', id: sid, cwd, createdAt, agentPreset: 'default' },
+      { type: 'session/title', time: now - 400, data: { title } },
+      { type: 'user/message', time: now - 300, data: { source: { kind: 'user' }, content: [{ type: 'text', text }] } },
+    ].map((x) => JSON.stringify(x)).join('\n') + '\n'
+    fs.writeFileSync(path.join(dir, 'session.v4.jsonl'), lines, 'utf8')
+  }
+  try {
+    makeSession('session-good-bind', { title: '新开的维护会话' })
+    makeSession('session-wrong-cwd', { cwd: 'D:/Other' })
+    makeSession('session-wrong-msg', { text: '别的任务消息' })
+    const hash = dispatchMessageHash(msg.replace(/\n/g, '\r\n') + '\n') // CRLF/尾空白归一
+    assert.equal(hash, dispatchMessageHash(msg))
+    const found = findNewDshSession({ dshHome: root, since: now - 1000, cwd: 'D:\\DSH Workspace', messageHash: hash })
+    assert.equal(found?.id, 'session-good-bind'); assert.equal(found?.title, '新开的维护会话')
+    assert.equal(findNewDshSession({ dshHome: root, since: now - 1000, cwd: 'D:/DSH Workspace', messageHash: hash, excludeIds: ['session-good-bind'] }), null)
+    assert.equal(findNewDshSession({ dshHome: root, since: now + 100000, cwd: 'D:/DSH Workspace', messageHash: hash }), null, '派活时间之前的旧会话不认领')
+    assert.equal(findNewDshSession({ dshHome: root, since: now - 1000, cwd: 'D:/Other', messageHash: hash })?.id, 'session-wrong-cwd')
+    assert.equal(findNewDshSession({ dshHome: root, since: now - 1000, cwd: 'D:/DSH Workspace', messageHash: dispatchMessageHash('no such message') }), null)
+  } finally {
+    const resolved = path.resolve(root); const tmp = path.resolve(os.tmpdir())
+    if (resolved.startsWith(tmp + path.sep)) fs.rmSync(resolved, { recursive: true, force: true })
+  }
 })
 
 await ok('工具源码：dazongguan_dispatch 带 newSession 参数/自动路由守卫/DSH 会话索引兜底/明确续接或新建文案', () => {
@@ -111,6 +148,10 @@ await ok('工具源码：dazongguan_dispatch 带 newSession 参数/自动路由�
   assert.ok(help.includes('newSession:true') && help.includes('dsh 不带 session 默认拒绝'))
   const guide = fs.readFileSync(new URL('../lib/insight.js', import.meta.url), 'utf8')
   assert.ok(guide.includes('dsh 从了解你索引列近期会话') && guide.includes('newSession:true + cwd') && guide.includes('⚠ 新建会话（不是续接）'), 'injected dispatch guide must teach auto-resume and explicit newSession for dsh')
+  const eng = fs.readFileSync(new URL('../lib/engine.js', import.meta.url), 'utf8')
+  assert.ok(eng.includes('findNewDshSession') && eng.includes('dispatch_session_bound') && eng.includes('patch.dispatchSession = boundSession'), 'tracker must write back explicit new-session ids')
+  const idx = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8')
+  assert.ok(idx.includes('dispatchMessageHash(dispatchMessage)') && idx.includes('pendingSessionBind') && idx.includes('新会话 id 会自动回写到任务'))
 })
 
 console.log(`\n${passed} dispatch-route checks passed`)

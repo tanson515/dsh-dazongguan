@@ -18,6 +18,7 @@ import { requestOwnerSessionRollover, ownerRolloverStatusLabel, ownerActivationL
 import { resolveToolHelpTopic, toolHelpTopicNames } from './lib/tool-help.js'
 import { recordSessionNoCard } from './lib/session-discovery.js'
 import { planDispatchRoute, recentAgentSessions } from './lib/dispatch-route.js'
+import { dispatchMessageHash } from './lib/dispatch-session-bind.js'
 
 export const name = 'dazongguan'
 
@@ -584,8 +585,8 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_dispatch',
-      description: "派活/续接给其他 agent（agent-mesh）：action=send（agent=opencode/hermes/dsh/antigravity/antigravity-desktop/d70/opencode；带 session 续接原会话，明确要新开会话才传 newSession:true；d70 跨机）；另有 sessions/status/agents/tasks。续接优先：同一任务先回原负责 agent 原会话；带 existingTaskId 时工具会自动沿用任务记录的原会话（dispatchSession/sessionId/sessionIds/sessionKeys），传错 session 或改派其他 agent 会被拒绝；dsh 不带 session 默认拒绝——先 action=sessions agent=dsh 查原维护/负责会话，再带 session；确需新开会话（仅原会话过长/不可用）必须显式 newSession:true 并带 cwd、message 附总结/目录/已有文档。reply 会明确写明“续接原会话 X”还是“⚠ 新建会话（不是续接）”。send 必须带 taskTitle（≤30字说人话）和 taskSummary（一两句白话），message 只给执行 agent 技术说明，别把原文铺到看板；完整目标/规则见 dazongguan_help topic=dispatch。未启用 mesh 会自动加载；网关不可用不算派活成功。",
-      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['send', 'status', 'agents', 'tasks', 'sessions'] }, agent: { type: 'string', description: '目标 agent：opencode / hermes / dsh / antigravity / antigravity-desktop / d70/opencode' }, message: { type: 'string', description: '任务说明（含目录/文件/目标/验收）' }, taskTitle: { type: 'string', description: '要显示在任务页的标题（必须说人话：≤30字，写清做什么，不堆技术指令/代码/编号）' }, taskSummary: { type: 'string', description: '要显示在任务页的备注（一两句大白话：做什么/当前到哪一步/要不要老板做什么）' }, session: { type: 'string' }, cwd: { type: 'string' }, wait: { type: 'boolean', description: 'true = 等这一轮跑完再返回结果（长任务别用）' }, newSession: { type: 'boolean', description: '仅原负责 agent 的原会话过长/不可用时显式新开会话：传 true 且不要传 session；dsh 还必须带 cwd；message 附交接总结/目录/已有文档。默认 false（优先续接原会话/由工具自动沿用）' }, taskId: { type: 'string' }, existingTaskId: { type: 'string', description: '续接/恢复已有看板任务时传该任务 id：不新建派活卡片，把 mesh 任务关联回原任务并保持 doing，结果自动跟踪' } }, required: ['action'], additionalProperties: false },
+      description: "派活/续接给其他 agent（agent-mesh）：action=send（agent=opencode/hermes/dsh/antigravity/antigravity-desktop/d70/opencode；带 session 续接原会话，明确要新开会话才传 newSession:true；d70 跨机）；另有 sessions/status/agents/tasks。续接优先：同一任务先回原负责 agent 原会话；带 existingTaskId 时工具会自动沿用任务记录的原会话（dispatchSession/sessionId/sessionIds/sessionKeys），传错 session 或改派其他 agent 会被拒绝；dsh 不带 session 默认拒绝——先 action=sessions agent=dsh 查原维护/负责会话，再带 session；确需新开会话（仅原会话过长/不可用）必须显式 newSession:true 并带 cwd、message 附总结/目录/已有文档。reply 会明确写明“续接原会话 X”还是“⚠ 新建会话（不是续接）”；显式新开会话的 id 由跟踪自动回写任务（DSH headless 按时间+cwd+首条消息 hash 认领日志）。send 必须带 taskTitle（≤30字说人话）和 taskSummary（一两句白话），message 只给执行 agent 技术说明，别把原文铺到看板；完整目标/规则见 dazongguan_help topic=dispatch。未启用 mesh 会自动加载；网关不可用不算派活成功。",
+      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['send', 'status', 'agents', 'tasks', 'sessions'] }, agent: { type: 'string', description: '目标 agent：opencode / hermes / dsh / antigravity / antigravity-desktop / d70/opencode' }, message: { type: 'string', description: '任务说明（含目录/文件/目标/验收）' }, taskTitle: { type: 'string', description: '要显示在任务页的标题（必须说人话：≤30字，写清做什么，不堆技术指令/代码/编号）' }, taskSummary: { type: 'string', description: '要显示在任务页的备注（一两句大白话：做什么/当前到哪一步/要不要老板做什么）' }, session: { type: 'string' }, cwd: { type: 'string' }, wait: { type: 'boolean', description: 'true = 等这一轮跑完再返回结果（长任务别用）' }, newSession: { type: 'boolean', description: '仅原负责 agent 的原会话过长/不可用时显式新开会话：传 true 且不要传 session；dsh 还必须带 cwd；message 附交接总结/目录/已有文档。默认 false（优先续接原会话/由工具自动沿用）；新开会话的 id 会由任务跟踪自动回写' }, taskId: { type: 'string' }, existingTaskId: { type: 'string', description: '续接/恢复已有看板任务时传该任务 id：不新建派活卡片，把 mesh 任务关联回原任务并保持 doing，结果自动跟踪' } }, required: ['action'], additionalProperties: false },
       output: textOut, timeoutMs: 60000, isConcurrencySafe: () => false,
       async execute(args = {}) {
         try {
@@ -652,18 +653,21 @@ export function apply(ctx, config = {}) {
           if (resolvedSession) body.session = resolvedSession
           // 自动续接已有原会话时不传 cwd（避免拿新工作目录干扰按会话路由）；显式会话/新会话保留调用方 cwd
           if (args.cwd && !route.autoSession) body.cwd = args.cwd
+          const dispatchAt = Date.now()
+          const dispatchHash = dispatchMessageHash(dispatchMessage)
+          const pendingSessionBind = !resolvedSession && !!route.isNewSession
           const d = await meshFetch('/send', { method: 'POST', body })
           store.appendAudit({ type: 'dispatch', agent: args.agent, taskId: d.taskId, by: 'dazongguan', session: resolvedSession, autoSession: !!route.autoSession, newSession: !!route.isNewSession, existingTaskId: existingTask ? existingTask.id : '' })
           let taskNote = ''
           try {
             const now = Date.now()
             if (existingTask) {
-              const link = buildDispatchLink(existingTask, { agent: args.agent, meshTaskId: d.taskId, session: resolvedSession, nextStep: '', now, autoSession: !!route.autoSession, explicitNewSession: !!route.explicitNewSession })
+              const link = buildDispatchLink(existingTask, { agent: args.agent, meshTaskId: d.taskId, session: resolvedSession, nextStep: '', now, autoSession: !!route.autoSession, explicitNewSession: !!route.explicitNewSession, cwd: args.cwd || '', messageHash: dispatchHash, startedAt: dispatchAt, pendingSessionBind })
               store.upsertTask({ ...existingTask, ...link })
               store.appendAudit({ type: 'dispatch_resumed', taskId: existingTask.id, agent: args.agent, meshTaskId: d.taskId, session: resolvedSession ? 'yes' : 'no', sessionId: resolvedSession, autoSession: !!route.autoSession, newSession: !!route.isNewSession })
               const routeText = resolvedSession
                 ? (route.autoSession ? `已自动续接任务记录的原会话 ${resolvedSession}。` : `已续接会话 ${resolvedSession}。`)
-                : `⚠ 未指定 session，已在 ${args.agent} 新建会话（不是续接原会话）；若本应回原会话，请用 action=sessions 查找后带 session 重新派发。`
+                : `⚠ 未指定 session，已在 ${args.agent} 新建会话（不是续接原会话；新会话 id 会自动回写到任务）；若本应回原会话，请用 action=sessions 查找后带 session 重新派发。`
               taskNote = `已关联回原任务 ${existingTask.id}，不另建卡。${routeText}${route.explicitNewSession && route.warning ? ' ' + route.warning : ''}`
             } else {
               const copy = dispatchBoardCopy({ agent: args.agent, message: args.message, taskTitle: args.taskTitle, taskSummary: args.taskSummary })
@@ -679,12 +683,19 @@ export function apply(ctx, config = {}) {
                 session: resolvedSession,
                 continued: !!resolvedSession,
                 meshStatus: 'queued',
+                dispatchCwd: String(args.cwd || ''),
+                dispatchMessageHash: dispatchHash,
+                dispatchStartedAt: dispatchAt,
+                pendingSessionBind,
+                explicitNewSession: !!route.explicitNewSession,
+                previousDispatchSession: '',
+                sessionBoundAt: resolvedSession ? dispatchAt : 0,
                 createdAt: now,
                 updatedAt: now,
               })
               const routeText = resolvedSession
                 ? `已续接会话 ${resolvedSession}。`
-                : `⚠ 未指定 session，已新建 ${args.agent} 会话（不是续接）。`
+                : `⚠ 未指定 session，已新建 ${args.agent} 会话（不是续接；新会话 id 会自动回写到任务）。`
               taskNote = `已加入任务看板。${routeText}`
             }
           } catch (e) { store.appendAudit({ type: 'dispatch_task_error', error: String(e?.message || e).slice(0, 120) }) }
