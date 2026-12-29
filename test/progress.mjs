@@ -23,7 +23,7 @@ await ok('status mapping never auto-completes: done maps to review', () => {
   assert.equal(mapItemStatusToTaskStatus(''), 'doing')
 })
 
-await ok('progress merge updates existing item and creates a new item for a new group', () => {
+await ok('progress merge updates existing item and creates an item only for a task explicitly linked to a new session', () => {
   const s1 = sess('s1', T0 + 3600000)
   const s2 = sess('s2', T0 + 7200000, { cwd: 'D:/newproj', title: '新项目' })
   const ledger = {
@@ -35,8 +35,14 @@ await ok('progress merge updates existing item and creates a new item for a new 
     'opencode:s1': { fp: fp(s1), state: 'done', doing: '新进展：已完成验收前准备', result: '准备完毕', nextStep: '等老板验收', updatedAt: s1.updatedAt },
     'opencode:s2': { fp: fp(s2), state: 'continue', doing: '新项目开工', result: '', nextStep: '先写计划', updatedAt: s2.updatedAt },
   }
-  const r = mergeProgressItems(ledger, [s1, s2], cache, T0 + 7200000)
+  const tasks = [
+    { id: 'task-insight-abc', insightId: 'wi:abc', title: '旧项', status: 'doing' },
+    { id: 'task-new', title: '新项目开工', status: 'doing', sessionId: 's2' },
+  ]
+  const r = mergeProgressItems(ledger, [s1, s2], cache, T0 + 7200000, { tasks })
   const old = r.ledger.items.find((x) => x.id === 'wi:abc')
+  assert.deepEqual(old.sessionKeys, ['opencode:s1'])
+  assert.equal(r.ledger.sessionOwner['opencode:s1'], 'wi:abc')
   assert.equal(old.status, 'done', 'single session done → item done')
   assert.equal(old.archiveReady, true)
   assert.equal(old.recentAt, s1.updatedAt)
@@ -44,6 +50,8 @@ await ok('progress merge updates existing item and creates a new item for a new 
   assert.equal(old.nextSteps[0], '等老板验收')
   const nu = r.ledger.items.find((x) => x.id !== 'wi:abc')
   assert.equal(nu.title, '新项目开工')
+  assert.deepEqual(nu.sessionKeys, ['opencode:s2'])
+  assert.equal(r.unlinked.length, 0)
   assert.equal(nu.status, 'continue')
   assert.deepEqual(nu.groups, ['opencode::D:/newproj'])
   assert.equal(nu.sessionCount, 1)
@@ -57,7 +65,7 @@ await ok('progress merge aggregates multi-session item: any continue keeps it do
   const s1 = sess('s1', T0 + 1000)
   const s2 = sess('s2', T0 + 2000)
   const ledger = {
-    items: [{ id: 'wi:m', title: '多项', groups: ['opencode::D:/proj'], status: 'continue', recentAt: T0 }],
+    items: [{ id: 'wi:m', title: '多项', groups: ['opencode::D:/proj'], status: 'continue', recentAt: T0, sessionKeys: [s1.key, s2.key] }],
     sessionMeta: { 'opencode:s1': { key: s1.key, agent: 'opencode', id: 's1', cwd: 'D:/proj', updatedAt: T0 }, 'opencode:s2': { key: s2.key, agent: 'opencode', id: 's2', cwd: 'D:/proj', updatedAt: s2.updatedAt } },
     sessions: {},
   }
@@ -147,6 +155,7 @@ function withProgressLedger(store, extra = {}) {
   store.saveState({ ...store.loadState(), progressSync: { lastScanAt: T0 } })
 }
 
+function linkTasksFor(store, sessions){ const tasks=store.loadTasks(); for(const s of sessions){ tasks.push({ id: 'task-s-'+s.id, title: '任务'+s.id, status: 'doing', nextStep: '旧', autoProgress: { status: 'doing', nextStep: '旧', at: T0 }, sessionId: s.id, sessionKeys: [s.key], source: 'agent', updatedAt: T0 }) } store.saveTasks(tasks) }
 await ok('runProgressSync: no change → zero LLM, advances scan cursor, keeps habits/results untouched', async () => {
   const { dir, store } = tmpStore()
   try {
@@ -221,19 +230,20 @@ await ok('runProgressSync caps one round at 8 changed sessions and carries the r
     withProgressLedger(store)
     const sessions = []
     for (let i = 0; i < 10; i++) sessions.push(sess('b' + i, T0 + 1000 * (i + 1), { cwd: 'D:/p' + i, title: '项目' + i }))
+    linkTasksFor(store, sessions)
     let rounds = []
     const summarize = async ({ sessions: batch, cache }) => { rounds.push(batch.length); for (const s of batch) cache[s.key] = { fp: fp(s), state: 'continue', doing: '进展' + s.id, nextStep: '继续' + s.id, result: '', updatedAt: s.updatedAt }; return batch.length }
     const r1 = await runProgressSync({ store, llm: { complete: async () => ({ text: 'x' }) }, now: T0 + 100000, collect: async () => ({ sessions }), summarize, audit: () => {} })
     assert.equal(rounds[0], 8)
     assert.equal(r1.changed, 10); assert.equal(r1.summarized, 8); assert.equal(r1.remaining, 2)
     assert.equal(store.loadState().progressSync.lastScanAt, T0 - 3000, 'cursor stays (3s overlap) until all changed sessions processed')
-    assert.equal(store.loadTasks().length, 8)
+    assert.equal(store.loadTasks().filter((t) => t.progressNote).length, 8)
     const state = store.loadState(); state.progressSync.lastLLMAt = 0; store.saveState(state)
     const r2 = await runProgressSync({ store, llm: { complete: async () => ({ text: 'x' }) }, now: T0 + 200000, collect: async () => ({ sessions }), summarize, audit: () => {} })
     assert.deepEqual(rounds, [8, 2])
     assert.equal(r2.changed, 2); assert.equal(r2.summarized, 2); assert.equal(r2.remaining, 0)
     assert.equal(store.loadState().progressSync.lastScanAt, T0 + 200000)
-    assert.equal(store.loadTasks().length, 10)
+    assert.equal(store.loadTasks().filter((t) => t.progressNote).length, 10)
   } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 })
 
@@ -241,7 +251,7 @@ await ok('progress merge ignores a stale (>24h) continue session once the newest
   const oldS = sess('old', T0 - 48 * 3600000)
   const newS = sess('new', T0)
   const ledger = {
-    items: [{ id: 'wi:x', title: '多会话任务', groups: ['opencode::D:/proj'], status: 'continue', recentAt: oldS.updatedAt }],
+    items: [{ id: 'wi:x', title: '多会话任务', groups: ['opencode::D:/proj'], status: 'continue', recentAt: oldS.updatedAt, sessionKeys: [oldS.key, newS.key] }],
     sessionMeta: {
       'opencode:old': { key: oldS.key, agent: 'opencode', id: 'old', cwd: 'D:/proj', updatedAt: oldS.updatedAt },
       'opencode:new': { key: newS.key, agent: 'opencode', id: 'new', cwd: 'D:/proj', updatedAt: newS.updatedAt },
@@ -257,7 +267,7 @@ await ok('progress merge ignores a stale (>24h) continue session once the newest
   assert.equal(r.ledger.items[0].recentAt, newS.updatedAt)
   // 两个会话都活跃（24h 内）时，任一 continue 仍让任务保持 continue
   const recentOld = sess('old2', T0 - 2 * 3600000)
-  const ledger2 = { items: [{ id: 'wi:y', title: '活跃多会话', groups: ['opencode::D:/proj'], status: 'continue' }], sessionMeta: { 'opencode:old2': { key: recentOld.key, agent: 'opencode', id: 'old2', cwd: 'D:/proj', updatedAt: recentOld.updatedAt }, 'opencode:new': { key: newS.key, agent: 'opencode', id: 'new', cwd: 'D:/proj', updatedAt: newS.updatedAt } }, sessions: {} }
+  const ledger2 = { items: [{ id: 'wi:y', title: '活跃多会话', groups: ['opencode::D:/proj'], status: 'continue', sessionKeys: [recentOld.key, newS.key] }], sessionMeta: { 'opencode:old2': { key: recentOld.key, agent: 'opencode', id: 'old2', cwd: 'D:/proj', updatedAt: recentOld.updatedAt }, 'opencode:new': { key: newS.key, agent: 'opencode', id: 'new', cwd: 'D:/proj', updatedAt: newS.updatedAt } }, sessions: {} }
   const cache2 = { ...cache, [recentOld.key]: { fp: fp(recentOld), state: 'continue', doing: '另一个活跃会话', nextStep: '', result: '', updatedAt: recentOld.updatedAt } }
   assert.equal(mergeProgressItems(ledger2, [newS], cache2, T0 + 1000).ledger.items[0].status, 'continue')
 })
@@ -268,6 +278,7 @@ await ok('fair batching: deferred older changes are prioritized next round even 
     withProgressLedger(store)
     const sessions = []
     for (let i = 0; i < 10; i++) sessions.push(sess('f' + i, T0 + 1000 * (i + 1), { cwd: 'D:/p' + i, title: '项目' + i }))
+    linkTasksFor(store, sessions)
     const rounds = []
     let summaryCalls = 0
     const summarize = async ({ sessions: batch, cache }) => {
@@ -283,6 +294,7 @@ await ok('fair batching: deferred older changes are prioritized next round even 
     // 第二轮前又来了一个更新的会话（f10）与一次更新的活动：上一轮 deferred 的两个旧会话必须优先于新会话处理
     const extra = sess('f10', T0 + 50000, { cwd: 'D:/p10', title: '项目10' })
     sessions.push(extra)
+    linkTasksFor(store, [extra])
     const state = store.loadState(); state.progressSync.lastLLMAt = 0; store.saveState(state)
     const r2 = await runProgressSync({ store, llm: { complete: async () => ({ text: 'x' }) }, now: T0 + 600000, collect: async () => ({ sessions }), summarize, audit: () => {} })
     assert.equal(summaryCalls, 2)
@@ -291,6 +303,40 @@ await ok('fair batching: deferred older changes are prioritized next round even 
     assert.equal(r2.remaining, 0)
     assert.equal(Object.keys(store.loadState().progressSync.deferred || {}).length, 0)
   } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
+
+await ok('REGRESSION 2026-12-29: new session in a workspace of an old DONE task is NOT merged into it; it is reported unlinked until a task links it', () => {
+  const T = new Date(2026, 11, 29, 16, 40, 0).getTime()
+  const oldS = { key: 'dsh:session-old', agent: 'dsh', id: 'session-old', title: '多助手协作平台升级', cwd: 'D:/DSH Workspace', updatedAt: T - 86400000, createdAt: T - 2 * 86400000, userCount: 2, assistantCount: 2, eventCount: 10, outcome: 'done', lastAssistant: 'old' }
+  const newS = { key: 'dsh:session-new', agent: 'dsh', id: 'session-new', title: '简历内容更新与投递准备', cwd: 'D:/DSH Workspace', updatedAt: T, createdAt: T - 3600000, userCount: 9, assistantCount: 12, eventCount: 110, outcome: 'continue', lastAssistant: '六份简历已改好' }
+  const oldCache = { fp: fp(oldS), state: 'done', doing: '平台已升级完', nextStep: '', result: '完成', updatedAt: oldS.updatedAt }
+  const newCache = { [newS.key]: { fp: fp(newS), state: 'continue', doing: '按七项确认改简历', result: '', nextStep: '投递', updatedAt: newS.updatedAt } }
+  const tasks = [{ id: 'task-insight-old', insightId: 'wi:old', title: '多助手协作平台升级', status: 'done', archived: false }]
+  const ledger = {
+    items: [{ id: 'wi:old', title: '多助手协作平台升级', groups: ['dsh::D:/DSH Workspace'], status: 'done', sessionCount: 13, agents: ['dsh'], samples: ['平台已升级完'], nextSteps: [], recentAt: oldS.updatedAt }],
+    sessionMeta: { [oldS.key]: { key: oldS.key, agent: 'dsh', id: oldS.id, title: oldS.title, cwd: oldS.cwd, updatedAt: oldS.updatedAt } },
+    sessions: { [oldS.key]: oldCache },
+  }
+  const r = mergeProgressItems(ledger, [newS], { ...oldCache, ...newCache }, T + 1000, { tasks })
+  assert.equal(r.ledger.items.length, 1, 'must not create or merge into an old item just because cwd matches')
+  const old = r.ledger.items[0]
+  assert.equal(old.status, 'done'); assert.equal(old.sessionCount, 13); assert.deepEqual(old.samples, ['平台已升级完'])
+  assert.deepEqual(old.sessionKeys, [], 'old done item is not polluted by the new session')
+  assert.equal(r.unlinked.length, 1); assert.equal(r.unlinked[0].id, newS.id)
+  const noTask = applyProgressToTasks(tasks, r.ledger.items, { touchedIds: r.touchedIds, now: T + 1000 })
+  assert.equal(noTask.changed, 0); assert.equal(noTask.created, 0); assert.equal(noTask.tasks.length, 1)
+  // 大总管核实后立卡并带 sessionId → 进度同步才能绑定并更新这张卡（不重复建卡）
+  const linkedTasks = [...tasks, { id: 'task-resume', title: '简历内容更新与投递准备', status: 'doing', nextStep: '按确认改简历', autoProgress: { status: 'doing', nextStep: '按确认改简历', at: T }, sessionId: newS.id, source: 'agent' }]
+  const r2 = mergeProgressItems({ ...r.ledger, sessions: { ...r.ledger.sessions, ...oldCache } }, [newS], newCache, T + 20000, { tasks: linkedTasks })
+  assert.equal(r2.ledger.items.length, 2); assert.equal(r2.unlinked.length, 0)
+  const ni = r2.ledger.items.find((x) => x.id !== 'wi:old')
+  assert.equal(ni.title, '简历内容更新与投递准备'); assert.deepEqual(ni.sessionKeys, [newS.key])
+  const ap = applyProgressToTasks(linkedTasks, r2.ledger.items, { touchedIds: r2.touchedIds, now: T + 20000 })
+  const card = ap.tasks.find((t) => t.id === 'task-resume')
+  assert.equal(card.status, 'doing'); assert.equal(card.progressNote, '按七项确认改简历'); assert.deepEqual(card.sessionKeys, [newS.key])
+  assert.equal(ap.created, 0, 'linked card is updated, not duplicated')
+  assert.equal(ap.tasks.find((t) => t.id === 'task-insight-old').status, 'done')
 })
 
 console.log(`\n${passed} progress checks passed`)

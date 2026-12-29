@@ -141,7 +141,7 @@ await ok('legacy E5/E6/E7/E9 triggers migrate to E2 + merged E6 patrol without l
     assert.deepEqual(list.map((x) => x.id), ['E2', 'E6'])
     assert.equal(list[1].name, '任务与会话巡检')
     assert.equal(list[1].params.watch, 'all')
-    assert.deepEqual(list[1].params.checks, { pending: true, jobs: false, board: true, progress: true })
+    assert.deepEqual(list[1].params.checks, { discovery: true, pending: true, jobs: false, board: true, progress: true })
     assert.equal(st.loadSettings().maintenance.enabled, true, 'new maintenance setting defaults on when legacy settings file has no maintenance key')
   } finally { fs.rmSync(d, { recursive: true, force: true }) }
 })
@@ -417,6 +417,8 @@ await ok('insight job stuck in error auto-resumes remaining work after backoff; 
 
 await ok('E6 merged patrol includes daytime progress sync sub-check; no change → zero LLM; existing triggers gain progress by default', async () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-e6-progress-'))
+  const prevHome = process.env.DSH_HOME, prevO = process.env.DZG_OPENCODE_DB, prevH = process.env.DZG_HERMES_DB
+  process.env.DSH_HOME = path.join(d, 'isolated-dsh'); process.env.DZG_OPENCODE_DB = path.join(d, 'no-opencode.db'); process.env.DZG_HERMES_DB = path.join(d, 'no-hermes.db')
   try {
     const st = createStore(d)
     let llmCalls = 0
@@ -438,7 +440,7 @@ await ok('E6 merged patrol includes daytime progress sync sub-check; no change �
     // 旧 E6 只有 pending/jobs/board：加载后应自动补 progress=true
     st.saveTriggers([{ id: 'E6', name: '任务与会话巡检', kind: 'task', schedule: { type: 'interval', minutes: 5 }, params: { watch: 'all', checks: { pending: false, jobs: false, board: false } }, action: 'A1', level: 'L1', enabled: true, builtin: true, cooldownMinutes: 5 }])
     const tl = st.loadTriggers()
-    assert.deepEqual(tl[0].params.checks, { pending: false, jobs: false, board: false, progress: true })
+    assert.deepEqual(tl[0].params.checks, { discovery: true, pending: false, jobs: false, board: false, progress: true })
     // 只开 progress 子项；真实读取本地会话但游标=now，无新会话 → 零 LLM
     const now0 = Date.now()
     st.saveState({ ...st.loadState(), progressSync: { lastScanAt: now0 + 60000 }, nightlyReconcile: { date: localToday(), status: 'done' } })
@@ -449,7 +451,12 @@ await ok('E6 merged patrol includes daytime progress sync sub-check; no change �
     assert.ok(done, 'E6 trigger ran')
     assert.match(done.summary, /进展同步/)
     assert.equal(llmCalls, 0, 'unchanged progress sync must not call LLM')
-  } finally { fs.rmSync(d, { recursive: true, force: true }) }
+  } finally {
+    if (prevHome === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = prevHome
+    if (prevO === undefined) delete process.env.DZG_OPENCODE_DB; else process.env.DZG_OPENCODE_DB = prevO
+    if (prevH === undefined) delete process.env.DZG_HERMES_DB; else process.env.DZG_HERMES_DB = prevH
+    fs.rmSync(d, { recursive: true, force: true })
+  }
 })
 
 await ok('manual maintenance failure outside catch-up window does not promise retry, does not consume auto attempts; legacy partial retries inside window', async () => {

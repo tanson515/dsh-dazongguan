@@ -1,0 +1,95 @@
+# 漏读新会话 / 看板不更新 / 重复跟踪 — 根因分析与修复说明（2026-12-29）
+
+对应问题报告：[2026-12-29-session-discovery-gap.md](2026-12-29-session-discovery-gap.md)。本轮为**未发版修复**（版本号仍为 0.3.0，不发布 npm/GitHub/市场，不重启生产 DSH）。内部设计与执行记录见 `D:\DSH Workspace\dsh-dazongguan-internal\会话发现与跨系统对账-设计与执行-20261229.md`。
+
+## 一、根因（带代码位置与真实证据）
+
+### 1. 根因一：进展同步按「agent + 工作目录」归并，新会话被塞进已完成的旧任务 → 摘要成功也不建卡、不更新
+
+- 代码：`lib/progress.js` 的 `mergeProgressItems` 用 `items.find(x => (x.groups || []).includes(groupKeyOf(s)))` 找归属；`groupKeyOf`（`lib/insight.js`）只由 `agent` 和 `cwd` 组成。同一工作区的所有 DSH 会话共用一个 group。`applyProgressToTasks` 遇到 `existing.archived || existing.status === 'paused' || existing.status === 'done'` 直接 `continue`，不新建卡。
+- 真实台账证据（`C:/Users/tanso/.dsh/dazongguan/ledger.json`）：
+  - `wi:b503d631a3`（多助手协作平台升级/抢救）对应 `task-insight-b503d631a3` 已 `done`，其 `groups` 含 `dsh::C:/Users/tanso/Documents/deepseek-harness/default-workspace`。简历会话 `session-33b65ffa-c330-458d-89a3-0dfeb65f30a5` 同属该工作区 → 被并入 b503；`ledger.sessions['dsh:session-33b65ffa…']` 有 `doing/result` 摘要且 `sessionMeta.updatedAt` 为 17:46，说明**白天摘要实际执行过**，但任务已 done 被跳过。
+  - `wi:b080ed3978`（大总管助手重装…）对应任务已 `done`，`groups` 含 `dsh::D:/DSH Workspace`、`sessionCount:13`。PPT、go2、JEPA、Skydive、价格等 DSH 新会话都归进该组，被旧 done 任务吞掉。
+  - 审计 `progress_synced`：16:14–16:57 多次 `tasksChanged:0`（如 16:35、16:46、16:57）；当天三张补卡 `task-1798537049917-2995`（简历）、`task-1798537239783-2235`（PPT）、`task-1798537239806-750`（go2）的 `source` 都是 `agent`、创建时间 17:37–17:40，是老板追问后手工补录；唯一 `insight` 自动建卡是 17:54 误派临时会话产生的 `task-insight-387a638f36`。
+- 复现：夹具 ledger 含 `status=done`、`groups:['dsh::D:/DSH Workspace']` 的旧工作项；同一工作区新会话进入进度的摘要/归并/应用。修复前：旧 item 被更新、`tasksChanged=0`、无新卡；修复后见 `test/progress.mjs` 第 13 项（新会话不并入旧项、未关联、带 sessionId 立卡后持续更新且不重复建卡）。
+
+### 2. 根因二：缺少独立的「今日新会话/变更会话」发现层与固定输入，发现只看板不汇报，也没有审计
+
+- `runProgressSync` 的职责只是增量改看板：审计 `progress_synced` 只有 `scanned/changed/summarized/tasksChanged/created/remaining`，**没有会话 id/标题/工作区/未立卡原因/盲区**；没有逐会话发现基线。
+- E2 心跳（`lib/engine.js` 的 schedule 分支）只注入任务看板快照/关注查看队列/暂停复查/运行工作单/停滞提醒，**没有任何今日会话清单**；提示让模型自行决定看什么，模型靠临时脚本读文件。17:18 巡检时大总管确实看到过 33b65ffa 的 mtime，但没有读正文；17:18–17:33 回复“其他任务都读过了”“没有发现需要新立卡的新任务”。不能只归因“模型粗心”：程序没有把强制输入、证据和审计责任交给它。
+- 今天审计 673 条中没有任何 `session_discovery` 类记录，无法审计扫了哪些工作区、漏了哪些、为什么没立卡。
+
+### 3. 根因三：mtime 被当真实更新时间、改名/续写没有变成可核实的“变化”
+
+- `readDshSessions`（`lib/insight.js`）原来 `updatedAt: st.mtimeMs`；`sessionFingerprint` 含 `updatedAt/userCount/lastAssistant.length/title`。`parseDshSessionLog` 能取最后 `session/title`，但不产出真实事件时间、消息计数、结束状态。
+- 真实：`session-7d376310…` 最后事件为 12-25 23:52，但 mtime 12-29 04:01 被触碰 → `sessionMeta.updatedAt=1798488074156`（04:01），被当作新变化；简历日志 17:20 有第二次 `session/title`（旧标题「你去笔记本的dsh把我的简历怎」→《简历内容更新与投递准备》），17:36 有新消息/文件，但只看任务看板或旧标题的轮次不会重读。注意：`readDshSessions` **本来就遍历全部工作区**，不是“只扫默认工作区”的问题；问题是真实活动口径、归属层和发现层。
+
+### 4. 根因四：关注项与 DSH 日程互不可见
+
+- `lib/proactive.js`/`lib/watch.js`/`lib/engine.js` 只读写 `watches.json`；`lib/sources.js` 的 `scanSchedules` 只把 `schedule.json` 用于过期/即将执行提醒；仓库中没有任何对账代码。
+- 真实：`watches.json` 的 JEPA `w:fb53412b7f`（daily 09:00）在 DSH 12:07 取消/删除跟进日程后仍保持 `enabled:true`，直到 17:40 才被人工暂停；价格 `w:c970ce3b74` daily 09:00 仍启用，而 `schedule.json` 中 `schedule-93cdf59a…` `rrule=RRULE:FREQ=DAILY`、`scheduledAt=2026-12-30T02:00:00Z`（每日 10:00）仍 active；Skydive `schedule-83896cd5…` 每日 09:00 active；硬件到货 `schedule-495ca3f8…` 12-27 单次已过期。两套时间/口径不同，09:21 大总管报告只有京东和失效源，没提 DSH 10:30 的拼多多回写。
+
+### 5. 根因五：自评没有真实执行结果输入
+
+- `trigger_done`/`insight_tasks_synced` 等审计只代表调度/投递跑了；owner 会话真实结果在 `turn/end`：实测 `session-a24b5162…` 共 122 个 `turn/end`，`completed` 86、`error` 36（失败率 35.3%）；错误样例 `{"type":"turn/end","time":1798305187310,"data":{"reason":{"kind":"error","error":{"message":"Connection error.: ... ECONNRESET","code":"TRANSPORT"}}}}`；12-27 01:13 起至 12-28 07:16 多次失败。E2 提示完全没有这些数字，模型只能凭调度器仍在触发作「三天多都正常」的自评（与 10:27 独立复盘不符）。
+
+### 6. 根因六：旧记录被当新结果周期性补报
+
+- `finalizeInsight` 的 `newResults` 只认 `fresh` 会话与 `resultsSeen` 差异，但没有「会话真实活动足够新」门槛，也没有清理过期 `pendingResults`。12-27 额度/积压导致旧会话在 12-28 21:25 才首次被摘要并积压 17 条 `pendingResults`；12-29 04:01 `insight_results_delivered count=5 tasks=[各助手“回一句 OK”的通道测试…]` 把 12-27 旧测试补报；当前 `pendingResults` 仍有 10 条旧结果会被后续继续投递。
+
+## 二、修复设计（已实施）
+
+1. **真实会话口径**（`lib/dsh-session-log.js`、`lib/insight.js`）
+   - `parseDshSessionLog`：新增 `meta.lastEventAt`（最后带 `time` 的事件）、`eventCount/userCount/assistantCount`、`lastTurnEndAt/lastTurnEndKind/outcome`（completed→done，error→failed，其它保留）；标题取最后一个 `session/title`。
+   - `readDshSessions`：`updatedAt = lastEventAt || mtime`；可选 `stats` 统计根目录/工作区/会话目录/归档跳过/无日志/解析失败/空会话/已读；`makeSession` 透传附加字段；`sessionFingerprint` 纳入消息/事件/结束状态，mtime-only 不再产生新指纹。
+2. **今日新会话/变更会话发现**（新增 `lib/session-discovery.js`）
+   - 全工作区 DSH + opencode + Hermes；owner/子会话排除；读不到/不存在的源（DSH 根目录、opencode/Hermes DB）与未接入的 Antigravity 全部写入 `blindSpots`，不静默无结果。
+   - 基线 `state.sessionDiscovery.sessions`；按真实 `updatedAt`/标题/消息计数/outcome 对比出 `new/renamed/newMessages/activity/completed`；首次历史会话只建基线；只保留今日索引；旧会话 mtime 变化 = 0 变化。
+   - `buildSessionDiscoveryBlock` 固定输出：扫描日期/源/工作区/读会话数/盲区、变化数分类、每个会话证据（title、agent、cwd、最后活动时间、用户/助手/事件数、状态、摘要）、已关联任务或 ⚠ 未关联、强制逐项处置与「未关联任务/不立卡原因」输出，明确禁止无证据说“没有新任务/都看过/一切正常”。
+   - E6 `checks.discovery`（默认 true，旧 triggers 自动补 discovery/progress）；`runSessionDiscoveryNow` 入箱稳定 dedupeKey 的 `noJudge` 候选（新建/改名/新完成）并随现有 E6 批量投递；成功入箱后才标记已通知并保存 `state.sessionDiscovery`；每轮审计 `session_discovery`（来源/工作区/读取数/今日变化分类/unlinked/blindSpots/candidates/added/delivered）。新消息/活动只进今日清单不逐条打扰。
+   - E2 心跳只读 preview 并固定注入块（不提交基线）；E6 提交。
+3. **进展归属修正**（`lib/progress.js`、`lib/insight.js`、`index.js`）
+   - `mergeProgressItems`：`sessionOwner`/item `sessionKeys` → 显式任务 `sessionId/sessionIds/sessionKeys` → 旧补卡标题归一化匹配（去括号/标点、≥6 字包含）→ 仅对应任务仍活跃且无 `sessionKeys` 的旧项一次性绑定；不再按 cwd 无条件归并。未匹配会话只更新 cache/meta 并记 `unlinked`，由发现层通知大总管决定立卡/并入/不立卡，不污染旧任务。
+   - `applyProgressToTasks` 按 insightId 或会话绑定找任务，写回 `sessionKeys/sessionIds/sessionId`；不自动 done、不改 paused/done/review/人工状态。
+   - `latestItemActivity` 优先 item 绑定的 `sessionKeys`；`dazongguan_task add/update` 支持 `sessionId/sessionIds` 并显示；帮助同步更新。
+4. **关注 ↔ DSH 日程对账**（新增 `lib/watch-schedule.js`、`lib/watch.js`、`lib/engine.js`、`index.js`）
+   - 只读 `<DSH_HOME>/storages/schedule.json`，按 `scheduledAt`+重复规则定 active；主题匹配排除机器配置泛词/“进展、日报、简报”等泛词，标题特征词（如“围棋”）单命中即可。
+   - 两边 active 同主题 → `duplicates` 仅提示与建议（保留 DSH 日程权威口径、可 `dazongguan_watch update id=… enabled=false`），**不擅自取消**；价格关注等老板决定。
+   - 曾关联的 DSH 日程消失/过期而 watch 仍启用 → E6 apply 自动 `enabled=false` + `scheduleSync` + 审计 `watch_auto_disabled_schedule_gone`（E2/E6/list 明示）。反向（watch 已停、匹配日程仍 active）→ `reverse` 提示，不写 DSH 日程。`schedule.json` 缺失/读取失败 → 报盲区不改 watch。
+   - E6 每轮 apply；E2 只读报告并固定注入块；`dazongguan_watch list` 追加短提示。
+5. **真实执行健康**（新增 `lib/exec-health.js`、`lib/engine.js`）
+   - 读 owner 会话日志 `turn/end` 统计 72h/今日成功/失败/其它、失败率、错误原因分布、最近失败；结合审计 `trigger_start` 与维护/盘点/投递/进展同步失败类型；日志缺失/读失败报盲区。
+   - `buildExecHealthBlock` 固定注入 E2；明确「调度次数≠执行成功」「提到是否正常必须引用真实成功/失败轮次与失败原因，禁止只凭调度次数说一直正常」；E2 审计 `exec_health`。
+6. **旧结果 24h 防重报**（`lib/insight.js`、`lib/engine.js`）
+   - `RESULT_FRESH_MS=24h`、`isFreshActivity`、`filterStaleNewResults`、`resultUpdatedAtOf`；`finalizeInsight` 只对真实 `updatedAt` ≥ now-24h 的会话生成新结果并带 `updatedAt`；过期 `pendingPrev` 不进入 pending。
+   - `deliverInsightSummary` 投递前过滤 `newResults` 中真实会话活动超过 24h（或缓存可判定过期）的条目，保存时从 `pendingResults` 移除并审计 `insight_results_stale_dropped`；已投递 key 不回流。
+7. **测试与隔离**
+   - 新增 `test/discovery.mjs` 15 项：全隔离 DSH_HOME + 临时 store；覆盖跨工作区发现/证据/盲区、mtime-only 零变化、改名不误算新消息、新消息不打扰、新完成候选、sessionId/标题关联、关注↔日程匹配与 apply/只读/缺失、执行健康、旧结果两轮不重报、E6 发现审计+投递+基线+第二轮不重复、E2 三类固定输入。
+   - `test/progress.mjs` 13 项（更新归属规则断言 + 新增 2026-12-29 回归：旧 done 任务不吞同目录新会话、显式 sessionId 卡被更新不重复建卡）。
+   - 更新 `test/smoke.mjs`、`test/maintenance.mjs`、`test/session-rollover.mjs` 的字段/默认值断言；`package.json` test 加入 discovery。
+   - 保留此前凌晨 03:00–03:59 盘点窗口隔离（maintenance/alerts nightlyReconcile done）与 `test/cards.mjs` 5 项。
+
+## 三、改动文件
+
+- 修改：`index.js`、`lib/dsh-session-log.js`、`lib/engine.js`、`lib/insight.js`、`lib/progress.js`、`lib/store.js`、`lib/tool-help.js`、`lib/watch.js`、`package.json`、`test/maintenance.mjs`、`test/progress.mjs`、`test/session-rollover.mjs`、`test/smoke.mjs`、`README.md`、`README.en.md`、`CHANGELOG.md`、`docs/DETAIL.md`
+- 新增：`lib/session-discovery.js`、`lib/watch-schedule.js`、`lib/exec-health.js`、`test/discovery.mjs`、`docs/issues/2026-12-29-session-discovery-gap-fix.md`
+- 未改版本号、未发版。
+
+## 四、验证（修复前后对比）
+
+- **修复前复现（真实只读证据）**：16:14–16:57 `progress_synced tasksChanged:0`；简历摘要已在 ledger 但无新卡；审计无 `session_discovery`；价格 watch 与 DSH 日程同时启用无提示；JEPA watch 在 DSH 日程删除后仍启用（至 17:40 人工关）；04:01 新结果又投 5 条 12-27 旧通道测试。
+- **修复后夹具回归**：
+  - 同样旧 done 工作项 + 同工作区新会话 → `mergeProgressItems` 旧 item 保持 done/sessionCount/samples 不变、不新增 item；`unlinked` 准确列出；不给未关联会话自动建噪音卡；带 `sessionId` 的任务被绑定并更新 `progressNote`，`created=0` 不重复建卡。
+  - 两个工作区新会话均被发现并带证据（简历标题/旧→新、用户/助手/事件计数、工作区、最近摘要）；旧会话 mtime 被触碰 = 0 变化；改名只记 renamed 不计新消息；新消息只进摘要；新完成生成候选；重复扫描不重复候选；读取不到 DSH 根/opencode/Hermes/Antigravity 全部列盲区。
+  - 价格关注只匹配价格日程（不误配 Skydive）；JEPA 不误配；价格两边 active 只提示重复、不自动关；曾关联日程缺失的 JEPA watch apply 自动暂停并审计一次；反向 watch 停/日程 active 明确提示；缺 schedule.json 不改 watch。
+  - 执行健康：15 轮 = 11 成功 + 4 失败（429 QUOTA），72h 窗口外旧失败不计；提示块带失败率/原因/最近失败/调度次数与禁止只看调度自评；缺日志明确盲区。
+  - 旧结果：旧通道测试条目在首轮投递被过滤并审计 `insight_results_stale_dropped`，只投新结果；第二轮不再出现；`pendingResults` 不再保留旧 key。
+  - E6 隔离 tick：审计出现 `session_discovery`（DSH 2 工作区/today/new/unlinked/blindSpots/added），发现候选事件带 `sess-disc:` dedupeKey 并投递，基线落 `state.sessionDiscovery`；第二轮 `added=0` 不重复投递；JEPA 同步暂停、价格只关联不关。E2 心跳提示同时含「执行健康 · 实测」「今日新会话 / 变更会话」「关注 ↔ DSH 日程对账」三块，含真实失败 4 轮、今日变化与未关联任务、价格重复提示与禁止无证据说没有新任务的规则。
+- **命令与结果**：`node test/discovery.mjs` → 15 checks passed；`node test/progress.mjs` → 13 checks passed；`npm test` → **21 套全部通过**（EXIT=0；日志 `D:\DSH Workspace\.tmp\npm-test-final.log`；其中 smoke 13、session-rollover 6、maintenance 16、progress 13、discovery 15）。另：`node --check` 全改动文件通过；README 双语表格检查通过（tableErrors=[]）、中英文 README「老板」计数 0、`git diff --check` 通过。
+
+## 五、需要老板决定 / 后续
+
+- 价格关注 `w:c970ce3b74`（大总管每日 09:00）与 DSH 日程《每日10点内存与SSD查价并更新曲线》（每日 10:00）同主题重复：现实现只提示与建议，不擅自取消。建议保留 DSH 日程作为权威口径，暂停大总管价格关注（`dazongguan_watch update id="w:c970ce3b74" enabled=false`）；是否暂停由老板决定。
+- JEPA：DSH 日程已在 12:07 删除，关注项已于 17:40 手动暂停；新逻辑对以后同类「曾关联日程消失/过期」会自动同步暂停并审计。
+- Skydive：目前只有 DSH 日程 active、无大总管 watch，不重复；无需动作。
+- 本轮不需要重启 DSH（热重载插件即可），未发布新版本。
