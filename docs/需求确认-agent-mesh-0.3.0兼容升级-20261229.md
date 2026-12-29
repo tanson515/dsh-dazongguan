@@ -76,3 +76,14 @@
 ## 变更记录
 
 - 2026-12-30 01:03：记录老板「过了npm」后的 npm 0.3.0 发布、包内容核验、本机 profile 安装 0.3.0 与 restart-required/4317 暂未监听状态，以及待老板重启后验收步骤。依据：npm 实测、agent-mesh 维护会话报告/本会话热重载与网关检查。
+
+## 重启后线上验收（2026-12-30 01:12–01:20）
+
+- 老板手动重启后实测：`GET http://127.0.0.1:4317/health` → `ok:true, version:"0.3.0", ipc:true, managedBy:"dsh-plugin"`，agents 含 hermes/opencode/dsh/antigravity/antigravity-desktop；profile installed 0.3.0。
+- `GET /agents/dsh/sessions?limit=5` → `supported:true`，原生返回 `session-7d376310… 大总管开发和维护 cwd D:\DSH Workspace running:true`、`session-6e5d4681… agent-mesh开发和运维` 等；**新特性线上生效**。
+- 线上首测发现：原生列表混入多条 `mnemon-run-v1-*`《Mnemon skill review》内部运行会话，且 `limit=50` 仍会被它们挤占、挤掉较早真实会话。大总管修复：`lib/dispatch-route.js` 新增 `isInternalDshSession/visibleDshSessions`（过滤 `mnemon-(run|review|review-owner|task)-v*`）；`index.js` 原生请求 `limit=50`→过滤→最多 12 条，不足时用本地「了解你」索引补足（原生字段优先），提交 `1b6497c` + `5e6a6bf`。
+- 最终 `dazongguan_dispatch action=sessions agent=dsh`（热重载后）实测返回 12 条干净会话：前 7 条原生优先（`大总管开发和维护` 带「运行中」、`agent-mesh开发和运维`、简历更新等），后补本地索引（PPT、大总管观察期复盘、宣传视频等），**无 mnemon-run-* 噪声、无已归档三条**。
+- `dazongguan_dispatch action=cancel taskId=t_my8vh61a_df8954`（已完成任务）在 0.3.0 网关实测 → `任务 t_my8vh61a_df8954 已是 done 状态，无需取消；未修改本地任务。` 证明 0.3.0 cancel 路由已生效、大总管正确解析 409 且不误报/不改任务。**成功取消运行中任务的真实路径**此前在隔离真实 0.3.0 gateway 已 PASS（PASS: fake 子进程被杀、状态 cancelled、幂等；日志 `D:/DSH Workspace/.tmp/verify-dazongguan-mesh030.mjs`）；线上未故意制造真实 headless 任务，以免多开用户会话。
+- 回归：`npm test` **23 套 EXIT=0**（最新日志 `D:/DSH Workspace/.tmp/npm-test-dazongguan-mesh030.log`，engine 56、dispatch-route 9、mesh 等）；`node .tmp/check-readme-bilingual.mjs` 通过；README 无禁用词。
+- npm 0.3.0 包由老板直接批准旧 staged，包内 README/CHANGELOG 仍为修正前 3 行措辞（代码/配置/locale 与仓库 069b5e2 一致）；GitHub main/tag/Release 为修正版。本机 DSH 仍 0.3.0-rc.5；DSH 0.4 实机未验证，待老板决定升级 DSH 后再验。
+- 最终提交：`1b6497c`、`5e6a6bf` + 本收尾文档提交，均已推送 origin/main；未重启 DSH（由老板手动重启）、未改真实用户任务/会话（验收时任务卡状态仅按升级结果更新）、未发版大总管。

@@ -261,6 +261,7 @@
 
 ## 变更记录
 
+- **2026-12-30 重启后线上验收（未发版）**：agent-mesh 0.3.0 在 4317 生效（ipc:true）；大总管 action=sessions agent=dsh 走原生列表，实测并修复 mnemon-run-* 内部会话污染（isInternalDshSession/visibleDshSessions 过滤 + 本地索引补足 12 条，提交 1b6497c/5e6a6bf）；action=cancel 对已完成任务 409 正确提示无需取消（成功路径隔离真实 0.3.0 网关 PASS）；23 套测试 EXIT=0。npm 0.3.0 包内 README/CHANGELOG 旧措辞属已批准的旧 staged；DSH 0.4 实机未验。
 - **2026-12-29 大总管支持 agent-mesh 0.3.0（未发版）**：上游 0.3.0（237c02f+069b5e2，GitHub v0.3.0；npm 待老板 2FA、本机 4317 仍 0.2.2）新增 DSH 原生会话列表与 headless 取消。大总管：action=sessions 优先原生/旧网关回退索引；新增 action=cancel（只支持 agent-mesh 本地 headless 子进程任务，成功同步看板 waiting、停止跟踪、审计 dispatch_cancelled；旧网关/不可取消给明确说明）；tracker 支持 cancelled；依赖 ^0.2.2 || ^0.3.0；docs/需求确认-agent-mesh-0.3.0兼容升级-20261229.md；测试 dispatch-route 9、engine 56，隔离真实 0.3.0 网关契约实测 PASS。
 - **2026-12-29 三条指示收尾（未发版）**：① agent-mesh 未升级/未改，仅说明上游 DSH listing/取消能力需另升级；② 显式 newSession 新会话 id 自动回写已提交 42e42de；③ 通过宿主 workspaceRegistry.archiveSession 归档 a99ac07f/5f962a65/83b3715f 三条历史临时会话（workspace.json archivedSessionIds=true，日志保留，审计 session_archived_manual×3）；action=sessions 用 readDshArchivedIds 过滤已归档并补 dispatch-route 断言。
 - **2026-12-29 派活新开会话 id 自动回写（未发版）**：新增 lib/dispatch-session-bind.js（消息 hash + DSH 会话日志时间/cwd/首条消息认领）；index.js send/resume buildDispatchLink 记录 cwd/hash/startedAt/pendingSessionBind；engine trackDispatchTasks 优先 mesh result.sessionId，DSH headless 日志认领后回写 dispatchSession/continued/sessionBoundAt、清 pending、审计 dispatch_session_bound；test/dispatch-route 8 项、engine 55 项；npm test 23 套全过。详见 docs/issues/2026-12-29-dispatch-misroute.md。
