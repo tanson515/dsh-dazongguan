@@ -19,7 +19,7 @@
 | 新会话发现与漏读防护 | 每 5 分钟跨 DSH 全部工作区、opencode、Hermes 扫描今日新建、改名、新消息/新活动和刚完成的会话，以日志真实事件时间和消息数为准（文件 mtime 变化不算）；把会话证据、未关联任务和读不到的源（盲区）作为固定输入交给管家并写入审计，未关联任务逐项要求说明立卡/并入/不立卡原因。核实不立卡的会话可用 `dazongguan_task action=no_card` 登记原因（进审计，不再每小时重复催）；日志没有收尾记录的强制停止会话标为「未收尾/可能已中断」而非进行中。同目录新会话不再被并入旧任务；旧会话和超过 24 小时的旧结果不重复上报。任务可通过 `sessionId`/`sessionIds` 绑定原会话。 |
 | 真实执行健康 | 每次心跳附管家会话真实执行统计：最近 72 小时与今日的成功/失败轮次、失败率、失败原因、最近一次失败，以及调度触发次数和系统失败审计；调度器跑过不等于执行成功，自评必须引用真实数字。 |
 | 每晚维护与任务盘点 | 默认 04:00 在后台单飞依次做「增量了解你 → 经验复盘 → 主动建议评审」，无新数据跳过；失败/超时在 8 小时补跑窗口内退避重试。03:00 左右做每晚任务状态盘点，核对全部未归档任务、纠正错位并找回漏项，盘点期间冻结自动推进。 |
-| 多 agent 派活 | 通过 `dazongguan_dispatch` 派给 DSH / opencode / Hermes / Antigravity（CLI 与桌面）；同一任务优先回原负责 agent 的原会话续接，支持关联已有看板任务并自动跟踪结果，不重复建卡。 |
+| 多 agent 派活 | 通过 `dazongguan_dispatch` 派给 DSH / opencode / Hermes / Antigravity（CLI 与桌面）；同一任务必须回原负责 agent 的原会话续接：带 `existingTaskId` 时自动沿用任务记录的原会话，传错 session 或改派其他 agent 会被拒绝；DSH 不带 session 默认拒绝并可用 `action=sessions agent=dsh` 从了解你索引查近期会话（含「大总管开发和维护」等原维护会话）；确需新开会话必须显式 `newSession:true` + `cwd` 并附交接总结/目录/文档；回复明确区分「已续接原会话」与「⚠ 新建会话（不是续接）」。支持关联已有看板任务并自动跟踪结果，不重复建卡。 |
 | 关注与主动建议 | 独立关注页配置话题、来源、值得说的条件与频率；到点生成查看任务并回写结果。每轮与 DSH 日程同主题对账：两边都启用时提示重复并建议保留 DSH 日程，DSH 日程消失/过期时自动同步暂停关注，关注已停而日程仍启用时反向提示。值得做的事进入主动建议评审，可选「先提一嘴 / 主动调研 / 主动做」三档主动程度；外部副作用仍需你确认。 |
 | 失败告警与收件箱整理 | 任意 agent 在 30 分钟内出现 ≥3 个唯一会话失败/异常结束，按 agent 各自聚合为一条高优先级告警（绕过逐条噪声过滤，每 agent 30 分钟冷却）；已投递 24 小时仍未确认的旧事件自动归档；关注查看任务超过 24 小时未回写提醒一次。 |
 | 会话续接与轮换 | 上下文压力到阈值或手动请求时，在旧会话空闲后新建「大总管」会话：先投递上岗提示、成功后再切换，旧会话归档不删除，未读事件与任务继续；重启后能恢复中断的接管。 |
@@ -31,7 +31,7 @@
 
 ## 派活规则
 
-同一条任务或项目优先**回到原负责 agent 的原会话续接**（先查 `dazongguan_dispatch action=agents` 看任务归口，发送时带 `session`）。不要仅因为“是开发工作”就改派其他 agent；只有原会话确实过长/不可用，或用户明确要求换人时才调整。原会话过长时也留在同一 agent：新建会话，并在消息里写清任务总结、项目目录、已有文档与验收标准。全新任务才按能力匹配选择 agent。
+同一条任务或项目必须**回到原负责 agent 的原会话续接**：先查 `dazongguan_dispatch action=agents` 看任务归口，再用 `dazongguan_dispatch action=sessions agent=<agent>` 核对原会话（DSH 会从了解你的会话索引列出近期会话标题/工作区/id）；带 `existingTaskId` 发送时工具会自动沿用任务记录里的原会话（`dispatchSession`/`sessionId`/`sessionIds`/`sessionKeys`），无需手抄。传错 session 或把已有任务改派给别的 agent 会被拒绝；**DSH 不带 session 默认拒绝**（否则会新建一个不在原会话里的 headless 会话）。只有原会话确实过长/不可用，或用户明确要求换人时才调整：原会话过长也留在同一 agent，并显式传 `newSession:true` + `cwd`，在消息里写清任务总结、项目目录、已有文档与验收标准；全新任务才按能力匹配选择 agent。工具回复若出现「⚠ 新建会话（不是续接）」，必须核对是否派错。
 
 ## 安装与运行要求
 
@@ -62,7 +62,7 @@
 
 ```powershell
 pnpm install        # 渲染测试所需开发依赖：jsdom / react / react-dom
-npm test            # 22 套：smoke / task-runtime / nightly / session-rollover / engine / session-flow / insight / watch / sync / client-smoke / mesh / render / backup / experience / maintenance / progress / workspace-compat / cards / alerts / tool-deps / discovery / session-merge
+npm test            # 23 套：smoke / task-runtime / nightly / session-rollover / engine / session-flow / insight / watch / sync / client-smoke / mesh / render / backup / experience / maintenance / progress / workspace-compat / cards / alerts / tool-deps / discovery / session-merge / dispatch-route
 ```
 
 - 项目无运行时第三方依赖（仅 Node 内置模块与 DSH 宿主服务）；随包工具自身依赖见安装说明。
@@ -90,6 +90,7 @@ DSH 插件管理 → 大总管：
 
 ## 文档变更记录
 
+- 2026-12-29：补充派活防错派规则（existingTaskId 自动沿用原会话、传错 session/跨 agent 改派拒绝、DSH 不带 session 默认拒绝并在 action=sessions 从了解你索引列近期会话、显式 newSession:true+cwd 才新开、回复明确区分续接/新建）；测试数量更新为 23 套。依据：12-29 17:47–17:57 大总管漏传 session 连续误开 DSH 临时会话事故复盘。
 - 2026-12-29：补充了解你 shadow→on 安全切换（认领影子预览新项/刷新，progress 更新优先）、归档清键、progress 不再把新会话塞回无依据旧项/标题匹配任务去重/冻结保护说明，并同步自检回归数量（session-merge 9 项、progress 16 项）。依据：全面自检发现并修复影子切换漏项、归档全量重算、progress 兼容绑定与重复建卡问题。
 - 2026-12-29：补充「了解你」会话级归并说明（schema v2 归属、legacy/frozen 旧项只读、任务复用去重与不自动 done、影子模式默认及回退开关）；测试数量更新为 22 套。依据：用户确认「可以按推荐来」会话级改造方案。
 - 2026-12-29：补充未收尾/强制停止会话的状态口径（无 turn/end 显示「未收尾/可能已中断」）与核实不立卡登记（`dazongguan_task action=no_card`，原因入审计，不再每小时重复催）。依据：运行中复查发现误开临时会话被显示为进行中并反复列为未关联。
