@@ -261,7 +261,7 @@
 
 ## 变更记录
 
-- **2026-12-30 01:51 发布验证**：npm 官方 `dsh-dazongguan@0.4.0` latest（shasum `c8f76c670d094f509c3f2c4c84b8d7f3ea04089f`，48 files / 422,298 bytes，tarball 内容已核验）；GitHub Release `v0.4.0`（id `502780403`，tag → `59a0df2`）已发布；公开文档无内部称呼、无内部路径；全量 23 套测试 EXIT=0。
+- **2026-12-30 01:51 发布验证**：npm 官方 `dsh-dazongguan@0.4.0` latest（shasum `c8f76c670d094f509c3f2c4c84b8d7f3ea04089f`，48 files / 422,298 bytes，tarball 内容已核验）；GitHub Release `v0.4.0`（id `502780403`，tag → `59a0df2`）已发布；公开文档无内部称呼、无内部路径；全量 23 套测试 EXIT=0。 插件市场 awesome-dsh-plugin PR #28046 仅更新 en/zh 描述为 0.4.0 能力（+2/-2，mergeable=true，等 CI/维护者合并；市场条目自动跟随 npm latest）。
 - **2026-12-30 发布 0.4.0**：新增派活防错派与显式新开会话 id 自动回写；支持 agent-mesh 0.3.0 原生 DSH 会话列表（过滤 mnemon 内部会话、本地索引补足最多 12 条）与 `action=cancel`；了解你会话级归并 v2（默认 shadow）、今日会话发现、跨系统对账与真实执行健康；**DSH 0.4.0-rc.2 实机验证通过**（大总管巡检正常、原生会话列表 12 条、取消完成任务 409 语义正常；agent-mesh 0.3.0 网关 `/health` ipc:true）。全量 23 套测试通过。
 - **2026-12-30 重启后线上验收（0.4.0）**：agent-mesh 0.3.0 在 4317 生效（ipc:true）；大总管 action=sessions agent=dsh 走原生列表，实测并修复 mnemon-run-* 内部会话污染（isInternalDshSession/visibleDshSessions 过滤 + 本地索引补足 12 条，提交 1b6497c/5e6a6bf）；action=cancel 对已完成任务 409 正确提示无需取消（成功路径隔离真实 0.3.0 网关 PASS）；23 套测试 EXIT=0。npm 0.3.0 包内 README/CHANGELOG 旧措辞属已批准的旧 staged；DSH 0.4 实机未验。
 - **2026-12-29 大总管支持 agent-mesh 0.3.0（0.4.0）**：上游 0.3.0（237c02f+069b5e2，GitHub v0.3.0；npm 待用户 2FA、本机 4317 仍 0.2.2）新增 DSH 原生会话列表与 headless 取消。大总管：action=sessions 优先原生/旧网关回退索引；新增 action=cancel（只支持 agent-mesh 本地 headless 子进程任务，成功同步看板 waiting、停止跟踪、审计 dispatch_cancelled；旧网关/不可取消给明确说明）；tracker 支持 cancelled；依赖 ^0.2.2 || ^0.3.0；docs/需求确认-agent-mesh-0.3.0兼容升级-20261229.md；测试 dispatch-route 9、engine 56，隔离真实 0.3.0 网关契约实测 PASS。
