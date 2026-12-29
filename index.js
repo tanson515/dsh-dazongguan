@@ -17,7 +17,7 @@ import { finishNightlyReconcile, markNightlyReview, clearNightlyReview, requestN
 import { requestOwnerSessionRollover, ownerRolloverStatusLabel, ownerActivationLabel, getOwnerRotation, getOwnerActivation, getOwnerLastRotation, ownerLifecycleIssueText } from './lib/owner-lifecycle-state.js'
 import { resolveToolHelpTopic, toolHelpTopicNames } from './lib/tool-help.js'
 import { recordSessionNoCard } from './lib/session-discovery.js'
-import { planDispatchRoute, recentAgentSessions, formatDispatchSessions, taskCancelPatch } from './lib/dispatch-route.js'
+import { planDispatchRoute, recentAgentSessions, formatDispatchSessions, taskCancelPatch, visibleDshSessions } from './lib/dispatch-route.js'
 import { dispatchMessageHash } from './lib/dispatch-session-bind.js'
 
 export const name = 'dazongguan'
@@ -610,10 +610,12 @@ export function apply(ctx, config = {}) {
             if (!args.agent) return { text: 'sessions 需要 agent' }
             let d = null
             let meshError = ''
-            try { d = await meshFetch('/agents/' + encodeURIComponent(args.agent) + '/sessions?limit=10') } catch (e) { meshError = String(e?.message || e) }
+            const nativeLimit = args.agent === 'dsh' ? 50 : 10
+            try { d = await meshFetch('/agents/' + encodeURIComponent(args.agent) + '/sessions?limit=' + nativeLimit) } catch (e) { meshError = String(e?.message || e) }
             if (d && d.supported) {
-              const rows = d.sessions || []
-              return { text: `近期 ${args.agent} 会话（agent-mesh 原生列表）：\n` + (formatDispatchSessions(rows) || '没有会话') + '\n（带 session=<上面的 id> 才是续接该会话；不带 session 会新建会话。）' }
+              const rows = args.agent === 'dsh' ? visibleDshSessions(d.sessions || [], 12) : (d.sessions || [])
+              const note = args.agent === 'dsh' ? '已剔除 mnemon 内部运行会话，最多 12 条' : ''
+              return { text: `近期 ${args.agent} 会话（agent-mesh 原生列表${note ? `；${note}` : ''}）：\n` + (formatDispatchSessions(rows) || '没有会话') + '\n（带 session=<上面的 id> 才是续接该会话；不带 session 会新建会话。）' }
             }
             // agent-mesh 的 DSH 适配器不支持列会话：用本地「了解你」会话索引兜底，避免大总管找不到原维护会话。
             const archivedIds = args.agent === 'dsh' ? readDshArchivedIds() : []

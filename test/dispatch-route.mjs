@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { normalizeAgentName, originalSessionOfTask, planDispatchRoute, recentAgentSessions, formatDispatchSessions, taskCancelPatch } from '../lib/dispatch-route.js'
+import { normalizeAgentName, originalSessionOfTask, planDispatchRoute, recentAgentSessions, formatDispatchSessions, taskCancelPatch, visibleDshSessions, isInternalDshSession } from '../lib/dispatch-route.js'
 import { dispatchMessageHash, findNewDshSession } from '../lib/dispatch-session-bind.js'
 import { buildDispatchLink } from '../lib/resume.js'
 
@@ -150,6 +150,14 @@ await ok('SELF-REVIEW 2026-12-29: formatDispatchSessions/taskCancelPatch 支持 
   assert.ok(text.includes('session-a · 原会话 ·') && text.includes('D:/DSH Workspace') && text.includes('运行中'))
   assert.ok(text.includes('session-b · 旧格式 · 2026-12-29T21:00:00Z'))
   assert.equal(formatDispatchSessions([]), '')
+  // 2026-12-30 实测 0.3.0 原生列表混入 mnemon-run-v1-* 内部运行会话，会挤掉真正的原维护会话；派活查询必须过滤。
+  assert.equal(isInternalDshSession({ id: 'mnemon-run-v1-f7f808c3' }), true)
+  assert.equal(isInternalDshSession({ id: 'mnemon-review-owner-v1-abc' }), true)
+  assert.equal(isInternalDshSession({ id: 'session-7d376310-77e3-4143-9206-a6038f045a8a' }), false)
+  const visible = visibleDshSessions([
+    { id: 'mnemon-run-v1-a' }, { id: 'session-real', title: '真实会话' }, { id: 'mnemon-task-v1-b' }, { id: 'mnemon-review-v1-c' },
+  ], 12)
+  assert.deepEqual(visible.map((x) => x.id), ['session-real'])
   const meshTask = { id: 't_cancel', status: 'cancelled', cancelledAt: '2026-12-30T00:01:00.000Z', cancelReason: 'user' }
   const active = taskCancelPatch({ id: 'task-1', status: 'doing', meshTaskId: 't_cancel', nextStep: '正在执行' }, meshTask, 1798559000000)
   assert.equal(active.status, 'waiting'); assert.equal(active.meshStatus, 'cancelled'); assert.equal(active.trackedDone, true); assert.equal(active.notified, true); assert.ok(active.nextStep.includes('已取消'))
@@ -171,7 +179,7 @@ await ok('工具源码：dazongguan_dispatch 带 newSession 参数/自动路由�
   assert.ok(eng.includes('findNewDshSession') && eng.includes('dispatch_session_bound') && eng.includes('patch.dispatchSession = boundSession'), 'tracker must write back explicit new-session ids')
   const idx = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8')
   assert.ok(idx.includes('dispatchMessageHash(dispatchMessage)') && idx.includes('pendingSessionBind') && idx.includes('新会话 id 会自动回写到任务'))
-  assert.ok(idx.includes("'send', 'status', 'agents', 'tasks', 'sessions', 'cancel'") && idx.includes("'/tasks/' + encodeURIComponent(meshTaskId) + '/cancel'") && idx.includes('formatDispatchSessions(rows)') && idx.includes('当前 agent-mesh 网关不支持取消'), '大总管必须优先原生 DSH 列表并接入 cancel 接口且对旧网关给出明确提示')
+  assert.ok(idx.includes("'send', 'status', 'agents', 'tasks', 'sessions', 'cancel'") && idx.includes("'/tasks/' + encodeURIComponent(meshTaskId) + '/cancel'") && idx.includes('visibleDshSessions(d.sessions || [], 12)') && idx.includes('当前 agent-mesh 网关不支持取消'), '大总管必须优先原生 DSH 列表（过滤 mnemon 内部运行会话）并接入 cancel 接口且对旧网关给出明确提示')
 })
 
 console.log(`\n${passed} dispatch-route checks passed`)
