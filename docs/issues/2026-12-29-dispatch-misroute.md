@@ -91,3 +91,9 @@
 1. 「1.的意思是 agent-mesh 要升级？」——澄清：若要把 DSH session listing 和运行中 headless 任务取消做到上游原生，确实需要修改并升级 agent-mesh（当前 0.2.2，仓库 `D:/DSH Workspace/agent-mesh-antigravity/repo`）；本轮**没有升级/改动 agent-mesh**：DSH 会话列表已由本插件从了解你索引兜底，只有 active write handle 占用时的取消能力本插件做不到。是否另行升级由老板决定。
 2. 「2.需要」→ 已实现显式 `newSession:true` 新开会话 id 自动回写（commit `42e42de`，见上节补充）；full npm test 23 套 EXIT=0。
 3. 「3.归档即可」→ 已于 23:34:06 通过宿主官方 `workspaceRegistry.archiveSession(id)` 归档三条误开历史会话：`session-a99ac07f-b449-4294-bf91-da14b3c5fc84`、`session-5f962a65-6765-4e43-b38e-e6845647a53e`、`session-83b3715f-79a8-475e-90bd-d2672bf229d9`；`C:/Users/tanso/.dsh/storages/workspace.json` 的 `global.archivedSessionIds` 三条均为 true，会话日志文件保留未删（未动 DSH 日志内容）；审计 `session_archived_manual` 3 条。`dazongguan_dispatch action=sessions agent=dsh` 现会过滤已归档会话（readDshArchivedIds），归档后不再列为候选。
+
+### 最终追加提交与验证（23:36）
+
+- `42e42de` feat: bind explicit new-session dispatch ids back to tasks；`1dae53b` fix: exclude archived sessions from dispatch lookup and record archive closeout；均已推送 `origin/main`，工作区 clean。
+- 最终 `npm test` **23 套 EXIT=0**（日志 `D:/DSH Workspace/.tmp/npm-test-dispatch-route-final.log`；engine 55、dispatch-route 8、session-merge 9、insight 23、progress 16 等）。
+- 最终热重载 applied（未重启）；只读 `dazongguan_dispatch action=sessions agent=dsh` 返回 12 条近期会话，**已不含归档的 a99/5f/83b**，含 `session-7d376310… · 大总管开发和维护` 等；未调用 send。临时用于归档的 `dazongguan_session action=archive_sessions` 入口未进入提交（已从工作树撤回，正式工具仅 status/rotate）。
