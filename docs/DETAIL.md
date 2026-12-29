@@ -261,6 +261,7 @@
 
 ## 变更记录
 
+- **2026-12-29 了解你会话级归并 v2（老板确认「可以按推荐来」，未发版）**：归属层 lib/session-ownership.js（schema v2，sessionKeys/sessionIds、legacy/frozen、显式任务回填、无依据旧项只读冻结、幂等）；归并 lib/session-merge.js（已归属活跃项只刷自己；legacy/frozen 原样；仅未归属 fresh 会话 LLM 聚类，输出 sessionKeys 校验、未知/借用旧 id 拒绝、异常/漏项每个会话单独成项兜底，绝不按 cwd 合并）；夜间 settings.insight.sessionScopedMerge=off|shadow|on 默认 shadow（可见 items 原样、只写 ledger.sessionScopedShadow+审计，首次空台账按 on；schema 字段随 ...ledger 保存）；syncTasksFromLedger 跳过 legacy/无任务 frozen、按会话交集复用已有任务并回填关联不改人工字段、仅无关联才建 insight 卡且 done→review、不删旧任务；UI 标「历史·只读/已冻结/来源 N 个会话」；test/session-merge.mjs 5 项+insight 23 项，npm test 22 套通过（.tmp/npm-test-v2-2.log）；见 docs/需求确认-会话级了解你-20261229.md；04:00 真实影子跑 1–2 晚核对后再切 on，未重启、未发版。
 - 2026-12-29（运行中复查，未发版）：发现误开会话无 turn/end 被显示进行中 → statusLabelOf 标未收尾/可能已中断；新增 dazongguan_task action=no_card 登记不立卡原因并审计，不再每小时重复催；discovery 17，全量 21 套通过；见修复说明第七节。
 - 2026-12-29（第二轮自查，未发版）：修 title fallback done/paused 吞新会话、人工任务状态被进展同步覆盖、DSH 新轮状态误挂上一轮、stateHint 未进指纹、watch 重开被旧关联反复暂停、停滞检测忽略 task.sessionId、任务归口未优先绑定会话、执行健康审计截断无提示；测试 discovery 16/progress 14/insight 22，全量 21 套通过；见修复说明第六节。
 - 2026-12-29（漏读新会话/看板滞后/重复跟踪，未发版）：修 `lib/progress.js` 归属（sessionOwner/sessionKeys/显式任务 sessionId/标题兼容，未匹配进 unlinked）；扩展会话真实事件口径与 `readDshSessions` stats；新增 `lib/session-discovery.js`、`lib/watch-schedule.js`、`lib/exec-health.js`；E6 `checks.discovery`、E2 固定注入发现/健康/日程对账块与审计；`dazongguan_task` 增加 sessionId/sessionIds；旧结果 24h 过滤；新增 discovery 15、progress 13，全量 21 套通过；未发版、未重启 DSH。

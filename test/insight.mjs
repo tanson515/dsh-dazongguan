@@ -178,7 +178,7 @@ await ok('store persists ledger and habits', async () => {
   assert.equal(store.loadHabits().habits.length, 0)
 })
 
-await ok('syncTasksFromLedger upserts insight tasks (continue→doing, done→done), idempotent, leaves manual tasks', async () => {
+await ok('syncTasksFromLedger upserts insight tasks (continue→doing, done→review, never auto-done), keeps old tasks, leaves manual tasks', async () => {
   const ledger = { items: [
     { id: 'wi:aaa', title: '做游戏', status: 'continue', summary: '摘要', suggestion: '继续', nextSteps: ['下一步'], agents: ['opencode'], roles: ['game-build'], sessionCount: 3 },
     { id: 'wi:bbb', title: '做完了', status: 'done', summary: '完成', agents: ['dsh'], roles: [], sessionCount: 1 },
@@ -190,7 +190,7 @@ await ok('syncTasksFromLedger upserts insight tasks (continue→doing, done→do
   assert.equal(a.nextStep, '下一步')
   assert.equal(a.source, 'insight')
   assert.equal(a.agent, 'opencode · game-build')
-  assert.equal(r1.tasks.find((t) => t.insightId === 'wi:bbb').status, 'done')
+  assert.equal(r1.tasks.find((t) => t.insightId === 'wi:bbb').status, 'review')
   assert.equal(r1.tasks.find((t) => t.id === 'task-user').status, 'todo')
   // 状态/下一步归大总管·老板权威：已有任务不再被洞察 LLM 的 status/nextStep 覆盖（老板 2026-12-24）
   const ledger2 = { items: [{ ...ledger.items[0], status: 'done', nextSteps: ['LLM 新下一步'] }] }
@@ -202,12 +202,34 @@ await ok('syncTasksFromLedger upserts insight tasks (continue→doing, done→do
   const rp = syncTasksFromLedger(pausedTasks, ledger2, 2500)
   assert.equal(rp.tasks.find((t) => t.insightId === 'wi:aaa').status, 'paused') // 暂停不被翻回
   assert.equal(rp.tasks.find((t) => t.insightId === 'wi:aaa').resumeWhen, '等朋友复测')
-  // waiting 只用于新任务初始状态；不在台账里的旧 insight 任务会被清掉
+  // waiting 只用于新任务初始状态；不在台账里的旧 insight 任务不再被删除（历史/人工改过的卡都保留）
   const ledger3 = { items: [{ ...ledger.items[0], id: 'wi:ccc', title: '等待任务', status: 'waiting' }] }
   const r3 = syncTasksFromLedger(r2.tasks, ledger3, 3000)
-  assert.equal(r3.tasks.filter((t) => t.source === 'insight').length, 1)
+  assert.equal(r3.tasks.filter((t) => t.source === 'insight').length, 3)
   assert.equal(r3.tasks.find((t) => t.insightId === 'wi:ccc').status, 'waiting')
+  assert.ok(r3.tasks.find((t) => t.insightId === 'wi:aaa'), 'old insight task kept')
+  assert.ok(r3.tasks.find((t) => t.insightId === 'wi:bbb'), 'old done/review task kept')
   assert.ok(r3.tasks.find((t) => t.id === 'task-user'))
+})
+
+await ok('syncTasksFromLedger reuses a task already linked by sessionId/sessionKeys, writes session keys, and never overrides manual fields', async () => {
+  const ledger = { sessionMeta: { 'dsh:session-new': { id: 'session-new', agent: 'dsh', title: '新会话' } }, items: [
+    { id: 'wi:sc-1', title: '自动新项', summary: '摘要', status: 'continue', nextSteps: ['下一步'], agents: ['dsh'], sessionKeys: ['dsh:session-new'], sessionIds: ['session-new'] },
+    { id: 'wi:sc-2', title: '新孤立项', summary: '摘要2', status: 'done', agents: ['dsh'], sessionKeys: ['dsh:session-solo'], sessionIds: ['session-solo'] },
+  ] }
+  const tasks = [
+    { id: 'task-agent-1', title: '大总管手写标题', status: 'waiting', nextStep: '等老板决定', notes: '人工备注', source: 'agent', sessionId: 'session-new', updatedAt: 10 },
+    { id: 'task-old-done', title: '旧已完成', status: 'done', source: 'insight', insightId: 'wi:old', updatedAt: 10 },
+  ]
+  const r = syncTasksFromLedger(tasks, ledger, 5000)
+  const bound = r.tasks.find((t) => t.id === 'task-agent-1')
+  assert.equal(bound.insightId, 'wi:sc-1'); assert.equal(bound.title, '大总管手写标题'); assert.equal(bound.status, 'waiting'); assert.equal(bound.nextStep, '等老板决定'); assert.equal(bound.notes, '人工备注')
+  assert.deepEqual(bound.sessionKeys, ['dsh:session-new']); assert.deepEqual(bound.sessionIds, ['session-new'])
+  assert.equal(r.tasks.filter((t) => t.insightId === 'wi:sc-1').length, 1, 'must not create a duplicate card for a linked session')
+  const created = r.tasks.find((t) => t.insightId === 'wi:sc-2')
+  assert.ok(created); assert.equal(created.status, 'review', 'new card for done item is review, never auto-done')
+  assert.equal(created.sessionId, 'session-solo'); assert.deepEqual(created.sessionKeys, ['dsh:session-solo'])
+  assert.equal(r.tasks.find((t) => t.id === 'task-old-done').status, 'done', 'old task not in items must stay untouched')
 })
 
 await ok('syncTasksFromLedger preserves manual notes/title/agent and only syncs untouched derived values', async () => {
