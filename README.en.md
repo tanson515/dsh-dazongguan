@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | **English**
 
-> Latest release: **v0.3.0** (2026-12-29) · [GitHub Release](https://github.com/tanson515/dsh-dazongguan/releases/tag/v0.3.0) · [npm dsh-dazongguan@0.3.0](https://www.npmjs.com/package/dsh-dazongguan/v/0.3.0)
+> Latest release: **v0.4.0** (2026-12-30) · [GitHub Release](https://github.com/tanson515/dsh-dazongguan/releases/tag/v0.4.0) · [npm dsh-dazongguan@0.4.0](https://www.npmjs.com/package/dsh-dazongguan/v/0.4.0)
 
 **DSH Butler** turns DeepSeek Harness (DSH) into a Jarvis-style autonomous agent that coordinates other agents and their work. It brings your local DSH, opencode, Hermes and Antigravity agents under one roof: it learns how you work and who is responsible for what, then patrols, dispatches, resumes, follows up and verifies work on a schedule, backed by a task board, project timeline and task dossiers. It handles coordination, organization and verification; the actual work is still done by the individual agents.
 
@@ -38,7 +38,7 @@ Work on the same task or project must return to the **original responsible agent
   - `dsh plugin --profile <profile> add github:tanson515/dsh-dazongguan`
 - Bundled dependencies `@tanson515/agent-mesh` (`^0.2.2 || ^0.3.0`, multi-agent dispatch; 0.3.0 declares DSH 0.4 compatibility and adds native DSH session listing and running-task cancellation, while the old 0.2.2 gateway remains supported) and `dsh-shared-memory` (`^1.4.0`, shared experience) are installed with DSH Butler and managed automatically: missing → install bundled version; older → update; newer or equal → keep the user's copy; explicitly disabled → respect it. When a tool is missing, only its capability degrades; task board and patrols keep working.
 - Runtime: DSH **0.3.0-rc.1 and above** (`engines.dsh >=0.3.0-rc.1 <0.5.0-0`, compatible with DSH 0.3.x and workspace v3 in 0.4.0-rc.1+); Node.js ≥ 22.15; automatic restore-and-restart supports Windows DSH Desktop, other hosts require a manual restart.
-- Compatibility: verified on DSH 0.3.0-rc.5. The 0.4 adaptation is based on the official types, source and upgrade guide and covered by 0.4-shaped test fixtures; before upgrading from 0.3 to 0.4, back up `workspace.json` and `schedule.json` (0.4 upgrades the workspace store one way to v3).
+- Compatibility: verified live on DSH 0.3.0-rc.5 and **DSH 0.4.0-rc.2** (workspace v3, native DSH session listing, cancellation route, patrols and task board all work); before upgrading from 0.3 to 0.4, back up `workspace.json` and `schedule.json` (0.4 upgrades the workspace store one way to v3).
 
 ## Data, privacy & security
 
@@ -79,6 +79,7 @@ DSH plugin manager → DSH Butler:
 
 ## Release highlights
 
+- **0.4.0 (2026-12-30)**: anti-misdispatch guard for hand-offs (auto-resume the recorded session, reject wrong-session/cross-agent reassignment, auto-write-back the new session id after an explicit new-session hand-off); agent-mesh 0.3.0 native DSH session listing (internal mnemon runs filtered, local insight index fills up to 12) and `action=cancel` for running local headless dispatch tasks; session-scoped insight v2 (shadow by default); today's session discovery, cross-system reconciliation and measured execution health; live-verified on DSH 0.4.0-rc.2. 23 test suites pass.
 - **0.3.0 (2026-12-29)**: DSH 0.4 compatibility (workspace v3 adaptation; `engines.dsh >=0.3.0-rc.1 <0.5.0-0`); daytime incremental progress sync; per-agent aggregate alerts for repeated session failures; automatic retry and self-healing for nightly maintenance, insight jobs and task reconciliation; automatic archive of stale events with resurrection protection; stale watch-check reminders; refinements to reporting style, onboarding, task-runtime probes, session handoff, nightly maintenance and backup/restore. 19 test suites.
 - **0.2.2 (2026-12-27)**: experience learning via shared-memory, consolidated nightly maintenance, bundled tool version management and missing-tool degradation.
 - **0.2.1 (2026-12-26)**: lossless on-demand tool help; bilingual README.
@@ -88,6 +89,7 @@ See [CHANGELOG.md](CHANGELOG.md) for full details.
 
 ## Document change log
 
+- 2026-12-30: updated 0.4.0 release info, live compatibility statement and release highlights; cleaned internal wording/paths in public CHANGELOG/DETAIL. Reason: DSH 0.4.0-rc.2 live verification passed and 0.4.0 is released.
 - 2026-12-30: live testing of the native DSH session list showed internal mnemon-run-v1-* sessions mixing in and crowding out real original sessions; documented that `action=sessions agent=dsh` fetches the first 50 native sessions, filters mnemon internal run/review/task sessions, and fills up to 12 with the insight index. Reason: the restarted 0.3.0 gateway returned several internal “Mnemon skill review” sessions in the native list and pushed older real sessions out.
 
 - 2026-12-29: documented support for agent-mesh 0.3.0 features (`action=sessions agent=dsh` prefers native listing with fallback on older gateways; new `action=cancel` cancels running local headless dispatch tasks and syncs board/tracking; dependency range `^0.2.2 || ^0.3.0`); updated test counts to dispatch-route 9 checks and engine 56 checks. Reason: the agent-mesh maintainer session upgraded upstream to 0.3.0 (`237c02f`/`069b5e2`, DSH 0.4 compatibility declaration + native interfaces) and the user asked Butler to upgrade and consume the new features.

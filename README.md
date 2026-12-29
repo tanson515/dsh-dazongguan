@@ -2,7 +2,7 @@
 
 **简体中文** | [English](README.en.md)
 
-> 最新发布：**v0.3.0**（2026-12-29）· [GitHub Release](https://github.com/tanson515/dsh-dazongguan/releases/tag/v0.3.0) · [npm dsh-dazongguan@0.3.0](https://www.npmjs.com/package/dsh-dazongguan/v/0.3.0)
+> 最新发布：**v0.4.0**（2026-12-30）· [GitHub Release](https://github.com/tanson515/dsh-dazongguan/releases/tag/v0.4.0) · [npm dsh-dazongguan@0.4.0](https://www.npmjs.com/package/dsh-dazongguan/v/0.4.0)
 
 > **DSH Butler** turns DSH into a Jarvis-style autonomous agent that manages other agents and their work. [Read the English README →](README.en.md)
 
@@ -40,7 +40,7 @@
   - `dsh plugin --profile <profile> add github:tanson515/dsh-dazongguan`
 - 随包依赖 `@tanson515/agent-mesh`（`^0.2.2 || ^0.3.0`，多 agent 派活；0.3.0 起声明兼容 DSH 0.4 并提供原生 DSH 会话列表与运行任务取消，旧 0.2.2 网关仍兼容）与 `dsh-shared-memory`（`^1.4.0`，经验共享），安装大总管时一并装下并自动管理版本：未装则装自带版、偏旧则更新、更新或相同则沿用用户版本、用户明确停用则尊重；缺失时对应能力降级，不影响任务看板与巡检等核心功能。
 - 运行环境：DSH **0.3.0-rc.1 及以上**（`engines.dsh >=0.3.0-rc.1 <0.5.0-0`，兼容 DSH 0.3.x 与 0.4.0-rc.1+ 的 workspace v3）；Node.js ≥ 22.15；Windows DSH 桌面版支持自动还原重启，其他宿主需手动重启。
-- 兼容性说明：已在 DSH 0.3.0-rc.5 上实测；0.4 适配基于官方类型、源码与升级指南并用 0.4 形状的测试夹具覆盖，升级 0.4 前建议备份 `workspace.json` / `schedule.json`（0.4 会把工作区存储单向升到 v3）。
+- 兼容性说明：已在 DSH 0.3.0-rc.5 与 **DSH 0.4.0-rc.2 上实机验证**（工作区 v3、原生 DSH 会话列表、取消接口、巡检与看板正常）；升级 0.4 前建议备份 `workspace.json` / `schedule.json`（0.4 会把工作区存储单向升到 v3）。
 
 ## 数据、隐私与安全
 
@@ -81,6 +81,7 @@ DSH 插件管理 → 大总管：
 
 ## 版本记录
 
+- **0.4.0（2026-12-30）**：派活防错派（自动沿用原会话、错误会话/跨 agent 改派拒绝、显式新开会话 id 自动回写）；支持 agent-mesh 0.3.0 原生 DSH 会话列表（过滤 mnemon 内部运行会话、本地索引补足）与 `action=cancel` 取消运行中本地 headless 派活任务；了解你会话级归并 v2（默认 shadow）；今日会话发现、跨系统对账与真实执行健康；DSH 0.4.0-rc.2 实机验证通过。全量测试 23 套。
 - **0.3.0（2026-12-29）**：DSH 0.4 兼容（workspace v3 适配，`engines.dsh >=0.3.0-rc.1 <0.5.0-0`）；白天增量进展同步；任意 agent 连续会话失败聚合告警；每晚维护/洞察任务/任务盘点的失败自动退避重试与自愈；旧事件自动归档与防复活；关注查看超时提醒；报告语言与表格规范、首次使用引导、任务运行时探针、会话续接、每晚维护、备份还原等能力完善。全量测试 19 套。
 - **0.2.2（2026-12-27）**：experience learning（shared-memory）、每晚维护合并、随包工具自动版本管理与缺失降级。
 - **0.2.1（2026-12-26）**：无损省 token 的按需工具帮助、双语 README。
@@ -90,6 +91,7 @@ DSH 插件管理 → 大总管：
 
 ## 文档变更记录
 
+- 2026-12-30：更新 0.4.0 发布信息、实机兼容性说明与版本记录；同步整理 CHANGELOG/DETAIL 的公开表述（去除内部称呼/路径）。依据：DSH 0.4.0-rc.2 实机验收通过并发布 0.4.0。
 - 2026-12-30：原生 DSH 会话列表上线实测发现会混入 mnemon-run-v1-* 等内部运行会话并挤掉真正的原会话，补充说明 `action=sessions agent=dsh` 取原生前 50 条后剔除 mnemon 内部运行/评审/任务会话，并用了解你索引补足最多 12 条。依据：重启用 0.3.0 网关实测原生列表出现多条 Mnemon skill review 内部会话且挤掉了较早的真实会话。
 
 - 2026-12-29：补充支持 agent-mesh 0.3.0 新特性（`action=sessions agent=dsh` 优先原生列表、旧网关回退；新增 `action=cancel` 取消运行中本地 headless 派活任务并同步看板/跟踪；依赖范围改为 `^0.2.2 || ^0.3.0`）；更新测试计数为 dispatch-route 9 项、engine 56 项。依据：agent-mesh 维护会话已将上游升级到 0.3.0（`237c02f`/`069b5e2`，DSH 0.4 兼容声明+原生接口），用户指示大总管继续升级消费该特性。
