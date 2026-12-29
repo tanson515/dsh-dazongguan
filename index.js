@@ -17,7 +17,7 @@ import { finishNightlyReconcile, markNightlyReview, clearNightlyReview, requestN
 import { requestOwnerSessionRollover, ownerRolloverStatusLabel, ownerActivationLabel, getOwnerRotation, getOwnerActivation, getOwnerLastRotation, ownerLifecycleIssueText } from './lib/owner-lifecycle-state.js'
 import { resolveToolHelpTopic, toolHelpTopicNames } from './lib/tool-help.js'
 import { recordSessionNoCard } from './lib/session-discovery.js'
-import { planDispatchRoute, recentAgentSessions } from './lib/dispatch-route.js'
+import { planDispatchRoute, recentAgentSessions, formatDispatchSessions, taskCancelPatch } from './lib/dispatch-route.js'
 import { dispatchMessageHash } from './lib/dispatch-session-bind.js'
 
 export const name = 'dazongguan'
@@ -585,8 +585,8 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_dispatch',
-      description: "派活/续接给其他 agent（agent-mesh）：action=send（agent=opencode/hermes/dsh/antigravity/antigravity-desktop/d70/opencode；带 session 续接原会话，明确要新开会话才传 newSession:true；d70 跨机）；另有 sessions/status/agents/tasks。续接优先：同一任务先回原负责 agent 原会话；带 existingTaskId 时工具会自动沿用任务记录的原会话（dispatchSession/sessionId/sessionIds/sessionKeys），传错 session 或改派其他 agent 会被拒绝；dsh 不带 session 默认拒绝——先 action=sessions agent=dsh 查原维护/负责会话，再带 session；确需新开会话（仅原会话过长/不可用）必须显式 newSession:true 并带 cwd、message 附总结/目录/已有文档。reply 会明确写明“续接原会话 X”还是“⚠ 新建会话（不是续接）”；显式新开会话的 id 由跟踪自动回写任务（DSH headless 按时间+cwd+首条消息 hash 认领日志）。send 必须带 taskTitle（≤30字说人话）和 taskSummary（一两句白话），message 只给执行 agent 技术说明，别把原文铺到看板；完整目标/规则见 dazongguan_help topic=dispatch。未启用 mesh 会自动加载；网关不可用不算派活成功。",
-      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['send', 'status', 'agents', 'tasks', 'sessions'] }, agent: { type: 'string', description: '目标 agent：opencode / hermes / dsh / antigravity / antigravity-desktop / d70/opencode' }, message: { type: 'string', description: '任务说明（含目录/文件/目标/验收）' }, taskTitle: { type: 'string', description: '要显示在任务页的标题（必须说人话：≤30字，写清做什么，不堆技术指令/代码/编号）' }, taskSummary: { type: 'string', description: '要显示在任务页的备注（一两句大白话：做什么/当前到哪一步/要不要老板做什么）' }, session: { type: 'string' }, cwd: { type: 'string' }, wait: { type: 'boolean', description: 'true = 等这一轮跑完再返回结果（长任务别用）' }, newSession: { type: 'boolean', description: '仅原负责 agent 的原会话过长/不可用时显式新开会话：传 true 且不要传 session；dsh 还必须带 cwd；message 附交接总结/目录/已有文档。默认 false（优先续接原会话/由工具自动沿用）；新开会话的 id 会由任务跟踪自动回写' }, taskId: { type: 'string' }, existingTaskId: { type: 'string', description: '续接/恢复已有看板任务时传该任务 id：不新建派活卡片，把 mesh 任务关联回原任务并保持 doing，结果自动跟踪' } }, required: ['action'], additionalProperties: false },
+      description: "派活/续接给其他 agent（agent-mesh）：action=send（agent=opencode/hermes/dsh/antigravity/antigravity-desktop/d70/opencode；带 session 续接原会话，明确要新开会话才传 newSession:true；d70 跨机）；另有 sessions/status/agents/tasks/cancel。action=cancel taskId=<mesh任务id或带meshTaskId的本地任务id> 可取消运行中的本地 headless 派活任务（需 agent-mesh 0.3.0+；只支持其启动的本地 headless 子进程任务，不支持桌面 IPC 注入/opencode/antigravity-desktop；旧版网关会明确报不支持）。action=sessions agent=dsh 优先用 agent-mesh 0.3.0+ 原生会话列表，旧网关自动回退了解你索引。续接优先：同一任务先回原负责 agent 原会话；带 existingTaskId 时工具会自动沿用任务记录的原会话（dispatchSession/sessionId/sessionIds/sessionKeys），传错 session 或改派其他 agent 会被拒绝；dsh 不带 session 默认拒绝——先 action=sessions agent=dsh 查原维护/负责会话，再带 session；确需新开会话（仅原会话过长/不可用）必须显式 newSession:true 并带 cwd、message 附总结/目录/已有文档。reply 会明确写明“续接原会话 X”还是“⚠ 新建会话（不是续接）”；显式新开会话的 id 由跟踪自动回写任务（DSH headless 按时间+cwd+首条消息 hash 认领日志）。send 必须带 taskTitle（≤30字说人话）和 taskSummary（一两句白话），message 只给执行 agent 技术说明，别把原文铺到看板；完整目标/规则见 dazongguan_help topic=dispatch。未启用 mesh 会自动加载；网关不可用不算派活成功。",
+      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['send', 'status', 'agents', 'tasks', 'sessions', 'cancel'] }, agent: { type: 'string', description: '目标 agent：opencode / hermes / dsh / antigravity / antigravity-desktop / d70/opencode' }, message: { type: 'string', description: '任务说明（含目录/文件/目标/验收）' }, taskTitle: { type: 'string', description: '要显示在任务页的标题（必须说人话：≤30字，写清做什么，不堆技术指令/代码/编号）' }, taskSummary: { type: 'string', description: '要显示在任务页的备注（一两句大白话：做什么/当前到哪一步/要不要老板做什么）' }, session: { type: 'string' }, cwd: { type: 'string' }, wait: { type: 'boolean', description: 'true = 等这一轮跑完再返回结果（长任务别用）' }, newSession: { type: 'boolean', description: '仅原负责 agent 的原会话过长/不可用时显式新开会话：传 true 且不要传 session；dsh 还必须带 cwd；message 附交接总结/目录/已有文档。默认 false（优先续接原会话/由工具自动沿用）；新开会话的 id 会由任务跟踪自动回写' }, taskId: { type: 'string' }, existingTaskId: { type: 'string', description: '续接/恢复已有看板任务时传该任务 id：不新建派活卡片，把 mesh 任务关联回原任务并保持 doing，结果自动跟踪' } }, required: ['action'], additionalProperties: false },
       output: textOut, timeoutMs: 60000, isConcurrencySafe: () => false,
       async execute(args = {}) {
         try {
@@ -600,7 +600,7 @@ export function apply(ctx, config = {}) {
             const live = d
               ? `可派活的 agent（mesh）：${local || '无'}${rem ? `；远端：${rem}` : ''}`
               : `agent-mesh 网关未连接，暂时不能派活：${meshError}\n（下面仍是大总管记下的静态分工和任务归口；请检查随包 agent-mesh 是否加载成功，或在插件管理器单独安装并启用后重试。）`
-            return { text: `${live}\n\n${dir}\n\n【派活前核对原会话（防错派）】继续已有任务/项目必须回原负责 agent 的原会话。先查会话：dazongguan_dispatch action=sessions agent=<agent>（dsh 从了解你的会话索引列出标题/工作区/id），再带 session 续接；带 existingTaskId 时工具会自动沿用任务记录的原会话。不要不带 session 直接派 dsh（会新建 headless 会话）；同一任务也不得改派给别的 agent。` }
+            return { text: `${live}\n\n${dir}\n\n【派活前核对原会话（防错派）】继续已有任务/项目必须回原负责 agent 的原会话。先查会话：dazongguan_dispatch action=sessions agent=<agent>（agent-mesh 0.3.0+ 原生列 DSH 会话；旧网关回退了解你会话索引列出标题/工作区/id），再带 session 续接；带 existingTaskId 时工具会自动沿用任务记录的原会话。不要不带 session 直接派 dsh（会新建 headless 会话）；同一任务也不得改派给别的 agent。` }
           }
           if (args.action === 'tasks') {
             const d = await meshFetch('/tasks?limit=10')
@@ -613,23 +613,66 @@ export function apply(ctx, config = {}) {
             try { d = await meshFetch('/agents/' + encodeURIComponent(args.agent) + '/sessions?limit=10') } catch (e) { meshError = String(e?.message || e) }
             if (d && d.supported) {
               const rows = d.sessions || []
-              return { text: (rows.map((s) => `${s.id} · ${s.title || s.name || ''} · ${s.updated || s.updatedAt || ''}`).join('\n') || '没有会话') + '\n（带 session=<上面的 id> 才是续接该会话；不带 session 会新建会话。）' }
+              return { text: `近期 ${args.agent} 会话（agent-mesh 原生列表）：\n` + (formatDispatchSessions(rows) || '没有会话') + '\n（带 session=<上面的 id> 才是续接该会话；不带 session 会新建会话。）' }
             }
             // agent-mesh 的 DSH 适配器不支持列会话：用本地「了解你」会话索引兜底，避免大总管找不到原维护会话。
             const archivedIds = args.agent === 'dsh' ? readDshArchivedIds() : []
             const local = recentAgentSessions(store.loadLedger(), args.agent, 12, archivedIds)
             if (local.length) {
               const reason = d && d.note ? d.note : (meshError || '该 agent 不提供远程会话列表')
-              return { text: `近期 ${args.agent} 会话（来自了解你索引；mesh：${reason}）：\n` + local.map((s) => `${s.id} · ${s.title || '(无标题)'} · ${new Date(Number(s.updatedAt) || 0).toLocaleString('zh-CN', { hour12: false })} · ${s.cwd || ''}`).join('\n') + '\n（续接必须带 session=<上面的 id>；不带 session 会新建会话；只列最近 12 个，过旧可用更完整索引。）' }
+              return { text: `近期 ${args.agent} 会话（来自了解你索引；mesh：${reason}）：\n` + formatDispatchSessions(local) + '\n（续接必须带 session=<上面的 id>；不带 session 会新建会话；只列最近 12 个，过旧可用更完整索引。）' }
             }
             if (!d) return { text: `无法列出 ${args.agent} 会话（mesh：${meshError}；了解你索引里也没有近期该 agent 会话）` }
             return { text: '该 agent 不支持列出会话，了解你索引里也没有近期记录：' + (d.note || '') }
+          }
+          if (args.action === 'cancel') {
+            let meshTaskId = String(args.taskId || '').trim()
+            if (!meshTaskId) return { text: 'cancel 需要 taskId（agent-mesh 派活返回的 taskId；也可传带 meshTaskId 的大总管任务 id）' }
+            const beforeTasks = store.loadTasks()
+            const byLocalId = beforeTasks.find((t) => t.id === meshTaskId && t.meshTaskId)
+            if (byLocalId) meshTaskId = String(byLocalId.meshTaskId)
+            try {
+              const t = await meshFetch('/tasks/' + encodeURIComponent(meshTaskId) + '/cancel', { method: 'POST', body: {} })
+              if (t?.status !== 'cancelled') return { text: `网关未返回 cancelled 状态（taskId=${meshTaskId}，status=${t?.status || '未知'}）；未修改本地任务。` }
+              const now = Date.now()
+              const tasks = store.loadTasks()
+              const updated = []
+              let changed = false
+              for (const task of tasks) {
+                if (!task || task.archived || task.meshTaskId !== meshTaskId) continue
+                const patch = taskCancelPatch(task, t, now)
+                if (!patch) continue
+                Object.assign(task, patch)
+                changed = true
+                updated.push(task.id)
+              }
+              if (changed) store.saveTasks(tasks)
+              store.appendAudit({ type: 'dispatch_cancelled', meshTaskId, agent: t.agent || '', status: 'cancelled', cancelReason: t.cancelReason || 'user', tasks: updated })
+              return { text: `已取消派活任务 ${meshTaskId}（agent=${t.agent || '?'}，status=cancelled，reason=${t.cancelReason || 'user'}）。${updated.length ? `已同步看板任务：${updated.join('、')}（活动卡改为 waiting 并停止跟踪/通知）。` : '未找到对应本地看板任务（仅取消网关任务）。'}` }
+            } catch (e) {
+              const msg = String(e?.message || e)
+              store.appendAudit({ type: 'dispatch_cancel_failed', meshTaskId, error: msg.slice(0, 200) })
+              if (e?.status === 409 || e?.status === 404) {
+                let mt = null
+                try { mt = await meshFetch('/tasks/' + encodeURIComponent(meshTaskId)) } catch { /* not found on old/new gateway */ }
+                if (e?.status === 404) {
+                  if (mt) return { text: `当前 agent-mesh 网关不支持取消运行中任务（路由不存在，需要 0.3.0+）；任务 ${meshTaskId} 仍存在，status=${mt.status}。本次未取消。` }
+                  return { text: `取消失败：任务 ${meshTaskId} 不存在（或当前 agent-mesh 网关版本过旧不支持取消，需要 0.3.0+）。本次未取消。` }
+                }
+                const st = mt?.status || e?.data?.status || 'unknown'
+                if (mt && mt.status === 'running' && mt.cancellable === false) return { text: `任务 ${meshTaskId} 正在运行但不可取消：agent-mesh 0.3.0 只支持取消它自己启动的本地 headless 子进程任务（hermes/codex/antigravity CLI/dsh headless）；DSH 桌面 IPC 注入、opencode HTTP、antigravity-desktop 等任务不可取消。` }
+                if (['done', 'error', 'cancelled'].includes(st)) return { text: `任务 ${meshTaskId} 已是 ${st} 状态，无需取消；未修改本地任务。` }
+                const detail = mt?.message || (e?.data && typeof e.data === 'object' ? e.data.message : '') || msg
+                return { text: `任务 ${meshTaskId} 当前不可取消（status=${st}）：${detail}` }
+              }
+              return { text: '取消派活失败：' + msg }
+            }
           }
           if (args.action === 'status') {
             if (!args.taskId) return { text: 'status 需要 taskId' }
             const t = await meshFetch('/tasks/' + encodeURIComponent(args.taskId))
             const result = t.result ? String(typeof t.result === 'string' ? t.result : JSON.stringify(t.result)).slice(0, 4000) : null
-            return { text: JSON.stringify({ id: t.id, agent: t.agent, status: t.status, createdAt: t.createdAt, startedAt: t.startedAt, finishedAt: t.finishedAt, durationMs: t.durationMs, result, error: t.error || null }, null, 1) }
+            return { text: JSON.stringify({ id: t.id, agent: t.agent, status: t.status, createdAt: t.createdAt, startedAt: t.startedAt, finishedAt: t.finishedAt, durationMs: t.durationMs, cancellable: t.cancellable, cancelledAt: t.cancelledAt || null, cancelReason: t.cancelReason || null, result, error: t.error || null }, null, 1) }
           }
           if (!args.agent || !args.message) return { text: 'send 需要 agent 和 message' }
           const existingId = String(args.existingTaskId || '').trim()

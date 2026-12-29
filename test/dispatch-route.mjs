@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { normalizeAgentName, originalSessionOfTask, planDispatchRoute, recentAgentSessions } from '../lib/dispatch-route.js'
+import { normalizeAgentName, originalSessionOfTask, planDispatchRoute, recentAgentSessions, formatDispatchSessions, taskCancelPatch } from '../lib/dispatch-route.js'
 import { dispatchMessageHash, findNewDshSession } from '../lib/dispatch-session-bind.js'
 import { buildDispatchLink } from '../lib/resume.js'
 
@@ -141,6 +141,23 @@ await ok('SELF-REVIEW 2026-12-29: dispatchMessageHash + findNewDshSession 精确
   }
 })
 
+await ok('SELF-REVIEW 2026-12-29: formatDispatchSessions/taskCancelPatch 支持 agent-mesh 0.3.0 原生会话列表与取消同步（活动卡 waiting，完成/暂停卡保留状态）', () => {
+  const rows = [
+    { id: 'session-a', title: '原会话', updatedAt: 1798559999000, cwd: 'D:/DSH Workspace', running: true },
+    { id: 'session-b', name: '旧格式', updated: '2026-12-29T21:00:00Z' },
+  ]
+  const text = formatDispatchSessions(rows)
+  assert.ok(text.includes('session-a · 原会话 ·') && text.includes('D:/DSH Workspace') && text.includes('运行中'))
+  assert.ok(text.includes('session-b · 旧格式 · 2026-12-29T21:00:00Z'))
+  assert.equal(formatDispatchSessions([]), '')
+  const meshTask = { id: 't_cancel', status: 'cancelled', cancelledAt: '2026-12-30T00:01:00.000Z', cancelReason: 'user' }
+  const active = taskCancelPatch({ id: 'task-1', status: 'doing', meshTaskId: 't_cancel', nextStep: '正在执行' }, meshTask, 1798559000000)
+  assert.equal(active.status, 'waiting'); assert.equal(active.meshStatus, 'cancelled'); assert.equal(active.trackedDone, true); assert.equal(active.notified, true); assert.ok(active.nextStep.includes('已取消'))
+  const review = taskCancelPatch({ id: 'task-2', status: 'review', meshTaskId: 't_cancel', nextStep: '等确认' }, meshTask, 1798559000000)
+  assert.equal(review.status, undefined, 'non-active task status preserved'); assert.equal(review.nextStep, undefined); assert.equal(review.meshStatus, 'cancelled')
+  assert.equal(taskCancelPatch({ id: 'task-3', status: 'doing', meshTaskId: 'other' }, meshTask, 1), null)
+})
+
 await ok('工具源码：dazongguan_dispatch 带 newSession 参数/自动路由守卫/DSH 会话索引兜底/明确续接或新建文案', () => {
   const src = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8')
   assert.ok(src.includes('planDispatchRoute(') && src.includes('recentAgentSessions('))
@@ -149,11 +166,12 @@ await ok('工具源码：dazongguan_dispatch 带 newSession 参数/自动路由�
   const help = fs.readFileSync(new URL('../lib/tool-help.js', import.meta.url), 'utf8')
   assert.ok(help.includes('newSession:true') && help.includes('dsh 不带 session 默认拒绝'))
   const guide = fs.readFileSync(new URL('../lib/insight.js', import.meta.url), 'utf8')
-  assert.ok(guide.includes('dsh 从了解你索引列近期会话') && guide.includes('newSession:true + cwd') && guide.includes('⚠ 新建会话（不是续接）'), 'injected dispatch guide must teach auto-resume and explicit newSession for dsh')
+  assert.ok(guide.includes('dsh 优先用 agent-mesh 0.3.0+ 原生列表') && guide.includes('旧网关回退了解你索引') && guide.includes('newSession:true + cwd') && guide.includes('⚠ 新建会话（不是续接）'), 'injected dispatch guide must teach auto-resume, native sessions, and explicit newSession for dsh')
   const eng = fs.readFileSync(new URL('../lib/engine.js', import.meta.url), 'utf8')
   assert.ok(eng.includes('findNewDshSession') && eng.includes('dispatch_session_bound') && eng.includes('patch.dispatchSession = boundSession'), 'tracker must write back explicit new-session ids')
   const idx = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8')
   assert.ok(idx.includes('dispatchMessageHash(dispatchMessage)') && idx.includes('pendingSessionBind') && idx.includes('新会话 id 会自动回写到任务'))
+  assert.ok(idx.includes("'send', 'status', 'agents', 'tasks', 'sessions', 'cancel'") && idx.includes("'/tasks/' + encodeURIComponent(meshTaskId) + '/cancel'") && idx.includes('formatDispatchSessions(rows)') && idx.includes('当前 agent-mesh 网关不支持取消'), '大总管必须优先原生 DSH 列表并接入 cancel 接口且对旧网关给出明确提示')
 })
 
 console.log(`\n${passed} dispatch-route checks passed`)

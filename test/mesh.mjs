@@ -11,6 +11,7 @@ assert.equal(meshStatusToTaskStatus('queued'), 'todo')
 assert.equal(meshStatusToTaskStatus('running'), 'doing')
 assert.equal(meshStatusToTaskStatus('done'), 'done')
 assert.equal(meshStatusToTaskStatus('error'), 'waiting')
+assert.equal(meshStatusToTaskStatus('cancelled'), 'waiting')
 assert.equal(meshStatusToTaskStatus('weird'), 'todo')
 assert.equal(meshResultText({ result: 'ok' }), 'ok')
 assert.equal(meshResultText({ result: { text: 'OK' } }), 'OK')
@@ -30,6 +31,23 @@ try {
     return true
   })
 } finally {
+  if (oldMeshUrl === undefined) delete process.env.AGENT_MESH_URL
+  else process.env.AGENT_MESH_URL = oldMeshUrl
+}
+
+// 0.3.0 cancel 的 409/404 需要保留状态码与 JSON 详情，供大总管给出“不可取消/旧网关不支持”的准确说明。
+const oldFetchForError = globalThis.fetch
+process.env.AGENT_MESH_URL = 'http://127.0.0.1:4317'
+globalThis.fetch = async () => new Response(JSON.stringify({ error: 'not_cancellable', status: 'running', message: 'only running headless tasks started as child processes by agent-mesh can be cancelled' }), { status: 409, headers: { 'content-type': 'application/json' } })
+try {
+  await assert.rejects(() => meshFetch('/tasks/t_x/cancel', { method: 'POST', body: {} }), (error) => {
+    assert.equal(error.status, 409)
+    assert.equal(error.data?.error, 'not_cancellable')
+    assert.match(error.message, /mesh 409: not_cancellable/)
+    return true
+  })
+} finally {
+  globalThis.fetch = oldFetchForError
   if (oldMeshUrl === undefined) delete process.env.AGENT_MESH_URL
   else process.env.AGENT_MESH_URL = oldMeshUrl
 }

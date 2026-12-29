@@ -19,7 +19,7 @@
 | 新会话发现与漏读防护 | 每 5 分钟跨 DSH 全部工作区、opencode、Hermes 扫描今日新建、改名、新消息/新活动和刚完成的会话，以日志真实事件时间和消息数为准（文件 mtime 变化不算）；把会话证据、未关联任务和读不到的源（盲区）作为固定输入交给管家并写入审计，未关联任务逐项要求说明立卡/并入/不立卡原因。核实不立卡的会话可用 `dazongguan_task action=no_card` 登记原因（进审计，不再每小时重复催）；日志没有收尾记录的强制停止会话标为「未收尾/可能已中断」而非进行中。同目录新会话不再被并入旧任务；旧会话和超过 24 小时的旧结果不重复上报。任务可通过 `sessionId`/`sessionIds` 绑定原会话。 |
 | 真实执行健康 | 每次心跳附管家会话真实执行统计：最近 72 小时与今日的成功/失败轮次、失败率、失败原因、最近一次失败，以及调度触发次数和系统失败审计；调度器跑过不等于执行成功，自评必须引用真实数字。 |
 | 每晚维护与任务盘点 | 默认 04:00 在后台单飞依次做「增量了解你 → 经验复盘 → 主动建议评审」，无新数据跳过；失败/超时在 8 小时补跑窗口内退避重试。03:00 左右做每晚任务状态盘点，核对全部未归档任务、纠正错位并找回漏项，盘点期间冻结自动推进。 |
-| 多 agent 派活 | 通过 `dazongguan_dispatch` 派给 DSH / opencode / Hermes / Antigravity（CLI 与桌面）；同一任务必须回原负责 agent 的原会话续接：带 `existingTaskId` 时自动沿用任务记录的原会话，传错 session 或改派其他 agent 会被拒绝；DSH 不带 session 默认拒绝并可用 `action=sessions agent=dsh` 从了解你索引查近期会话（含「大总管开发和维护」等原维护会话；已归档会话不显示）；确需新开会话必须显式 `newSession:true` + `cwd` 并附交接总结/目录/文档；回复明确区分「已续接原会话」与「⚠ 新建会话（不是续接）」。支持关联已有看板任务并自动跟踪结果，不重复建卡；显式 `newSession:true` 新开会话的 id 由任务跟踪自动回写（DSH headless 按派活时间+cwd+首条消息 hash 从会话日志认领），写回 `dispatchSession` 并清 `pendingSessionBind`，审计 `dispatch_session_bound`。 |
+| 多 agent 派活 | 通过 `dazongguan_dispatch` 派给 DSH / opencode / Hermes / Antigravity（CLI 与桌面）；同一任务必须回原负责 agent 的原会话续接：带 `existingTaskId` 时自动沿用任务记录的原会话，传错 session 或改派其他 agent 会被拒绝；DSH 不带 session 默认拒绝并可用 `action=sessions agent=dsh` 从了解你索引查近期会话（含「大总管开发和维护」等原维护会话；已归档会话不显示）；确需新开会话必须显式 `newSession:true` + `cwd` 并附交接总结/目录/文档；回复明确区分「已续接原会话」与「⚠ 新建会话（不是续接）」。支持关联已有看板任务并自动跟踪结果，不重复建卡；显式 `newSession:true` 新开会话的 id 由任务跟踪自动回写（DSH headless 按派活时间+cwd+首条消息 hash 从会话日志认领），写回 `dispatchSession` 并清 `pendingSessionBind`，审计 `dispatch_session_bound`。agent-mesh 0.3.0+ 网关下，`action=sessions agent=dsh` 优先使用其原生 DSH 会话列表（旧网关自动回退了解你索引）；新增 `action=cancel taskId=...` 可取消 agent-mesh 自己启动的本地 headless 运行任务（只支持 hermes/codex/antigravity CLI/dsh headless 子进程任务；桌面 IPC/opencode/antigravity-desktop 不可取消），成功会同步本地看板活动卡为 waiting 并停止跟踪/通知；旧网关明确返回不支持。 |
 | 关注与主动建议 | 独立关注页配置话题、来源、值得说的条件与频率；到点生成查看任务并回写结果。每轮与 DSH 日程同主题对账：两边都启用时提示重复并建议保留 DSH 日程，DSH 日程消失/过期时自动同步暂停关注，关注已停而日程仍启用时反向提示。值得做的事进入主动建议评审，可选「先提一嘴 / 主动调研 / 主动做」三档主动程度；外部副作用仍需你确认。 |
 | 失败告警与收件箱整理 | 任意 agent 在 30 分钟内出现 ≥3 个唯一会话失败/异常结束，按 agent 各自聚合为一条高优先级告警（绕过逐条噪声过滤，每 agent 30 分钟冷却）；已投递 24 小时仍未确认的旧事件自动归档；关注查看任务超过 24 小时未回写提醒一次。 |
 | 会话续接与轮换 | 上下文压力到阈值或手动请求时，在旧会话空闲后新建「大总管」会话：先投递上岗提示、成功后再切换，旧会话归档不删除，未读事件与任务继续；重启后能恢复中断的接管。 |
@@ -31,14 +31,14 @@
 
 ## 派活规则
 
-同一条任务或项目必须**回到原负责 agent 的原会话续接**：先查 `dazongguan_dispatch action=agents` 看任务归口，再用 `dazongguan_dispatch action=sessions agent=<agent>` 核对原会话（DSH 会从了解你的会话索引列出近期会话标题/工作区/id）；带 `existingTaskId` 发送时工具会自动沿用任务记录里的原会话（`dispatchSession`/`sessionId`/`sessionIds`/`sessionKeys`），无需手抄。传错 session 或把已有任务改派给别的 agent 会被拒绝；**DSH 不带 session 默认拒绝**（否则会新建一个不在原会话里的 headless 会话）。只有原会话确实过长/不可用，或用户明确要求换人时才调整：原会话过长也留在同一 agent，并显式传 `newSession:true` + `cwd`，在消息里写清任务总结、项目目录、已有文档与验收标准；全新任务才按能力匹配选择 agent。工具回复若出现「⚠ 新建会话（不是续接）」，必须核对是否派错。
+同一条任务或项目必须**回到原负责 agent 的原会话续接**：先查 `dazongguan_dispatch action=agents` 看任务归口，再用 `dazongguan_dispatch action=sessions agent=<agent>` 核对原会话（DSH 在 agent-mesh 0.3.0+ 走原生会话列表，旧网关自动回退了解你会话索引列出近期会话标题/工作区/id）；带 `existingTaskId` 发送时工具会自动沿用任务记录里的原会话（`dispatchSession`/`sessionId`/`sessionIds`/`sessionKeys`），无需手抄。传错 session 或把已有任务改派给别的 agent 会被拒绝；**DSH 不带 session 默认拒绝**（否则会新建一个不在原会话里的 headless 会话）。只有原会话确实过长/不可用，或用户明确要求换人时才调整：原会话过长也留在同一 agent，并显式传 `newSession:true` + `cwd`，在消息里写清任务总结、项目目录、已有文档与验收标准；全新任务才按能力匹配选择 agent。工具回复若出现「⚠ 新建会话（不是续接）」，必须核对是否派错。
 
 ## 安装与运行要求
 
 - 在 DSH 插件管理 / 插件市场搜索安装，或直接安装：
   - `dsh plugin --profile <profile> add dsh-dazongguan`
   - `dsh plugin --profile <profile> add github:tanson515/dsh-dazongguan`
-- 随包依赖 `@tanson515/agent-mesh`（`^0.2.2`，多 agent 派活）与 `dsh-shared-memory`（`^1.4.0`，经验共享），安装大总管时一并装下并自动管理版本：未装则装自带版、偏旧则更新、更新或相同则沿用用户版本、用户明确停用则尊重；缺失时对应能力降级，不影响任务看板与巡检等核心功能。
+- 随包依赖 `@tanson515/agent-mesh`（`^0.2.2 || ^0.3.0`，多 agent 派活；0.3.0 起声明兼容 DSH 0.4 并提供原生 DSH 会话列表与运行任务取消，旧 0.2.2 网关仍兼容）与 `dsh-shared-memory`（`^1.4.0`，经验共享），安装大总管时一并装下并自动管理版本：未装则装自带版、偏旧则更新、更新或相同则沿用用户版本、用户明确停用则尊重；缺失时对应能力降级，不影响任务看板与巡检等核心功能。
 - 运行环境：DSH **0.3.0-rc.1 及以上**（`engines.dsh >=0.3.0-rc.1 <0.5.0-0`，兼容 DSH 0.3.x 与 0.4.0-rc.1+ 的 workspace v3）；Node.js ≥ 22.15；Windows DSH 桌面版支持自动还原重启，其他宿主需手动重启。
 - 兼容性说明：已在 DSH 0.3.0-rc.5 上实测；0.4 适配基于官方类型、源码与升级指南并用 0.4 形状的测试夹具覆盖，升级 0.4 前建议备份 `workspace.json` / `schedule.json`（0.4 会把工作区存储单向升到 v3）。
 
@@ -90,6 +90,8 @@ DSH 插件管理 → 大总管：
 
 ## 文档变更记录
 
+
+- 2026-12-29：补充支持 agent-mesh 0.3.0 新特性（`action=sessions agent=dsh` 优先原生列表、旧网关回退；新增 `action=cancel` 取消运行中本地 headless 派活任务并同步看板/跟踪；依赖范围改为 `^0.2.2 || ^0.3.0`）；更新测试计数为 dispatch-route 9 项、engine 56 项。依据：agent-mesh 维护会话已将上游升级到 0.3.0（`237c02f`/`069b5e2`，DSH 0.4 兼容声明+原生接口），用户指示大总管继续升级消费该特性。
 - 2026-12-29：补充 `action=sessions agent=dsh` 过滤已归档会话说明；记录三条历史误开会话已通过宿主 `workspaceRegistry.archiveSession` 归档（日志保留未删除）。依据：用户确认「3. 归档即可」。
 - 2026-12-29：补充显式新开会话 id 自动回写说明（`pendingSessionBind` → 跟踪识别 mesh `result.sessionId` 或 DSH 会话日志时间/cwd/首条消息 hash → 写回 `dispatchSession`、`continued` 并记 `dispatch_session_bound`）；测试更新 dispatch-route 8 项/engine 55 项。依据：用户确认第 2 点需要自动回写新会话 id。
 - 2026-12-29：补充 `action=agents` 注入的派活规则与防错派说明同步（自动沿用原会话、DSH 从了解你索引查近期会话、必须显式 `newSession:true`+`cwd` 才新开、回复明确区分续接/新建），并在 `test/dispatch-route.mjs` 加校验。依据：派活防错收尾时发现 agent 目录内仍留有“不带 session 新建会话”的旧指引，会误导大总管。

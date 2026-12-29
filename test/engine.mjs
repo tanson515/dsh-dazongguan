@@ -747,6 +747,32 @@ await ok('SELF-REVIEW 2026-12-29: explicit newSession dispatch auto-binds new DS
   }
 })
 
+await ok('SELF-REVIEW 2026-12-29: tracked mesh cancelled task syncs board to waiting and stops polling/notify without a completion prompt', async () => {
+  const prevFetch = globalThis.fetch
+  const prevReport = store.loadState().lastTaskReport || {}
+  const now = Date.now() + 40 * 60 * 1000
+  store.upsertTask({ id: 'task-track-cancel', title: '取消跟踪测试', status: 'doing', source: 'dispatch', agent: 'opencode', meshTaskId: 'mesh-cancel-t', trackedDone: false, notified: false, nextStep: '正在执行（opencode）' })
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('/tasks/mesh-cancel-t')) return new Response(JSON.stringify({ taskId: 'mesh-cancel-t', id: 'mesh-cancel-t', agent: 'opencode', status: 'cancelled', cancelReason: 'user', cancelledAt: new Date(now).toISOString(), result: null }), { status: 200, headers: { 'content-type': 'application/json' } })
+    throw new Error('unexpected fetch ' + url)
+  }
+  const p0 = calls.prompt.length
+  try {
+    const r = await engine.trackDispatchTasks(now)
+    assert.ok(r.checked >= 1)
+    const t = store.loadTasks().find((x) => x.id === 'task-track-cancel')
+    assert.equal(t.status, 'waiting'); assert.equal(t.meshStatus, 'cancelled'); assert.equal(t.cancelReason, 'user')
+    assert.ok(t.nextStep.includes('本次派活已取消'))
+    assert.equal(t.trackedDone, true); assert.equal(t.notified, true)
+    assert.equal(calls.prompt.length, p0, 'cancelled task must not trigger a completion notice')
+    assert.ok(store.loadAudit(80).some((a) => a.type === 'dispatch_tracked_cancelled' && a.taskId === 'task-track-cancel'))
+  } finally {
+    globalThis.fetch = prevFetch
+    store.removeTask('task-track-cancel')
+    store.saveState({ ...store.loadState(), lastTaskReport: prevReport })
+  }
+})
+
 await ok('E2 stalled reminder skips archived tasks', async () => {
   const now = Date.now()
   const prevState = store.loadState()
