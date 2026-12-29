@@ -116,3 +116,5 @@
 - 热重载后大总管运行时把新会话 `session-6d74693b…` 绑定到了已 done 的 `task-insight-b080ed3978`（原有手工动作，非本轮代码写入）；该任务后续进展同步会按 done 规则跳过。建议大总管复核这条关联是否应改为新卡或拆分，避免旧完成卡接住新工作。
 
 **第二轮验证**：`test/discovery.mjs` 16 项、`test/progress.mjs` 14 项、`test/insight.mjs` 22 项；全量 `npm test` **21 套全部通过**（EXIT=0，日志 `D:\DSH Workspace\.tmp\npm-test-selfcheck.log`）。第二轮修复提交、文档同步与热重载验证见提交记录与内部执行记录。
+
+**第二轮提交与热重载实测**：代码+`CHANGELOG`/`DETAIL`/本说明提交 `54c8ff4` 已推送 `origin/main`。再次用 `plugin_manager set_plugin include:dazongguan` 停用→启用热重载（`application=applied`，未重启 DSH）后，真实 E6 于 **18:41:25–18:41:34** 执行新代码：`session_discovery` 审计扫描 DSH 12 工作区/12 会话、opencode 0、Hermes 1、盲区仅 Antigravity；今日 12 变化（新建 6、新消息/活动 8；其中新完成 5）、未关联 7、`added=0`（基线已存在，不重复通知）、`delivered=true`；触发摘要含新口径「其中新完成 5」「进展同步 核对 1 个新变化，更新 1 条任务」「关注对账：重复 1」；state.sessionDiscovery 更新于 18:41:25；价格 watch 仍启用并保持 DSH 日程关联，JEPA 仍暂停；热重载后审计无 error 类记录（近 6 分钟）。
