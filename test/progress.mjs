@@ -27,7 +27,7 @@ await ok('progress merge updates existing item and creates an item only for a ta
   const s1 = sess('s1', T0 + 3600000)
   const s2 = sess('s2', T0 + 7200000, { cwd: 'D:/newproj', title: '新项目' })
   const ledger = {
-    items: [{ id: 'wi:abc', title: '旧项', groups: ['opencode::D:/proj'], status: 'continue', agents: ['opencode'], samples: ['旧进展'], nextSteps: ['旧下一步'], recentAt: T0, sessionCount: 1 }],
+    items: [{ id: 'wi:abc', title: '旧项', groups: ['opencode::D:/proj'], status: 'continue', agents: ['opencode'], samples: ['旧进展'], nextSteps: ['旧下一步'], recentAt: T0, sessionCount: 1, sessionKeys: ['opencode:s1'], sessionIds: ['s1'], legacy: false, frozen: false }],
     sessionMeta: { 'opencode:s1': { key: s1.key, agent: 'opencode', id: 's1', title: s1.title, cwd: 'D:/proj', updatedAt: T0 } },
     sessions: { 'opencode:s1': { fp: 'old', state: 'continue', doing: '旧', nextStep: '旧下一步', result: '' } },
   }
@@ -177,7 +177,7 @@ await ok('runProgressSync: changed session → summarize once, update task with 
   try {
     const sOld = sess('old', T0, { title: '旧' })
     withProgressLedger(store, {
-      items: [{ id: 'wi:abc', title: '旧项', groups: ['opencode::D:/proj'], status: 'continue', recentAt: T0, samples: ['旧'], nextSteps: ['旧'] }],
+      items: [{ id: 'wi:abc', title: '旧项', groups: ['opencode::D:/proj'], status: 'continue', recentAt: T0, samples: ['旧'], nextSteps: ['旧'], sessionKeys: [sOld.key], sessionIds: [sOld.id], legacy: false, frozen: false }],
       sessions: { [sOld.key]: { fp: fp(sOld), state: 'continue', doing: '旧', nextStep: '旧', result: '' } },
       sessionMeta: { [sOld.key]: { key: sOld.key, agent: 'opencode', id: 'old', cwd: 'D:/proj', updatedAt: T0 } },
     })
@@ -365,6 +365,45 @@ await ok('SELF-REVIEW 2026-12-29: title fallback ignores done/paused tasks; manu
   assert.equal(card.progressNote, '本轮又推进了一步')
   assert.equal(card.autoProgress, undefined, 'manual task is not converted into auto-managed task')
   assert.equal(card.sessionId, s.id)
+})
+
+await ok('SELF-REVIEW 2026-12-29: title-matched active manual task without sessionId gets bound, not duplicated as a new task-insight card', () => {
+  const T = new Date(2026, 11, 29, 20, 42, 0).getTime()
+  const s = { key: 'dsh:session-resume', agent: 'dsh', id: 'session-resume', title: '简历内容更新与投递准备', cwd: 'D:/DSH Workspace', updatedAt: T, createdAt: T - 3600000, userCount: 3, assistantCount: 3, eventCount: 20, outcome: 'continue', lastAssistant: '简历已改好，等登录' }
+  const cache = { [s.key]: { fp: fp(s), state: 'waiting', doing: '等登录招聘网站', result: '', nextStep: '等老板登录后继续投递', updatedAt: T } }
+  const tasks = [{ id: 'task-1798537049917-2995', title: '简历内容更新与投递准备', status: 'waiting', nextStep: '等老板登录后继续投递', source: 'agent', updatedAt: T - 1000 }]
+  const r = mergeProgressItems({ items: [], sessionMeta: {}, sessions: {} }, [s], cache, T + 1000, { tasks })
+  assert.equal(r.unlinked.length, 0); assert.equal(r.ledger.items.length, 1)
+  const item = r.ledger.items[0]
+  assert.equal(r.boundTaskIds[item.id], tasks[0].id, 'merge knows the title-matched active task')
+  const ap = applyProgressToTasks(tasks, r.ledger.items, { touchedIds: r.touchedIds, now: T + 1000, taskBindings: r.boundTaskIds })
+  assert.equal(ap.created, 0, 'must not create a duplicate task-insight card')
+  assert.equal(ap.tasks.length, 1)
+  const t = ap.tasks[0]
+  assert.equal(t.sessionId, s.id); assert.deepEqual(t.sessionKeys, [s.key]); assert.deepEqual(t.sessionIds, [s.id])
+  assert.equal(t.status, 'waiting'); assert.equal(t.nextStep, '等老板登录后继续投递'); assert.equal(t.source, 'agent')
+  assert.equal(t.progressNote, '等登录招聘网站')
+})
+
+await ok('SELF-REVIEW 2026-12-29: progress never revives legacy/frozen items or binds new sessions to done/paused tasks; such sessions go unlinked', () => {
+  const T = new Date(2026, 11, 29, 20, 50, 0).getTime()
+  const s = { key: 'dsh:session-new-topic', agent: 'dsh', id: 'session-new-topic', title: '全新的独立主题', cwd: 'D:/DSH Workspace', updatedAt: T, createdAt: T - 3600000, userCount: 2, assistantCount: 2, eventCount: 10, outcome: 'continue', lastAssistant: '新主题进展' }
+  const cache = { [s.key]: { fp: fp(s), state: 'continue', doing: '新主题进行中', result: '', nextStep: '', updatedAt: T } }
+  const legacyTask = { id: 'task-insight-legacy', insightId: 'wi:legacy', title: '旧短剧', status: 'waiting', source: 'insight' }
+  // 迁移前的旧项连 legacy/frozen 标记都没有：progress 也不能按目录/标题把它当旧项继续塞新会话
+  const legacyItem = { id: 'wi:legacy', title: '旧短剧', status: 'continue', groups: ['dsh::D:/DSH Workspace'], samples: ['旧进展'], nextSteps: [], sessionKeys: [], sessionCount: 13, agents: ['dsh'] }
+  const r = mergeProgressItems({ items: [legacyItem], sessionMeta: {}, sessions: {}, sessionOwner: {} }, [s], cache, T + 1000, { tasks: [legacyTask] })
+  assert.equal(r.unlinked.length, 1, 'new session is not absorbed into frozen legacy item')
+  assert.deepEqual(r.ledger.items[0].sessionKeys, []); assert.deepEqual(r.ledger.items[0].samples, ['旧进展']); assert.equal(r.ledger.items[0].status, 'continue')
+  assert.equal(r.boundTaskIds['wi:legacy'], undefined)
+  // frozen bound item（任务 done）：session 新变化也不得改写 item，交给发现/大总管另立新工作
+  const doneTask = { id: 'task-done-old', insightId: 'wi:frozen', title: '已交付工作', status: 'done', source: 'insight' }
+  const frozenItem = { id: 'wi:frozen', title: '已交付工作', status: 'done', legacy: false, frozen: true, origin: 'insight', groups: ['dsh::D:/DSH Workspace'], samples: ['旧成果'], nextSteps: [], sessionKeys: [s.key], sessionIds: [s.id], sessionCount: 1, agents: ['dsh'] }
+  const r2 = mergeProgressItems({ items: [frozenItem], sessionMeta: {}, sessions: {}, sessionOwner: { [s.key]: 'wi:frozen' } }, [s], cache, T + 2000, { tasks: [doneTask] })
+  assert.equal(r2.unlinked.length, 1)
+  const after = r2.ledger.items.find((x) => x.id === 'wi:frozen')
+  assert.deepEqual(after.samples, ['旧成果']); assert.equal(after.status, 'done'); assert.deepEqual(after.sessionKeys, [s.key])
+  assert.equal(r2.boundTaskIds['wi:frozen'], undefined)
 })
 
 console.log(`\n${passed} progress checks passed`)

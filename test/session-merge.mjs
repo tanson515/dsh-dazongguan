@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createStore } from '../lib/store.js'
 import { normalizeSessionOwnership, findTaskForItem, taskSessionKeys } from '../lib/session-ownership.js'
-import { mergeSessionScopedItems, diffSessionScopedShadow } from '../lib/session-merge.js'
+import { mergeSessionScopedItems, diffSessionScopedShadow, adoptShadowPreviewItems, applyShadowPreviewUpdates } from '../lib/session-merge.js'
 import { finalizeInsight, syncTasksFromLedger, sessionFingerprint } from '../lib/insight.js'
 
 let passed = 0
@@ -61,6 +61,16 @@ await ok('normalizeSessionOwnership：旧项无依据 → legacy+frozen 只读�
   // 任务辅助
   assert.deepEqual(taskSessionKeys(tasks[1], r.ledger.sessionMeta).sort(), ['dsh:session-bound'])
   assert.equal(findTaskForItem(r.ledger.items.find((x) => x.id === 'wi:sess-a'), tasks)?.id, 't-progress')
+  // 冲突：旧任务显式 sessionId 指向的会话已由 progress 项持有 sessionOwner → progress 归属优先，旧项丢键转 legacy 只读
+  const conflict = normalizeSessionOwnership({
+    items: [{ id: 'wi:old-conflict', title: '旧任务' }, { id: 'wi:progress-owner', title: '进度项', sessionKeys: ['dsh:session-conf'] }],
+    sessionMeta: { 'dsh:session-conf': { id: 'session-conf', agent: 'dsh' } },
+    sessionOwner: { 'dsh:session-conf': 'wi:progress-owner' },
+  }, [{ id: 't-conflict', insightId: 'wi:old-conflict', status: 'doing', sessionId: 'session-conf' }], T)
+  const lost = conflict.ledger.items.find((x) => x.id === 'wi:old-conflict')
+  assert.deepEqual(lost.sessionKeys, []); assert.deepEqual(lost.sessionIds, []); assert.equal(lost.legacy, true); assert.equal(lost.frozen, true)
+  assert.deepEqual(conflict.ledger.items.find((x) => x.id === 'wi:progress-owner').sessionKeys, ['dsh:session-conf'])
+  assert.equal(conflict.ledger.sessionOwner['dsh:session-conf'], 'wi:progress-owner')
 })
 
 await ok('mergeSessionScopedItems：同目录新会话各自成项，legacy 旧项完全不变；合法并入活跃项才合并，借 legacy/frozen id 被拒', async () => {
@@ -143,6 +153,41 @@ await ok('mergeSessionScopedItems：LLM 失败/漏项/重复键/未知键 → �
   assert.deepEqual(fr.samples, ['冻']); assert.equal(fr.status, 'done')
 })
 
+await ok('SELF-REVIEW 2026-12-29：归档会话从活跃项 sessionKeys/sessionIds 清理；全部归档则冻结保留；legacy/frozen 历史不动', async () => {
+  const a1 = mkS('arch1', { title: '活跃一' }), a2 = mkS('arch2', { title: '归档二' })
+  const cache = cacheOf([[a1, { state: 'continue', doing: '继续' }]])
+  const items = [
+    { id: 'wi:active-arch', title: '活跃项', summary: '', status: 'continue', samples: [], nextSteps: [], sessionKeys: [a1.key, a2.key], sessionIds: [a1.id, a2.id], sessionCount: 2, legacy: false, frozen: false, origin: 'progress', groups: [] },
+    { id: 'wi:frozen-arch', title: '冻结历史', summary: '', status: 'done', samples: [], nextSteps: [], sessionKeys: [a2.key], sessionIds: [a2.id], sessionCount: 1, legacy: false, frozen: true, origin: 'insight', groups: [] },
+  ]
+  const llm = fakeLlm(new Error('no LLM needed'))
+  const r = await mergeSessionScopedItems({ prevItems: items, sessions: [a1], cache, changedKeys: new Set(), llm, now: T, archivedKeys: new Set([a2.key]) })
+  const act = r.items.find((x) => x.id === 'wi:active-arch')
+  assert.deepEqual(act.sessionKeys, [a1.key]); assert.deepEqual(act.sessionIds, [a1.id]); assert.equal(act.sessionCount, 1); assert.equal(act.frozen, false)
+  assert.equal(r.stats.archivedKeysRemoved, 1)
+  assert.deepEqual(r.items.find((x) => x.id === 'wi:frozen-arch').sessionKeys, [a2.key], 'frozen 历史项不动')
+  const r2 = await mergeSessionScopedItems({ prevItems: [act], sessions: [], cache: {}, changedKeys: new Set(), llm, now: T + 1, archivedKeys: new Set([a1.key]) })
+  const allGone = r2.items.find((x) => x.id === 'wi:active-arch')
+  assert.deepEqual(allGone.sessionKeys, []); assert.equal(allGone.sessionCount, 0); assert.equal(allGone.frozen, true, '全部会话归档的项保留为冻结历史')
+  // 影子预览认领：progress 已绑定的会话优先；只认领仍空闲的会话并重算 id；legacy/frozen 不认领
+  const base = [{ id: 'wi:progress', sessionKeys: ['dsh:arch1'], sessionIds: ['arch1'], legacy: false, frozen: false }]
+  const preview = [
+    { id: 'wi:sc-old', title: '旧预览', status: 'continue', sessionKeys: ['dsh:arch1', 'dsh:arch2'], sessionIds: ['arch1', 'arch2'], sessionCount: 2, samples: [], nextSteps: [], legacy: false, frozen: false },
+    { id: 'wi:sc-legacy', title: '不该认领', sessionKeys: ['dsh:arch3'], legacy: true, frozen: true },
+  ]
+  const adopted = adoptShadowPreviewItems(base, preview)
+  assert.equal(adopted.length, 1); assert.deepEqual(adopted[0].sessionKeys, ['dsh:arch2']); assert.notEqual(adopted[0].id, 'wi:sc-old'); assert.ok(adopted[0].id.startsWith('wi:sc-')); assert.equal(adopted[0].legacy, false)
+  assert.deepEqual(base[0].sessionKeys, ['dsh:arch1'], '不修改当前台账已有项')
+  // 影子期间已归属活跃项的刷新：预览比当前项新且 keys 一致才采用；progress 已更新（updatedAt 更新）则保留当前
+  const live = [{ id: 'wi:active', title: '活跃', summary: '', status: 'continue', samples: ['旧'], nextSteps: [], sessionKeys: ['dsh:x'], sessionIds: ['x'], updatedAt: 100, legacy: false, frozen: false }]
+  const prevSnap = [{ ...live[0], status: 'done', samples: ['旧', '新'], nextSteps: ['下一步'], updatedAt: 200 }]
+  const up = applyShadowPreviewUpdates(live, prevSnap)
+  assert.equal(up.updated, 1); assert.deepEqual(up.items[0].samples, ['旧', '新']); assert.equal(up.items[0].status, 'done'); assert.equal(up.items[0].title, '活跃')
+  const newerLive = [{ ...live[0], updatedAt: 300, samples: ['progress 更新'] }, { ...live[0], id: 'wi:other', sessionKeys: ['dsh:y'], sessionIds: ['y'] }]
+  const r2up = applyShadowPreviewUpdates(newerLive, [{ ...prevSnap[0], id: 'wi:other', sessionKeys: ['dsh:z'], updatedAt: 999 }])
+  assert.equal(r2up.updated, 0); assert.equal(r2up.items, newerLive, 'updatedAt 已更新或 keys 不一致时不采用旧预览')
+})
+
 // ── finalizeInsight 集成（隔离 DSH_HOME，不读真实用户数据）────────────────────
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-session-merge-'))
 const HOME = path.join(ROOT, 'dsh-home')
@@ -167,7 +212,7 @@ function freshSessionFromLog() {
   // 与 readDshSessions 产出字段一致
   return { key: `dsh:${NEW_SID}`, id: NEW_SID, agent: 'dsh', title: '新工作会话', cwd: 'D:/DSH Workspace', createdAt: T - 3600000, updatedAt: T - 3500000, userCount: 1, assistantCount: 1, eventCount: 5, outcome: 'done', turnEndKind: 'completed', lastTurnEndAt: T - 3500000, userTexts: ['帮我做新工作'], lastAssistant: '新工作已处理', stateHint: 'done', role: 'default', isSub: false }
 }
-function makeFinalizeStore(name, mode) {
+function makeFinalizeStore(name, mode, { empty = false } = {}) {
   const store = createStore(path.join(ROOT, name))
   const s = store.loadSettings()
   s.enabled = true; s.onboardingDone = true; s.onboardingStage = 'ready'; s.channels.sessionId = 'owner-x'; s.channels.windowsToast = false
@@ -176,7 +221,7 @@ function makeFinalizeStore(name, mode) {
   const sNew = freshSessionFromLog()
   const prevItem = { id: 'wi:old-keep', title: '旧完成项', summary: '旧摘要', status: 'done', groups: ['dsh::D:/DSH Workspace'], samples: ['旧进展'], nextSteps: [] }
   const ledger = {
-    generatedAt: T - 86400000, days: 7, lastScanAt: T - 7200000, items: [prevItem], sessionMeta: { 'dsh:old-session': { key: 'dsh:old-session', agent: 'dsh', id: 'old-session', title: '旧会话', cwd: 'D:/DSH Workspace', updatedAt: T - 8 * 86400000 } },
+    generatedAt: T - 86400000, days: 7, lastScanAt: T - 7200000, items: empty ? [] : [prevItem], sessionMeta: { 'dsh:old-session': { key: 'dsh:old-session', agent: 'dsh', id: 'old-session', title: '旧会话', cwd: 'D:/DSH Workspace', updatedAt: T - 8 * 86400000 } },
     sessions: { [sNew.key]: { fp: sessionFingerprint(sNew), state: 'done', doing: '新工作已完成', result: '新工作结果', nextStep: '', updatedAt: sNew.updatedAt } },
     resultsSeen: { 'dsh:session-old': '旧结果' }, pendingResults: [], newResults: [], habits: { habits: [] }, roster: { generatedAt: 0, agents: [] },
   }
@@ -219,6 +264,55 @@ await ok('finalizeInsight 开启模式：旧项冻结保留、未归属新会话
   assert.ok(card); assert.equal(card.status, 'review', 'nightly auto-created card from done item must be review, not done')
   assert.equal(card.sessionId, NEW_SID); assert.deepEqual(card.sessionKeys, [`dsh:${NEW_SID}`])
   assert.equal(synced.tasks.some((t) => t.insightId === 'wi:old-keep'), false, 'legacy old item should not auto-create a new task')
+})
+
+await ok('SELF-REVIEW 2026-12-29：影子→on 切换无新变化时也认领预览里的 wi:sc- 新项（不出现影子期会话漏项）', async () => {
+  const { store } = makeFinalizeStore('store-switch', 'shadow')
+  const sh = await finalizeInsight({ llm: finalizeLlm(), settings: store.loadSettings(), store, now: T + 1000, audit: () => {} })
+  const previewNew = (sh.sessionScopedShadow?.previewItems || []).find((x) => x.id.startsWith('wi:sc-'))
+  assert.ok(previewNew, 'shadow preview contains new session item')
+  assert.equal(sh.items.some((x) => x.id === previewNew.id), false, 'shadow did not write preview to visible items')
+  const s = store.loadSettings(); s.insight = { sessionScopedMerge: 'on' }; store.saveSettings(s)
+  const next = await finalizeInsight({ llm: finalizeLlm(), settings: store.loadSettings(), store, now: T + 2000, audit: () => {} })
+  const adopted = next.items.find((x) => x.id === previewNew.id)
+  assert.ok(adopted, 'switching to on must adopt preview item even when no session changed since shadow run')
+  assert.deepEqual(adopted.sessionKeys, [`dsh:${NEW_SID}`]); assert.equal(next.sessionOwner[`dsh:${NEW_SID}`], adopted.id)
+  assert.equal(next.insightSessionMerge.mode, 'on'); assert.equal(next.insightSessionMerge.stats.adoptedFromShadow, 1); assert.equal(next.sessionScopedShadow, null)
+  assert.equal(next.items.find((x) => x.id === 'wi:old-keep').legacy, true)
+})
+
+await ok('SELF-REVIEW 2026-12-29：首次空台账即使配置 shadow 也自动按会话级 on 建立可见工作项；off 回退旧逻辑不崩', async () => {
+  const { store } = makeFinalizeStore('store-first', 'shadow', { empty: true })
+  const next = await finalizeInsight({ llm: finalizeLlm(), settings: store.loadSettings(), store, now: T + 1000, audit: () => {} })
+  assert.equal(next.insightSessionMerge.mode, 'on')
+  const ni = next.items.find((x) => x.sessionKeys?.includes(`dsh:${NEW_SID}`))
+  assert.ok(ni && ni.id.startsWith('wi:sc-'))
+  // off 回退：旧合并 LLM 失败时不破坏旧项
+  const { store: storeOff } = makeFinalizeStore('store-off', 'off')
+  const nextOff = await finalizeInsight({ llm: finalizeLlm(), settings: storeOff.loadSettings(), store: storeOff, now: T + 1000, audit: () => {} })
+  assert.equal(nextOff.insightSessionMerge.mode, 'off')
+  assert.ok(Array.isArray(nextOff.items) && nextOff.items.some((x) => x.title === '旧完成项'), 'rollback off path keeps old item')
+})
+
+await ok('SELF-REVIEW 2026-12-29：归档会话在 finalize on 模式无新变化时也会清键；全部归档的活跃项冻结保留，不残留 owner', async () => {
+  const { store } = makeFinalizeStore('store-archive', 'on')
+  const lg = store.loadLedger()
+  lg.items.push({ id: 'wi:active-arch', title: '活跃会话项', summary: '摘要', status: 'continue', samples: ['旧进展'], nextSteps: [], sessionKeys: [`dsh:${NEW_SID}`], sessionIds: [NEW_SID], sessionCount: 1, legacy: false, frozen: false, origin: 'progress', groups: ['dsh::D:/DSH Workspace'] })
+  lg.sessionOwner = { [`dsh:${NEW_SID}`]: 'wi:active-arch' }
+  // 另一个与归档无关的已缓存旧会话：归档事件不能把全部未归属旧会话都当成 fresh 送 LLM
+  lg.sessionMeta['dsh:session-other'] = { key: 'dsh:session-other', agent: 'dsh', id: 'session-other', title: '未归属旧会话', cwd: 'D:/DSH Workspace', updatedAt: T - 60000 }
+  lg.sessions['dsh:session-other'] = { fp: 'old-fp', state: 'continue', doing: '旧未归属', result: '', nextStep: '', updatedAt: T - 60000 }
+  store.saveLedger(lg)
+  const wf = path.join(HOME, 'storages', 'workspace.json')
+  fs.writeFileSync(wf, JSON.stringify({ global: { archivedSessionIds: [NEW_SID] } }))
+  try {
+    const next = await finalizeInsight({ llm: finalizeLlm(), settings: store.loadSettings(), store, now: T + 3000, audit: () => {} })
+    const it = next.items.find((x) => x.id === 'wi:active-arch')
+    assert.deepEqual(it.sessionKeys, []); assert.deepEqual(it.sessionIds, []); assert.equal(it.sessionCount, 0); assert.equal(it.frozen, true)
+    assert.equal(next.sessionOwner[`dsh:${NEW_SID}`], undefined)
+    assert.equal(next.items.find((x) => x.id === 'wi:old-keep').legacy, true)
+    assert.equal(next.items.some((x) => (x.sessionKeys || []).includes('dsh:session-other')), false, 'archiving one session must not turn all cached unowned sessions into fresh LLM work')
+  } finally { fs.writeFileSync(wf, JSON.stringify({ global: { archivedSessionIds: [] } })) }
 })
 
 try {
