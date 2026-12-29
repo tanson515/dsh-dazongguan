@@ -65,3 +65,14 @@
 - `dazongguan_dispatch action=cancel taskId=t_my8vh61a_df8954`（旧网关已有任务）实测返回：`当前 agent-mesh 网关不支持取消运行中任务（路由不存在，需要 0.3.0+）；任务 t_my8vh61a_df8954 仍存在，status=done。本次未取消。` 未误报成功、未改任务；审计记 `dispatch_cancel_failed`。
 - 新特性在 0.3.0 网关生效路径已由隔离真实 0.3.0 gateway 契约实测覆盖；待 npm/本机 0.3.0 生效后可再做一次线上 `action=sessions` 原生 & `action=cancel` 实测。
 - 最终提交 `cc71533` 已推 origin/main；全量 23 套测试 EXIT=0；热重载 applied、未重启 DSH、未发版、未改真实任务/会话。
+
+### npm 发布与本机安装进展（2026-12-30 01:03）
+
+- 老板回复「过了npm」后实测：`npm view @tanson515/agent-mesh version = 0.3.0`、`dist-tags.latest = 0.3.0`（发布时间 2026-12-30 01:00:49 +08，shasum `60365a1193a6a21d865446e23106479eb6969cf3`）；维护会话核验：老板直接批准了旧 staged（未 reject），npm 包内代码/配置/locale 与仓库 `069b5e2` 完全一致，仅 README/README.en/CHANGELOG 是修正前 3 行措辞；GitHub main/tag/Release 为修正版 `069b5e2`。
+- agent-mesh 维护会话已备份 profile，经 `plugin_manager remove_bundle @tanson515/agent-mesh`（applied，旧 0.2.2 网关停止）→ `install_bundle @tanson515/agent-mesh@0.3.0`（changed=true，**application=restart-required，reason=package-moved**）：本机 profile 已 installed 0.3.0（package.json spec 0.3.0，node_modules 代码哈希与仓库一致），但新插件尚未加载；**4317 当前 NOT LISTENING**，DSH 主进程未重启（遵守不擅自重启）。
+- 大总管已升级支持（`cc71533`/`b81600f`）；等老板手动重启 DSH 使 agent-mesh 0.3.0 生效后，立即做线上验收（`/health`=0.3.0、`/agents/dsh/sessions` 原生、大总管 action=sessions 原生路径、action=cancel 真实 409/成功路径）。重启前大总管 dispatch 暂不可用属于升级窗口。
+- DSH 0.4 仍仅源码/接口核对，未实机；npm 包内旧文档措辞是否后续发补丁版由老板决定。
+
+## 变更记录
+
+- 2026-12-30 01:03：记录老板「过了npm」后的 npm 0.3.0 发布、包内容核验、本机 profile 安装 0.3.0 与 restart-required/4317 暂未监听状态，以及待老板重启后验收步骤。依据：npm 实测、agent-mesh 维护会话报告/本会话热重载与网关检查。
