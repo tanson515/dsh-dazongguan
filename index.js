@@ -614,7 +614,17 @@ export function apply(ctx, config = {}) {
             try { d = await meshFetch('/agents/' + encodeURIComponent(args.agent) + '/sessions?limit=' + nativeLimit) } catch (e) { meshError = String(e?.message || e) }
             if (d && d.supported) {
               const rows = args.agent === 'dsh' ? visibleDshSessions(d.sessions || [], 12) : (d.sessions || [])
-              const note = args.agent === 'dsh' ? '已剔除 mnemon 内部运行会话，最多 12 条' : ''
+              if (args.agent === 'dsh' && rows.length < 12) {
+                // 原生最近会话里夹着大量 mnemon 内部会话，可能把较早的真实会话挤出 limit=50；用本地索引补足，原生字段优先。
+                const seen = new Set(rows.map((r) => String(r.id)))
+                const archivedIds = readDshArchivedIds()
+                for (const s of recentAgentSessions(store.loadLedger(), 'dsh', 12, archivedIds)) {
+                  if (rows.length >= 12) break
+                  if (seen.has(String(s.id))) continue
+                  rows.push(s); seen.add(String(s.id))
+                }
+              }
+              const note = args.agent === 'dsh' ? 'agent-mesh 原生列表优先 + 了解你索引补足；已剔除 mnemon 内部运行会话，最多 12 条' : ''
               return { text: `近期 ${args.agent} 会话（agent-mesh 原生列表${note ? `；${note}` : ''}）：\n` + (formatDispatchSessions(rows) || '没有会话') + '\n（带 session=<上面的 id> 才是续接该会话；不带 session 会新建会话。）' }
             }
             // agent-mesh 的 DSH 适配器不支持列会话：用本地「了解你」会话索引兜底，避免大总管找不到原维护会话。
