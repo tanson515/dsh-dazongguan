@@ -10,7 +10,7 @@ import { parseDshSessionLog } from '../lib/dsh-session-log.js'
 import { discoverSessionChanges, buildSessionDiscoveryBlock, collectDiscoverySources, markDiscoveryNotified, discoverySummaryText } from '../lib/session-discovery.js'
 import { reconcileWatchSchedules, readDshSchedules, buildWatchScheduleBlock, matchWatchSchedule, watchScheduleShortNotice } from '../lib/watch-schedule.js'
 import { computeExecHealth, buildExecHealthBlock, summarizeTurnLog } from '../lib/exec-health.js'
-import { filterStaleNewResults, isFreshActivity } from '../lib/insight.js'
+import { filterStaleNewResults, isFreshActivity, latestTaskActivity } from '../lib/insight.js'
 
 let passed = 0
 async function ok(name, fn) {
@@ -96,6 +96,10 @@ await ok('parseDshSessionLog: uses event time and outcome, keeps latest title', 
   const r = parseDshSessionLog(text)
   assert.equal(r.meta.lastEventAt, 1500); assert.equal(r.meta.eventCount, 6); assert.equal(r.meta.assistantCount, 1); assert.equal(r.meta.userCount, 1)
   assert.equal(r.meta.outcome, 'failed'); assert.equal(r.meta.lastTurnEndKind, 'error'); assert.equal(r.meta.title, '新标题')
+  // 失败/完成之后又开了新一轮（turn/start 或老板新消息）但还没 turn/end：真实状态应为进行中，不能继续挂上一轮的 failed
+  const resumed = [...text.split('\n'), JSON.stringify({ type: 'turn/start', time: 1600, data: { turn: 2 } }), JSON.stringify({ type: 'user/message', time: 1700, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '再试一次' }] } })].join('\n')
+  const rr = parseDshSessionLog(resumed)
+  assert.equal(rr.meta.outcome, ''); assert.equal(rr.meta.lastTurnEndKind, 'error'); assert.equal(rr.meta.userCount, 2)
 })
 
 let p1
@@ -226,6 +230,13 @@ await ok('首次扫描时：更早创建但今天有新活动的会话记为“�
   assert.ok(it.flags.includes('activity') && !it.flags.includes('new'))
   assert.ok(p.candidates.length === 1 && p.candidates[0].title.startsWith('今日新活动（已完成）：') && p.candidates[0].meta.sig === 'active')
   assert.ok(buildSessionDiscoveryBlock(p).includes('[新活动+新完成]'))
+  // 同名 done/paused 旧任务不算“已关联”，只有活跃任务才算；避免标题 fallback 把旧已完成任务误当当前任务吞掉新会话
+  st.saveTasks([{ id: 'task-old-same', title: '继续推进的老项目', status: 'done', source: 'agent' }, { id: 'task-old-paused', title: '继续推进的老项目（补充）', status: 'paused', source: 'agent' }])
+  const pDone = await discoverSessionChanges({ store: st, settings: st.loadSettings(), now: NOW + 1000, paths: { dshRoot: path.join(rootA, 'sessions'), workspaceFile: path.join(rootA, 'workspace.json'), opencodeDb: path.join(ROOT, 'no-oc.db'), hermesDb: path.join(ROOT, 'no-h.db') } })
+  assert.equal(pDone.changes[0].linkedTaskId, ''); assert.equal(pDone.unlinked.length, 1)
+  st.saveTasks([{ id: 'task-active-same', title: '继续推进的老项目（继续中）', status: 'doing', source: 'agent' }])
+  const pActive = await discoverSessionChanges({ store: st, settings: st.loadSettings(), now: NOW + 2000, paths: { dshRoot: path.join(rootA, 'sessions'), workspaceFile: path.join(rootA, 'workspace.json'), opencodeDb: path.join(ROOT, 'no-oc.db'), hermesDb: path.join(ROOT, 'no-h.db') } })
+  assert.equal(pActive.changes[0].linkedTaskId, 'task-active-same'); assert.equal(pActive.unlinked.length, 0)
 })
 
 // ── 关注 ↔ DSH 日程对账 ─────────────────────────────────────────────────────
@@ -265,6 +276,7 @@ await ok('关注对账 apply：重复跟踪只提示不擅自取消价格关注�
   assert.equal(price.dshScheduleId, 'schedule-price'); assert.ok(price.dshScheduleTitle.includes('内存与SSD查价'))
   assert.equal(jepa.enabled, false, '原关联的 DSH 日程消失 → 自动同步暂停')
   assert.equal(jepa.scheduleSync.kind, 'auto_disabled'); assert.equal(jepa.scheduleSync.reason, 'schedule_gone')
+  assert.equal(jepa.scheduleSync.scheduleId, 'schedule-jepa-removed'); assert.equal(jepa.dshScheduleId, '', '失效的日程关联要清掉，手动重新启用时不被同一旧关联反复暂停')
   assert.equal(other.dshScheduleId, undefined)
   const audits = store2.loadAudit(200)
   assert.ok(audits.some((a) => a.type === 'watch_auto_disabled_schedule_gone' && a.watchId === 'w:jepa'))
@@ -278,6 +290,10 @@ await ok('关注对账 apply：重复跟踪只提示不擅自取消价格关注�
   const rep2 = reconcileWatchSchedules({ store: store2, now: NOW + 1000, dshHome: HOME, apply: true })
   assert.equal(rep2.autoDisabled.length, 0); assert.equal(rep2.duplicates.length, 1)
   assert.equal(store2.loadAudit(200).filter((a) => a.type === 'watch_schedule_duplicate' && a.watchId === 'w:price').length, 1)
+  // 老板手动重新启用已同步暂停的关注：没有匹配的 active 日程时保持启用，不被同一失效关联再次自动暂停
+  const ws3 = store2.loadWatches(); const jw = ws3.items.find((w) => w.id === 'w:jepa'); jw.enabled = true; store2.saveWatches(ws3)
+  const repRe = reconcileWatchSchedules({ store: store2, now: NOW + 2000, dshHome: HOME, apply: true })
+  assert.equal(repRe.autoDisabled.length, 0); assert.equal(store2.loadWatches().items.find((w) => w.id === 'w:jepa').enabled, true)
 })
 
 await ok('关注对账 apply=false 只读不写（JEPA 场景对新 store 也只提示不同步改数据）；schedule.json 缺失报盲区不改 watch', () => {
@@ -312,6 +328,18 @@ await ok('执行健康：从 owner 会话 turn/end 统计 72h 真实成功/失�
   assert.equal(miss.available, false)
   const mb = buildExecHealthBlock(miss)
   assert.ok(mb.includes('读不到') && mb.includes('不能自称'))
+})
+
+await ok('SELF-REVIEW 2026-12-29: latestTaskActivity 优先任务 sessionId/sessionKeys，不让无 insightId 的人工任务被误报停滞', () => {
+  const meta = NOW - 2 * 3600000
+  const ledger = { sessionMeta: { 'dsh:session-bound': { id: 'session-bound', agent: 'dsh', updatedAt: meta }, 'opencode:x': { id: 'x', agent: 'opencode', updatedAt: NOW }, 'dsh:session-y': { id: 'session-y', agent: 'dsh', cwd: 'D:/x', updatedAt: NOW - 3600000 } }, items: [{ id: 'wi:old', groups: ['dsh::D:/x'], recentAt: NOW - 30 * 3600000 }] }
+  const task = { id: 't', status: 'doing', sessionId: 'session-bound', updatedAt: NOW - 10 * 3600000 }
+  assert.equal(latestTaskActivity(task, null, ledger, task.updatedAt), meta)
+  const taskByKey = { id: 't2', status: 'doing', sessionKeys: ['opencode:x'], updatedAt: NOW - 10 * 3600000 }
+  assert.equal(latestTaskActivity(taskByKey, null, ledger, taskByKey.updatedAt), NOW)
+  // 没有绑定会话时退回工作项（旧分组）再退回任务时间
+  assert.equal(latestTaskActivity({ id: 't3', updatedAt: NOW - 10 * 3600000 }, { id: 'wi:old', groups: ['dsh::D:/x'] }, ledger, NOW - 10 * 3600000), NOW - 3600000)
+  assert.equal(latestTaskActivity({ id: 't4', updatedAt: 12345 }, null, ledger, 12345), 12345)
 })
 
 // ── 旧结果不重报 ────────────────────────────────────────────────────────────

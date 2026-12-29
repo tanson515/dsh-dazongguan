@@ -339,4 +339,32 @@ await ok('REGRESSION 2026-12-29: new session in a workspace of an old DONE task 
   assert.equal(ap.tasks.find((t) => t.id === 'task-insight-old').status, 'done')
 })
 
+await ok('SELF-REVIEW 2026-12-29: title fallback ignores done/paused tasks; manual/agent tasks keep human status & nextStep, only progressNote is synced', () => {
+  const T = new Date(2026, 11, 29, 19, 0, 0).getTime()
+  // 非 DSH 源（opencode/Hermes）只有 stateHint：它从 running→done/failed 必须改变指纹，否则完成/失败状态变化会被漏同步
+  const baseHint = { key: 'hermes:h1', agent: 'hermes', id: 'h1', title: 'T', updatedAt: T, userCount: 1, stateHint: '' }
+  assert.notEqual(fp(baseHint), fp({ ...baseHint, stateHint: 'done' }))
+  assert.notEqual(fp(baseHint), fp({ ...baseHint, stateHint: 'failed' }))
+  const s = { key: 'opencode:new2', agent: 'opencode', id: 'new2', title: '旧项目继续优化', cwd: 'D:/proj', updatedAt: T, createdAt: T - 3600000, userCount: 3, assistantCount: 2, lastAssistant: 'x', outcome: 'continue' }
+  const ledger = { items: [], sessionMeta: {}, sessions: {} }
+  const cache = { [s.key]: { fp: fp(s), state: 'done', doing: '本轮又推进了一步', result: '', nextStep: '等确认', updatedAt: T } }
+  // 同名旧任务已完成/暂停：不能被标题 fallback 误当成当前任务（否则进度被跳过、还不报 unlinked）
+  for (const status of ['done', 'paused']) {
+    const r = mergeProgressItems(ledger, [s], cache, T + 1000, { tasks: [{ id: 'task-old-same', title: '旧项目继续优化', status, source: 'agent' }] })
+    assert.equal(r.ledger.items.length, 0, status + ' 同名任务不应吞掉新会话')
+    assert.equal(r.unlinked.length, 1); assert.equal(r.unlinked[0].key, s.key)
+  }
+  // 活跃的人工任务（大总管/老板建，source=agent）：按显式 sessionId 绑定并更新进展说明，但不自动改状态/下一步，也不套自动基线
+  const active = { id: 'task-agent', title: '人工卡', status: 'waiting', nextStep: '等老板决定', source: 'agent', sessionId: s.id, updatedAt: T - 5000 }
+  const r2 = mergeProgressItems(ledger, [s], cache, T + 1000, { tasks: [active] })
+  assert.equal(r2.unlinked.length, 0); assert.equal(r2.ledger.items.length, 1)
+  const ap = applyProgressToTasks([active], r2.ledger.items, { touchedIds: r2.touchedIds, now: T + 1000 })
+  const card = ap.tasks.find((t) => t.id === 'task-agent')
+  assert.equal(card.status, 'waiting', 'automatic done must not override manual task status')
+  assert.equal(card.nextStep, '等老板决定')
+  assert.equal(card.progressNote, '本轮又推进了一步')
+  assert.equal(card.autoProgress, undefined, 'manual task is not converted into auto-managed task')
+  assert.equal(card.sessionId, s.id)
+})
+
 console.log(`\n${passed} progress checks passed`)

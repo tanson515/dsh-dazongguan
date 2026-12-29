@@ -324,6 +324,14 @@ await ok('roster: agents/subagents counts + habits injection text', async () => 
   ], Date.now())
   assert.ok(dir2.includes('原会话甲'), 'trailing-slash cwd group matches session candidate')
   assert.ok(dir2.includes('原会话乙'), 'empty cwd group matches (no-cwd) session candidate')
+  // 任务显式绑定 sessionId 后，归口直接给绑定的原会话 id，不再靠同目录候选猜（减少同目录多会话回错会话）
+  const dir2b = buildAgentDirectory({
+    roster,
+    items: [{ id: 'wi:g', groups: ['opencode::D:/x/proj'] }],
+    sessionMeta: { 'opencode:a': { id: 'bound-session-1', agent: 'opencode', cwd: 'D:/x/proj/', title: '绑定的原会话', updatedAt: Date.now() } },
+  }, [{ id: 'task-bound', title: '已绑定任务', status: 'doing', source: 'agent', agent: 'opencode/general', insightId: 'wi:g', sessionId: 'bound-session-1' }], Date.now())
+  assert.ok(dir2b.includes('已绑定原会话：bound-session-1'))
+  assert.ok(dir2b.includes('绑定的原会话'))
   const dirArchived = buildAgentDirectory({ roster, sessionMeta: {}, items: [] }, [
     { id: 't-active', title: '活动在跑任务', status: 'doing', agent: 'opencode' },
     { id: 't-archived-doing', title: '已归档在跑任务', status: 'doing', agent: 'opencode', archived: true },

@@ -64,8 +64,8 @@
    - `RESULT_FRESH_MS=24h`、`isFreshActivity`、`filterStaleNewResults`、`resultUpdatedAtOf`；`finalizeInsight` 只对真实 `updatedAt` ≥ now-24h 的会话生成新结果并带 `updatedAt`；过期 `pendingPrev` 不进入 pending。
    - `deliverInsightSummary` 投递前过滤 `newResults` 中真实会话活动超过 24h（或缓存可判定过期）的条目，保存时从 `pendingResults` 移除并审计 `insight_results_stale_dropped`；已投递 key 不回流。
 7. **测试与隔离**
-   - 新增 `test/discovery.mjs` 15 项：全隔离 DSH_HOME + 临时 store；覆盖跨工作区发现/证据/盲区、mtime-only 零变化、改名不误算新消息、新消息不打扰、新完成候选、sessionId/标题关联、关注↔日程匹配与 apply/只读/缺失、执行健康、旧结果两轮不重报、E6 发现审计+投递+基线+第二轮不重复、E2 三类固定输入。
-   - `test/progress.mjs` 13 项（更新归属规则断言 + 新增 2026-12-29 回归：旧 done 任务不吞同目录新会话、显式 sessionId 卡被更新不重复建卡）。
+   - 新增 `test/discovery.mjs` 16 项：全隔离 DSH_HOME + 临时 store；覆盖跨工作区发现/证据/盲区、mtime-only 零变化、改名不误算新消息、新消息不打扰、新完成候选、sessionId/标题关联、关注↔日程匹配与 apply/只读/缺失、执行健康、旧结果两轮不重报、E6 发现审计+投递+基线+第二轮不重复、E2 三类固定输入。
+   - `test/progress.mjs` 14 项（更新归属规则断言 + 新增 2026-12-29 回归：旧 done 任务不吞同目录新会话、显式 sessionId 卡被更新不重复建卡）。
    - 更新 `test/smoke.mjs`、`test/maintenance.mjs`、`test/session-rollover.mjs` 的字段/默认值断言；`package.json` test 加入 discovery。
    - 保留此前凌晨 03:00–03:59 盘点窗口隔离（maintenance/alerts nightlyReconcile done）与 `test/cards.mjs` 5 项。
 
@@ -94,3 +94,25 @@
 - JEPA：DSH 日程已在 12:07 删除，关注项已于 17:40 手动暂停；新逻辑对以后同类「曾关联日程消失/过期」会自动同步暂停并审计。
 - Skydive：目前只有 DSH 日程 active、无大总管 watch，不重复；无需动作。
 - 本轮不需要重启 DSH（热重载插件即可），未发布新版本。
+
+
+## 六、老板复查：自查发现并修复的同类问题（2026-12-29 第二轮）
+
+按要求“再检查一圈、看看有没有同类问题”做了代码 + 真实数据只读复查，确认并修复以下问题（均加隔离回归）：
+
+1. **同名 done/paused 旧任务仍可能吞掉新会话**：上一轮加的“旧补卡标题匹配”在 `lib/progress.js` 和 `lib/session-discovery.js` 里未限制任务状态——新会话若与一个已完成/暂停任务同名，会被判为已关联，进展同步因 done/paused 跳过且不报 unlinked，等于换条路复现原 bug。现改为：显式 sessionId/sessionKeys 关联不受影响；标题 fallback 只认尚未 done/paused 的活跃任务；旧分组 fallback 仍要求任务活跃。测试：discovery 同名 done/paused 不算关联、活跃任务才算；progress 同名 done/paused 不吞新会话。
+2. **进展同步会擅自改大总管/老板手工建的任务状态**：`applyProgressToTasks` 对 source=agent 的人工任务首次绑定时因无 autoProgress 基线，会把 waiting 改 doing/review，或把下一步改成自动值。现改为人工任务（`source` 非 insight）只更新 `progressNote/progressAt`，绝不改 status/nextStep、不写 autoProgress；只有洞察自动建的卡允许自动推进。测试：waiting 人工任务保持 waiting/下一步不变、进展说明更新。
+3. **真实执行状态仍可能挂着上一轮的 failed/done**：`parseDshSessionLog` 只看最后一个 turn/end；失败后老板又发新消息或新 turn/start（本轮尚未结束）仍显示失败，影响发现块状态/完成判定。现记录轮次开始时间：`lastTurnStartAt > lastTurnEndAt` 时 outcome 置为空（进行中），保留上一轮 kind 供排查。测试：失败后新 turn/start+user 消息 → 进行中。
+4. **非 DSH 会话（opencode/Hermes）完成/失败变化不一定进入指纹**：`sessionFingerprint` 只加了 outcome/turnEndKind，而这两源用 stateHint（makeSession 不写 outcome），状态切换若不伴随 lastAssistant 长度变化可能漏同步。现纳入 `stateHint`；测试 stateHint running→done/failed 指纹改变。
+5. **失效日程自动暂停后，手动重新启用会被同一旧关联反复自动暂停**：`reconcileWatchSchedules` 自动暂停后仍保留 dshScheduleId，若老板手动重新开启该关注，下轮又因旧 schedule 不存在被关。现自动暂停时把失效关联写入 `scheduleSync`/审计并从 watch 清空 `dshScheduleId/dshScheduleTitle/dshScheduleSyncedAt`；老板重新启用后不再被同一失效关联反复暂停。测试覆盖重新启用保持启用。
+6. **手工/agent 任务（带 sessionId 但无 insightId）会被停滞检测误报**：E2/E9 卡住提醒和任务看板停滞小时数只看 insightId→工作项/任务自身 updatedAt，不看新加的 task.sessionId/sessionKeys；绑定会话还在活跃也可能被报停滞。新增 `latestTaskActivity(task,item,ledger,fallback)`：任务会话（sessionMeta 按 id/key 匹配）→工作项（sessionKeys/旧 groups）→任务时间，E2/E9/看板三处统一使用；测试覆盖三条回退。
+7. **派活归口提示仍只按同目录猜原会话**：`buildAgentDirectory` 的任务归口只按 item.groups 找同组最近会话，任务已显式带 sessionId/sessionKeys 时仍列出同目录其他会话候选，易回错会话。现优先显示“已绑定原会话：<id>（标题）”；未绑定时才用 item.sessionKeys（无则旧 groups）列候选。测试 `test/insight.mjs` 覆盖绑定任务只给绑定 id，旧尾斜杠/空 cwd 分组测试保留。
+8. **执行健康审计计数可能被截断而不自知**：`loadAudit(12000)` 达到上限时计数可能偏低。现返回 `auditTruncated`，命中时在固定块明确提示“审计达到上限，更早计数可能不全”，不把缺数当正常。
+9. **展示口径小修**：发现摘要/块把“新完成”写成“其中新完成 N”，避免与新建/活动并列相加产生误解；早于今天创建但今天有新活动的会话记为“今日新活动”而非“新会话”（上一轮已加并测试）。真实待投递旧结果只读核对（18:30）：10 条中 7 条超过 24h（12-27 旧通道测试）会在下次洞察投递时丢弃，3 条为近 24h 未投结果（短剧 18:13、摄像头/3D 12-28 22:44）保留。
+
+**同类残留（未改，属设计边界/需另立大改）**：
+- 夜间「了解你」`groupSessions/mergeWorkItems` 仍按 `agent+cwd` 粗分组并把同组会话送 LLM，一个工作目录里多主题无法拆成多个工作项；旧 done 台账项可能继续混合摘要。它现在**不再能静默吞掉新会话**（白天 progress 不再按 cwd 归并 + 今日发现独立通知 + 新卡按 sessionId 绑定），但若要求夜间归并也精确按会话归属，需要重构洞察工作项/LLM 输出协议，属于较大改动，建议先报老板确认再做。
+- Antigravity 尚无稳定会话读取器，仍在每次发现块的 `blindSpots` 明确列出（未静默）；失败告警扫描里 DSH 失败项用真实 `lastEnd.time` 作 createdAt，旧失败不会被 mtime 触碰误报；但 DSH/opencode/Hermes 以外的新 agent 若接入，需要各自增加读取器/失败信号。
+- 热重载后大总管运行时把新会话 `session-6d74693b…` 绑定到了已 done 的 `task-insight-b080ed3978`（原有手工动作，非本轮代码写入）；该任务后续进展同步会按 done 规则跳过。建议大总管复核这条关联是否应改为新卡或拆分，避免旧完成卡接住新工作。
+
+**第二轮验证**：`test/discovery.mjs` 16 项、`test/progress.mjs` 14 项、`test/insight.mjs` 22 项；全量 `npm test` **21 套全部通过**（EXIT=0，日志 `D:\DSH Workspace\.tmp\npm-test-selfcheck.log`）。第二轮修复提交、文档同步与热重载验证见提交记录与内部执行记录。
