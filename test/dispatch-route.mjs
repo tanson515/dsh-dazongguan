@@ -109,6 +109,8 @@ await ok('工具源码：dazongguan_dispatch 带 newSession 参数/自动路由�
   assert.ok(src.includes('已自动续接任务记录的原会话') && src.includes('⚠ 未指定 session，已在'))
   const help = fs.readFileSync(new URL('../lib/tool-help.js', import.meta.url), 'utf8')
   assert.ok(help.includes('newSession:true') && help.includes('dsh 不带 session 默认拒绝'))
+  const guide = fs.readFileSync(new URL('../lib/insight.js', import.meta.url), 'utf8')
+  assert.ok(guide.includes('dsh 从了解你索引列近期会话') && guide.includes('newSession:true + cwd') && guide.includes('⚠ 新建会话（不是续接）'), 'injected dispatch guide must teach auto-resume and explicit newSession for dsh')
 })
 
 console.log(`\n${passed} dispatch-route checks passed`)
