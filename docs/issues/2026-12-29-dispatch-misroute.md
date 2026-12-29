@@ -76,7 +76,7 @@
 ## 收尾状态（2026-12-29 22:25）
 
 - 代码/文档提交：`9634014`（fix: guard dispatch routing to original sessions and expose DSH session lookup；含 lib/dispatch-route.js、index.js、lib/resume.js、lib/tool-help.js、test/dispatch-route.mjs、README/CHANGELOG/DETAIL/本复盘）与 `c11a230`（fix: align injected dispatch guidance with anti-misroute rules；同步 lib/insight.js 的 action=agents 注入指引与 test 校验、README 变更记录）。推送 origin/main（推送遇一次 TLS 握手失败后重试成功；最终以 git status clean/远端 main 为准）。
-- 最终测试：`npm test` **23 套全部通过，EXIT=0**，日志 `D:/DSH Workspace/.tmp/npm-test-dispatch-route-final.log`（smoke 19、task-runtime 9、nightly 6、session-rollover 6、engine 54、session-flow 5、insight 23、watch 12、mesh 9、backup 9、experience 9、maintenance 16、progress 16、workspace-compat 4、cards 5、alerts 8、tool-deps 8、discovery 17、session-merge 9、dispatch-route 7；sync/client-smoke/render 无 checks 计数但退出 0）。
+- 最终测试：`npm test` **23 套全部通过，EXIT=0**，日志 `D:/DSH Workspace/.tmp/npm-test-dispatch-route-final.log`（smoke 19、task-runtime 9、nightly 6、session-rollover 6、engine 55、session-flow 5、insight 23、watch 12、mesh 9、backup 9、experience 9、maintenance 16、progress 16、workspace-compat 4、cards 5、alerts 8、tool-deps 8、discovery 17、session-merge 9、dispatch-route 8；sync/client-smoke/render 无 checks 计数但退出 0）。
 - 热重载：`plugin_manager set_plugin include:dazongguan` 停用→启用均 `application=applied`，未重启 DSH；`lib/insight.js` 注入的新派活规则与 `dazongguan_dispatch` 新工具描述/守卫生效；只读验证 action=sessions/agents 输出如上；未调用 send、未改真实 store/tasks（仅正常调度与读取）。
 - 仍待老板决定/上游能力：① 是否让 agent-mesh 上游增加 DSH session listing 与运行中 headless 任务取消接口（当前本插件只能从了解你索引列近期 DSH 会话，无法取消 active write handle 占用的运行任务；本插件不自动 kill 进程）；② 误开的历史临时会话 a99/5f/83b 及临时卡是否清理由老板决定（本次未删用户数据/会话）；③ 显式 `newSession:true` 新开会话的新 session id 目前不自动回写（保留 previousDispatchSession，后续可从 action=sessions/派活结果确认再带 session）；④ 本次未发版（仍 0.3.0），后续是否发版由老板决定。
 
@@ -85,3 +85,9 @@
 - 实现：新增 `lib/dispatch-session-bind.js`（`dispatchMessageHash` 归一 CRLF/尾空白；`findNewDshSession` 只读 DSH 会话日志，按派活开始时间±15s、cwd 归一比较、首条用户消息 hash 精确匹配、排除 `previousDispatchSession` 认领新会话；mtime 先筛避免读老会话）；`index.js` send 记录 cwd/messageHash/dispatchStartedAt/pendingSessionBind；`lib/resume.js buildDispatchLink` 持久化这些字段；`lib/engine.js trackDispatchTasks` 对显式新会话（或 pendingSessionBind）优先采用 mesh `result.sessionId`，DSH headless 用日志认领，回写 `dispatchSession`、`continued`、`sessionBoundAt`、清 pending、审计 `dispatch_session_bound`。
 - 验证：`test/dispatch-route.mjs` 增至 8 项（新增 hash/日志匹配/排除旧会话/时间窗/错误 cwd 单测）；`test/engine.mjs` 增至 55 项（新增真实 fixture 模拟 trackDispatchTasks：mesh result.sessionId=null 时仍从日志认领 `session-bind-new-1` 并回写、保留 previousDispatchSession、审计 source=dsh-log）；全量 `npm test` 23 套全部通过 EXIT=0（日志 `.tmp/npm-test-dispatch-route-final.log` 重跑后更新为最终版）。
 - 边界：若新会话启动失败未生成会话日志，pendingSessionBind 保持 true，下轮或人工用 action=sessions 确认；DSH `createdAt`/文件 mtime 使用真实时钟，日志首次消息须为派活消息（当前 DSH headless 实测一致）。
+
+## 老板三条指示落实（2026-12-29 23:34）
+
+1. 「1.的意思是 agent-mesh 要升级？」——澄清：若要把 DSH session listing 和运行中 headless 任务取消做到上游原生，确实需要修改并升级 agent-mesh（当前 0.2.2，仓库 `D:/DSH Workspace/agent-mesh-antigravity/repo`）；本轮**没有升级/改动 agent-mesh**：DSH 会话列表已由本插件从了解你索引兜底，只有 active write handle 占用时的取消能力本插件做不到。是否另行升级由老板决定。
+2. 「2.需要」→ 已实现显式 `newSession:true` 新开会话 id 自动回写（commit `42e42de`，见上节补充）；full npm test 23 套 EXIT=0。
+3. 「3.归档即可」→ 已于 23:34:06 通过宿主官方 `workspaceRegistry.archiveSession(id)` 归档三条误开历史会话：`session-a99ac07f-b449-4294-bf91-da14b3c5fc84`、`session-5f962a65-6765-4e43-b38e-e6845647a53e`、`session-83b3715f-79a8-475e-90bd-d2672bf229d9`；`C:/Users/tanso/.dsh/storages/workspace.json` 的 `global.archivedSessionIds` 三条均为 true，会话日志文件保留未删（未动 DSH 日志内容）；审计 `session_archived_manual` 3 条。`dazongguan_dispatch action=sessions agent=dsh` 现会过滤已归档会话（readDshArchivedIds），归档后不再列为候选。

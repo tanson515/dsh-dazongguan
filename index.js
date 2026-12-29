@@ -6,7 +6,7 @@ import { meshFetch } from './lib/mesh.js'
 import { createToolDependencyManager } from './lib/tool-deps.js'
 import { createStore, defaultDataDir, sanitizeTrigger, localDateString, onboardingStageOf } from './lib/store.js'
 import { createEngine } from './lib/engine.js'
-import { syncTasksFromLedger, buildAgentDirectory } from './lib/insight.js'
+import { syncTasksFromLedger, buildAgentDirectory, readDshArchivedIds } from './lib/insight.js'
 import { hashId } from './lib/sources.js'
 import { watchFrequencyLabel } from './lib/watch.js'
 import { dispatchBoardCopy } from './lib/plain.js'
@@ -616,7 +616,8 @@ export function apply(ctx, config = {}) {
               return { text: (rows.map((s) => `${s.id} · ${s.title || s.name || ''} · ${s.updated || s.updatedAt || ''}`).join('\n') || '没有会话') + '\n（带 session=<上面的 id> 才是续接该会话；不带 session 会新建会话。）' }
             }
             // agent-mesh 的 DSH 适配器不支持列会话：用本地「了解你」会话索引兜底，避免大总管找不到原维护会话。
-            const local = recentAgentSessions(store.loadLedger(), args.agent, 12)
+            const archivedIds = args.agent === 'dsh' ? readDshArchivedIds() : []
+            const local = recentAgentSessions(store.loadLedger(), args.agent, 12, archivedIds)
             if (local.length) {
               const reason = d && d.note ? d.note : (meshError || '该 agent 不提供远程会话列表')
               return { text: `近期 ${args.agent} 会话（来自了解你索引；mesh：${reason}）：\n` + local.map((s) => `${s.id} · ${s.title || '(无标题)'} · ${new Date(Number(s.updatedAt) || 0).toLocaleString('zh-CN', { hour12: false })} · ${s.cwd || ''}`).join('\n') + '\n（续接必须带 session=<上面的 id>；不带 session 会新建会话；只列最近 12 个，过旧可用更完整索引。）' }

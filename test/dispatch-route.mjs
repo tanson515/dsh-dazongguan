@@ -92,6 +92,8 @@ await ok('recentAgentSessions：从了解你索引列 dsh 会话（含「大总�
   assert.equal(recentAgentSessions(ledger, 'opencode', 10)[0].id, 'ses_1')
   assert.equal(recentAgentSessions(ledger, 'hermes', 10).length, 1)
   assert.equal(recentAgentSessions(ledger, 'none', 10).length, 0)
+  // 已归档会话不再出现在候选列表（归档历史误开会话后从 action=sessions 消失）
+  assert.deepEqual(recentAgentSessions(ledger, 'dsh', 10, ['session-7d376310-77e3-4143-9206-a6038f045a8a']).map((x) => x.id), ['session-other'])
 })
 
 await ok('buildDispatchLink：自动续接写回原会话与 sessionAuto；显式新会话保留原会话记录为 previousDispatchSession 并取消续接标记', () => {
