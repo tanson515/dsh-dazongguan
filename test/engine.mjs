@@ -929,6 +929,20 @@ await ok('smart heartbeat: automatic E2 with no hard work asks small patrol work
     assert.ok(hardTxt.includes('暂停任务复查 · 本轮必须执行'))
     assert.equal(llmCalls, callsBeforeHard, 'hard trigger path does not spend a worker call')
     assert.ok(store.loadAudit(220).some((a) => a.type === 'heartbeat_hard_wake' && (a.reasons || []).some((x) => String(x).startsWith('manual_paused'))))
+    // 明确等用户本人动作的暂停（等老板主动说继续/有空验收）不应每小时强制唤醒；外部条件类暂停才进入复查周期。
+    mode = 'silent'
+    store.saveTasks([
+      { id: 'task-smart-paused', title: '等用户决定的暂停', status: 'paused', source: 'agent', agent: 'dsh', resumeWhen: '等老板有空时主动说继续；期间不催、不派活', resumeCheckedAt: now, updatedAt: now - 3600000, createdAt: now - 3600000 },
+      { id: 'task-smart-paused-ext', title: '等外部条件且刚复查的暂停', status: 'paused', source: 'agent', agent: 'dsh', resumeWhen: '等新版本发布后恢复', resumeCheckedAt: now, updatedAt: now - 3600000, createdAt: now - 3600000 },
+    ])
+    store.saveState({ ...store.loadState(), heartbeat: {}, stallRemindedAt: now, lastTaskReport: {}, lastTaskReportAt: 0 })
+    const beforePausedSilent = calls.prompt.length
+    const callsBeforePausedWorker = llmCalls
+    await engine.runTrigger(tE2, { now: now + 5000 })
+    assert.equal(calls.prompt.length, beforePausedSilent, 'user-gated/recently checked paused tasks do not force an hourly owner wake')
+    assert.equal(llmCalls, callsBeforePausedWorker + 1, 'quiet paused state goes through small patrol worker instead')
+    const silentAudit = store.loadAudit(260).some((a) => a.type === 'heartbeat_silent' && a.reason === 'worker_no_action')
+    assert.ok(silentAudit)
   } finally {
     fakeLlm = prevLlm
     store.saveSettings(prevSettings)
