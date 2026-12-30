@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createStore } from '../lib/store.js'
-import { sessionFingerprint, latestItemActivity, summarizeSessions } from '../lib/insight.js'
+import { sessionFingerprint, latestItemActivity, summarizeSessions, parseJsonObjects } from '../lib/insight.js'
 import { mergeProgressItems, applyProgressToTasks, mapItemStatusToTaskStatus, runProgressSync } from '../lib/progress.js'
 
 let passed = 0
@@ -430,6 +430,15 @@ await ok('summarizeSessions: unchanged semantics skip LLM on tool/event noise; r
   assert.ok(prompts[1].includes('增量更新助手') && prompts[1].includes('上次摘要') && prompts[1].includes('最新用户说：上线后告诉我'))
   assert.ok(!prompts[1].includes('请继续推进'), 'incremental prompt drops the old first user message')
   assert.ok(!prompts[1].includes('写进界面的字也必须遵守'), 'incremental prompt drops repeated field-guide boilerplate')
+  assert.ok(prompts[1].includes('即使只有一个会话') && prompts[1].includes('必须') && prompts[1].includes('key'), 'incremental prompt explicitly requires key even for one session')
+  // 真实模型可能漏 key：单会话无 key 输出应救回；嵌套花括号的 JSON 值不能被切碎
+  const cache2 = { [s1.key]: { fp: 'old', doing: '旧摘要', result: '', state: 'continue', nextStep: '', updatedAt: s1.updatedAt } }
+  const llmKeyless = { async complete() { return { text: '{"doing":"无 key 也能更新","result":"补完测试","state":"continue","nextStep":"继续观察"}' } } }
+  const n4 = await summarizeSessions({ llm: llmKeyless, sessions: [real], cache: cache2, audit: () => {} })
+  assert.equal(n4, 1, 'single-session keyless JSON is accepted')
+  assert.equal(cache2[s1.key].doing, '无 key 也能更新'); assert.equal(cache2[s1.key].result, '补完测试')
+  const nested = parseJsonObjects('{"key":"a","doing":"处理 {x} 与 {\\"nested\\":1} 结构","result":"ok","state":"done","nextStep":""}')
+  assert.equal(nested.length, 1); assert.ok(nested[0].doing.includes('{x}') && nested[0].doing.includes('{"nested":1}'))
 })
 
 console.log(`\n${passed} progress checks passed`)

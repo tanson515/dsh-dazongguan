@@ -9,6 +9,7 @@ import { normalizeAgentName, originalSessionOfTask, planDispatchRoute, recentAge
 import { dispatchMessageHash, findNewDshSession } from '../lib/dispatch-session-bind.js'
 import { buildDispatchLink } from '../lib/resume.js'
 import { compactToolSchema } from '../lib/tool-schema-compact.js'
+import { parsePatrolDecision, HEARTBEAT_WORKER_MAX_TOKENS, HEARTBEAT_NOTIFY_COOLDOWN_MS } from '../lib/heartbeat.js'
 
 let passed = 0
 async function ok(name, fn) {
@@ -204,6 +205,37 @@ await ok('SELF-REVIEW 2026-12-30: compactToolSchema 只压缩描述文案，保�
   assert.equal(input.description.length, '很长的旧描述'.repeat(100).length, 'original tool object not mutated')
   const idx = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8')
   assert.ok(idx.includes('compactToolSchemas(tools)') && idx.includes('for (const def of modelTools)'), 'registration uses compacted model tools')
+})
+
+await ok('SELF-REVIEW 2026-12-30 16:27 实机回退：巡检工人 maxTokens 提到 1600；标准 JSON/markdown/长思考/截断 JSON 都能稳定解析，只有真空/真坏输出才兜底', () => {
+  assert.ok(HEARTBEAT_WORKER_MAX_TOKENS >= 1200, 'worker maxTokens must leave room for reasoning + JSON (450 was too tight)')
+  assert.ok(HEARTBEAT_NOTIFY_COOLDOWN_MS >= 3600000)
+  const silent = parsePatrolDecision('{"notify":false,"reason":"没有具体需推进事项"}')
+  assert.equal(silent.notify, false); assert.equal(silent.fallback, false); assert.equal(silent.parseMode, 'json')
+  const notify = parsePatrolDecision('{"notify":true,"title":"跟进任务","message":"任务已停滞需要核实","nextStep":"先看任务再决定","priority":"normal"}')
+  assert.equal(notify.notify, true); assert.equal(notify.fallback, false); assert.equal(notify.title, '跟进任务'); assert.equal(notify.nextStep, '先看任务再决定')
+  // 包在 markdown 围栏里
+  const fenced = parsePatrolDecision('```json\n{"notify":false,"reason":"无事"}\n```')
+  assert.equal(fenced.notify, false); assert.equal(fenced.fallback, false); assert.equal(fenced.parseMode, 'json-fenced')
+  // 长思考里出现示例 JSON，最终 JSON 在后：应取最后一个有效决策，不能把示例当答案
+  const withReasoning = parsePatrolDecision('思考：若没事应输出 {"notify":false,"reason":"示例"}。\n但今天有明确待办，最终输出：\n```json\n{"notify":true,"title":"催办停滞任务","message":"任务 A 两天没更新，建议核实是否继续","nextStep":"查看任务 A"}\n```\n结束。')
+  assert.equal(withReasoning.notify, true); assert.equal(withReasoning.fallback, false); assert.equal(withReasoning.title, '催办停滞任务')
+  // 450 截断风格：JSON 未闭合但 notify 布尔值已完整 → 救回判断而不是误兜底
+  const truncFalse = parsePatrolDecision('{"notify":false,"reason":"没有具体需要推动的事项，所有任务和关注都在正常范围')
+  assert.equal(truncFalse.notify, false); assert.equal(truncFalse.fallback, false); assert.equal(truncFalse.parseMode, 'salvaged-boolean')
+  const truncTrue = parsePatrolDecision('{"notify": true, "title": "推进等待任务", "message": "任务 A 已停滞，建议核实", "nextStep": "查看任务 A')
+  assert.equal(truncTrue.notify, true); assert.equal(truncTrue.fallback, false); assert.equal(truncTrue.parseMode, 'salvaged-object'); assert.equal(truncTrue.message, '任务 A 已停滞，建议核实')
+  // 尾逗号/代码围栏外的说明
+  assert.equal(parsePatrolDecision('结果如下：{"notify":false,"reason":"没事",}').notify, false)
+  // 真的空/真坏输出才兜底
+  const empty = parsePatrolDecision('')
+  assert.equal(empty.notify, true); assert.equal(empty.fallback, true); assert.equal(empty.parseMode, 'empty')
+  const bad = parsePatrolDecision('今天天气不错，没有按格式输出')
+  assert.equal(bad.notify, true); assert.equal(bad.fallback, true); assert.equal(bad.parseMode, 'unparseable')
+  const noMsg = parsePatrolDecision('{"notify":true,"title":"只有标题"}')
+  assert.equal(noMsg.notify, true); assert.equal(noMsg.fallback, true, 'notify=true without message still needs human verification')
+  const eng = fs.readFileSync(new URL('../lib/engine.js', import.meta.url), 'utf8')
+  assert.ok(eng.includes('rawHead') && eng.includes('rawTail') && eng.includes('parseMode') && eng.includes('finishKind'), 'worker audit must keep raw output head/tail, parse mode and finish reason for next diagnosis')
 })
 
 console.log(`\n${passed} dispatch-route checks passed`)
