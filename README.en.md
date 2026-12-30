@@ -92,6 +92,7 @@ See [CHANGELOG.md](CHANGELOG.md) for full details.
 
 ## Document change log
 
+- 2026-12-31: added 0.5.0 release verification (npm `latest`, shasum/integrity/50 files, GitHub Release, full test pass) and the marketplace entry update status. Reason: npm and GitHub releases are complete and the downloaded tarball was verified.
 - 2026-12-31: released 0.5.0, updated release highlights with the public summary of the token-saving smart heartbeat, patrol/summary robustness, background deduplication and schedule-alert fix, including measured results (no internal session/task details).
 - 2026-12-30: documented debouncing of progress summaries for running DSH sessions (assistant-only intermediate output/tool churn is re-summarized at most once per 10 minutes; a new user message or a completed/failed turn summarizes immediately; deferred sessions keep the scan cursor so nothing is lost). Reason: implemented the remaining approved token-saving item for running-session debounce while keeping the board eventually consistent.
 - 2026-12-30: documented the smart heartbeat (hard gates + small-context patrol worker + zero calls when unchanged + notice cooldown), 50% context budget and on-demand tool help/summary deduplication; test counts now engine 57, experience 10, progress 17, dispatch-route 10. Reason: the user approved implementing the token-saving design while insisting that proactive task pushing must not be lost.

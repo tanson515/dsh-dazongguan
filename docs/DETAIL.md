@@ -261,6 +261,7 @@
 
 ## 变更记录
 
+- **2026-12-31 00:36 发布验证**：npm 官方 `dsh-dazongguan@0.5.0` `latest`（shasum `7a75cdb4f3ed056c95ccee194db6cc0277dd407d`，integrity `sha512-QKS7DwQ0g4OqugkNkrSuepZ3DyLZj4WbRLIgB54taOysIdZMYgVBq1AgWkllzCPqa9UoCrfhms1e+UsaxKWEOg==`，50 files / 441,701 bytes，下载 tarball 已核验版本/README.en/CHANGELOG/不含测试）；GitHub Release `v0.5.0`（id `504208529`，tag → `ccc41cb`）双语已发布；全量 23 套测试 EXIT=0；商城 `awesome-dsh-plugin` PR #28390 已提交（en/zh 描述更新到 0.5.0，修复 YAML 引号后检查通过）。
 - **2026-12-31 发布 0.5.0**：省 token 智能心跳与小上下文巡检工人（确定性硬门控、有具体事项才唤醒、无事静默、状态未变零重复调用、提醒冷却、硬待办直唤醒、用户驱动暂停不自动催）；巡检工人最低推理强度、3,200 主输出预算与 max-tokens 空输出单次 4,800 重试，解析容错与原始输出审计；心跳/工具 schema/常驻规则精简与上下文压力阈值 0.5；摘要语义指纹+增量更新+key 容错，经验复盘证据指纹，运行中会话进展摘要 10 分钟去抖；一次性定时任务已结束/已送达不误报过期。全量 23 套测试通过；自然心跳验证正常通知与静默路径、无兜底；优化后 7 次自然心跳 E2 相关原始 token 约 −48.8%。
 - **2026-12-31 0.5.0 · 定时提醒修正**：`scanSchedules` 读取 DSH 日程 wrapper 的终态与 `lastDelivery`/`deliveryHistory`，一次性日程已完成不生成过期/即将执行提醒；未送达仍提醒；重复日程保持原逻辑。未修改 DSH 日程存储。
 
