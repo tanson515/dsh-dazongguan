@@ -1,5 +1,9 @@
 # 变更记录
 
+## 未发版（2026-12-30）
+
+- 2026-12-30（省 token 智能心跳与增量摘要，按批准设计、保留主动推动能力）：①自动 E2 先做确定性硬门控（无探针暂停复查、运行工作单、关注到点、doing 停滞、未关联新会话/发现失败、盘点疑点等直接唤醒）；无硬待办时调用小上下文轻量巡检工人（lib/heartbeat.js：活跃任务/今日变化/关注/习惯/健康/上次提醒简报，maxTokens 450，JSON notify/title/message/nextStep），notify=false 静默且状态未变下小时跳过 LLM，notify=true 唤醒主会话并保留据实核实/推进；同一提醒 4 小时冷却，工人输出无法解析回退唤醒核实；手动、换会话首次巡检、运行时紧急唤醒及 LLM 关闭保持旧完整提示；settings.heartbeat.smart=false 可回退。审计 heartbeat_worker/heartbeat_silent/heartbeat_notice_sent/heartbeat_notice_suppressed/heartbeat_hard_wake。②心跳消息紧凑化：会话发现仅展开未关联动作项、已关联/已核实不立卡只计数；暂停复查压缩等待/待办清单；看板快照等待项全列、其余桶只列变化行；硬唤醒走紧凑块，手动等仍完整。③OWNER_ROLLOVER_RATIO 0.75→0.5。④新增 lib/tool-schema-compact.js：注册前压缩 18 个大总管工具描述/参数提示并指向 dazongguan_help，实测请求头大总管工具 JSON 12,840→9,107 字符（−29%）、全部工具 167,068→163,335；常驻规则 4,572→3,523 字符（−23%），工具名/参数类型/枚举/执行不变。⑤后台摘要：summarySemanticFingerprint 对语义未变（仅事件/工具计数变化）跳过 LLM 并推进技术指纹；新增 updateSummaryPrompt（上版摘要+最新用户/助手+短模板）替代重复完整提示；经验复盘 reviewEvidenceHash 对证据未变任务跳过重复 LLM（maybeAutoReview 透传 now）。⑥测试：23 套全部通过（.tmp/npm-test-tokensave-2.log；engine 57、experience 10、progress 17、dispatch-route 10）；热重载 applied。实测线上整点效果待下一自然心跳复核；shadow 聚类预览暂时保留全量以保真。
+
 ## 0.4.0（2026-12-30）
 
 - 发布验证（2026-12-30 01:51 +08）：npm 官方 `dsh-dazongguan@0.4.0` 已发布为 `latest`（发布时间 2026-12-30T01:51:02+08；shasum `c8f76c670d094f509c3f2c4c84b8d7f3ea04089f`，integrity `sha512-i5bXQys4aSH/eXNcm15j31aawPt4xFp3/9tvxveXTa6MtRgs3ovg/VWtjyllGk5x2SJuK8zoyBsaisTyvRWANg==`，422,298 bytes / 48 files；下载 tarball 核对：含 `README.en.md` 与 `lib/dispatch-session-bind.js`，无测试、无内部文档，公开 README/CHANGELOG/DETAIL 中内部称呼=0）；GitHub tag/Release `v0.4.0` 指向发布提交 `59a0df2`（双语说明，Release id `502780403`）；`npm stage list` 为空。插件市场 `awesome-dsh-plugin` PR **#28046**（https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/28046 ，仅改 `data/plugins/tanson515__dsh-dazongguan.yml` 的 en/zh 描述为 0.4.0 能力，+2/-2，open、mergeable=true，等 CI 与维护者合并；条目无 version 字段，自动跟随 npm latest）。
