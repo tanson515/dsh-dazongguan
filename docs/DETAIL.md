@@ -261,6 +261,7 @@
 
 ## 变更记录
 
+- **2026-12-30 修复定时任务过期假警报（未发版）**：scanSchedules 对一次性日程补 wrapper.status 终态/lastDelivery/deliveryHistory 本次 occurrence 送达识别并跳过 soon/overdue；未送达仍报，重复 RRULE（非 COUNT=1）保持原逻辑；假事件 ev:8faa37f6fe9c9f73 已 ack 为 dismissed；discovery 18 项、全量 23 套测试通过；未改 DSH 日程本体。
 - **2026-12-30 实机首跑修复（未发版）**：16:27 轻量巡检 fallback（tokens 2775）无原始文本留存；根因判断为 maxTokens=450 过紧 + 解析仅整段首尾大括号不抗截断/思考/说明；改为 maxTokens=1600 + 配平对象/尾逗号/字段级截断救回 + 审计原始输出头尾/parseMode/finishKind/usage。15:46 进展摘要失败无 LLM 错误/空解析审计，属新增量提示漏/错 key 静默跳过；改为宽松 key 匹配 + 单会话/同数量无 key 顺序兜底 + 强调必须输出 key + 配平 JSON 解析与 mismatch 审计。23 套测试通过（dispatch-route 11、progress 17）。
 - **2026-12-30 省 token 智能心跳与增量摘要（未发版）**：自动 E2 确定性硬门控（用户主动暂停/刚复查暂停不强制唤醒，外部条件类暂停按 6h 复查）+ 小上下文巡检工人（4,000 字符简报；保留每小时主动巡检/推进；无事静默、状态未变零调用、同提醒 4h 冷却、异常回退唤醒；通知仅 193 字符）；心跳发现/复查/快照紧凑化；主会话压力阈值 50%；工具 schema 注册前压缩（实测 −29%）与常驻规则精简（−23%）；摘要语义指纹去噪 + 增量更新提示；经验复盘证据指纹去重；23 套测试通过（engine 57/experience 10/progress 17/dispatch-route 10）。
 - **2026-12-30 01:51 发布验证**：npm 官方 `dsh-dazongguan@0.4.0` latest（shasum `c8f76c670d094f509c3f2c4c84b8d7f3ea04089f`，48 files / 422,298 bytes，tarball 内容已核验）；GitHub Release `v0.4.0`（id `502780403`，tag → `59a0df2`）已发布；公开文档无内部称呼、无内部路径；全量 23 套测试 EXIT=0。 插件市场 awesome-dsh-plugin PR #28046 仅更新 en/zh 描述为 0.4.0 能力（+2/-2，mergeable=true，等 CI/维护者合并；市场条目自动跟随 npm latest）。

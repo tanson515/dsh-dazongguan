@@ -11,6 +11,7 @@ import { discoverSessionChanges, buildSessionDiscoveryBlock, collectDiscoverySou
 import { reconcileWatchSchedules, readDshSchedules, buildWatchScheduleBlock, matchWatchSchedule, watchScheduleShortNotice } from '../lib/watch-schedule.js'
 import { computeExecHealth, buildExecHealthBlock, summarizeTurnLog } from '../lib/exec-health.js'
 import { filterStaleNewResults, isFreshActivity, latestTaskActivity } from '../lib/insight.js'
+import { scanSchedules, isRecurringSchedule, completedOneTimeSchedule, hashId } from '../lib/sources.js'
 
 let passed = 0
 async function ok(name, fn) {
@@ -481,6 +482,57 @@ await ok('E2 心跳固定输入：执行健康真实数字 + 今日会话发现�
   const ex = store5.loadAudit(900).find((a) => a.type === 'exec_health')
   assert.ok(ex && ex.available === true && ex.total === 15 && ex.failed === 4)
   assert.equal(store5.loadState().sessionDiscovery.sessions['dsh:session-resume'] != null, true)
+})
+
+await ok('SELF-REVIEW 2026-12-30: scanSchedules 一次性已结束/已送达不误报过期；未送达一次性仍提醒；重复日程保持原逻辑', () => {
+  const now = Date.parse('2026-12-30T17:50:00+08:00')
+  const oldAt = '2026-12-30T09:32:00.000Z' // 15 分钟前以上（17:32 +08）
+  const soonAt = '2026-12-30T10:15:00.000Z' // 25 分钟后
+  const tmpHome = fs.mkdtempSync(path.join(ROOT, 'sched-home-'))
+  const oldHome = process.env.DSH_HOME
+  fs.mkdirSync(path.join(tmpHome, 'storages'), { recursive: true })
+  const oneTime = (id, extra = {}) => ({ record: { id, title: '任务 ' + id, kind: 'rrule', rrule: `DTSTART;TZID=Asia/Shanghai:20261230T173200\nRRULE:FREQ=DAILY;COUNT=1`, scheduledAt: oldAt }, status: 'active', ...extra })
+  const recurring = (id, scheduledAt, extra = {}) => ({ record: { id, title: '重复 ' + id, kind: 'rrule', rrule: `DTSTART;TZID=Asia/Shanghai:20261217T100000\nRRULE:FREQ=DAILY`, scheduledAt }, status: 'active', ...extra })
+  const delivery = { scheduledAt: oldAt, deliveredAt: '2026-12-30T09:32:00.188Z', messageId: 'msg-1' }
+  const tasks = {
+    endedDelivered: oneTime('s-ended', { status: 'ended', lastDelivery: delivery, deliveryHistory: { records: [delivery] } }),
+    endedOnly: oneTime('s-ended-only', { status: 'ended' }),
+    deliveredStatusActive: oneTime('s-delivered', { status: 'active', lastDelivery: delivery }),
+    historyOnly: oneTime('s-history', { status: 'active', deliveryHistory: { records: [delivery] } }),
+    missed: oneTime('s-missed', { status: 'active' }),
+    wrongOccurrenceDelivery: oneTime('s-wrong-delivery', { status: 'active', lastDelivery: { ...delivery, scheduledAt: '2026-12-29T09:32:00.000Z' } }),
+    recurringOld: recurring('s-recurring-old', oldAt, { status: 'active', lastDelivery: delivery }),
+    recurringSoon: recurring('s-recurring-soon', soonAt),
+  }
+  fs.writeFileSync(path.join(tmpHome, 'storages', 'schedule.json'), JSON.stringify({ unit: { name: 'schedule', version: 1 }, tables: { tasks } }), 'utf8')
+  try {
+    process.env.DSH_HOME = tmpHome
+    assert.equal(isRecurringSchedule(tasks.endedDelivered.record), false)
+    assert.equal(isRecurringSchedule(tasks.recurringOld.record), true)
+    assert.equal(completedOneTimeSchedule(tasks.endedDelivered, tasks.endedDelivered.record), true)
+    assert.equal(completedOneTimeSchedule(tasks.endedOnly, tasks.endedOnly.record), true)
+    assert.equal(completedOneTimeSchedule(tasks.deliveredStatusActive, tasks.deliveredStatusActive.record), true)
+    assert.equal(completedOneTimeSchedule(tasks.historyOnly, tasks.historyOnly.record), true)
+    assert.equal(completedOneTimeSchedule(tasks.missed, tasks.missed.record), false)
+    assert.equal(completedOneTimeSchedule(tasks.recurringOld, tasks.recurringOld.record), false, 'recurring uses old logic')
+    const out = scanSchedules(now)
+    const ids = new Set(out.map((x) => x.id))
+    const overdueId = (id) => hashId('sched-overdue', `${id}:${oldAt}`)
+    const soonId = (id) => hashId('sched-soon', `${id}:${soonAt}`)
+    for (const id of ['s-ended', 's-ended-only', 's-delivered', 's-history']) {
+      assert.equal(ids.has(overdueId(id)), false, `${id} 已结束/已送达不得生成过期事件`)
+      assert.equal(out.some((x) => x.title.includes(id)), false)
+    }
+    assert.ok(ids.has(overdueId('s-missed')), '未送达的一次性任务过期仍提醒')
+    assert.ok(ids.has(overdueId('s-wrong-delivery')), '别的 occurrence 的送达记录不能掩盖本次未送达')
+    assert.ok(ids.has(overdueId('s-recurring-old')), '重复日程保持原有过期提醒逻辑（不因 lastDelivery 被误抑制）')
+    assert.ok(ids.has(soonId('s-recurring-soon')), '重复日程未来 60 分钟内仍提示即将执行')
+    assert.equal(out.some((x) => String(x.title).includes('s-ended')), false)
+  } finally {
+    if (oldHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = oldHome
+    try { fs.rmSync(tmpHome, { recursive: true, force: true }) } catch { /* self-created temp */ }
+  }
 })
 
 try { fs.rmSync(ROOT, { recursive: true, force: true }) } catch { /* ignore */ }
