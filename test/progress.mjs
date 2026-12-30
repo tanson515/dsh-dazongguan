@@ -4,8 +4,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createStore } from '../lib/store.js'
-import { sessionFingerprint, latestItemActivity, summarizeSessions, parseJsonObjects } from '../lib/insight.js'
-import { mergeProgressItems, applyProgressToTasks, mapItemStatusToTaskStatus, runProgressSync } from '../lib/progress.js'
+import { sessionFingerprint, latestItemActivity, summarizeSessions, parseJsonObjects, summarySemanticFingerprint, sessionUserSignal } from '../lib/insight.js'
+import { mergeProgressItems, applyProgressToTasks, mapItemStatusToTaskStatus, runProgressSync, shouldDeferProgressSummary, PROGRESS_RUNNING_DEBOUNCE_MS, isDshSessionRunning } from '../lib/progress.js'
 
 let passed = 0
 async function ok(name, fn) {
@@ -439,6 +439,43 @@ await ok('summarizeSessions: unchanged semantics skip LLM on tool/event noise; r
   assert.equal(cache2[s1.key].doing, '无 key 也能更新'); assert.equal(cache2[s1.key].result, '补完测试')
   const nested = parseJsonObjects('{"key":"a","doing":"处理 {x} 与 {\\"nested\\":1} 结构","result":"ok","state":"done","nextStep":""}')
   assert.equal(nested.length, 1); assert.ok(nested[0].doing.includes('{x}') && nested[0].doing.includes('{"nested":1}'))
+})
+
+await ok('progress running-session debounce: assistant tool churn waits up to debounce window; new user message/turn end summarizes immediately; deferred sessions not lost', async () => {
+  const { dir, store } = tmpStore()
+  try {
+    const base = { key: 'dsh:run-1', agent: 'dsh', id: 'run-1', title: '运行中会话', cwd: 'D:/proj', createdAt: T0, role: 'dsh', userCount: 2, userTexts: ['开始', '最新用户话'], lastAssistant: '旧助手话', outcome: '', stateHint: '' }
+    const prevSem = summarySemanticFingerprint(base)
+    const prev = { fp: fp(base), semFp: prevSem, userSig: sessionUserSignal(base), summarizedAt: T0, doing: '旧摘要', result: '', state: 'continue', nextStep: '继续', updatedAt: T0 }
+    const runningChanged = { ...base, updatedAt: T0 + 30000, lastAssistant: '新的中间输出', assistantCount: 5, eventCount: 20 }
+    assert.equal(isDshSessionRunning(runningChanged), true)
+    assert.equal(shouldDeferProgressSummary(runningChanged, prev, T0 + 5 * 60000), true, 'assistant churn inside debounce window defers')
+    assert.equal(shouldDeferProgressSummary(runningChanged, prev, T0 + 10 * 60000), false, 'after debounce window it is summarized')
+    assert.equal(shouldDeferProgressSummary({ ...runningChanged, outcome: 'done', turnEndKind: 'completed' }, prev, T0 + 60000), false, 'completed turn summarizes immediately')
+    assert.equal(shouldDeferProgressSummary({ ...runningChanged, userCount: 3, userTexts: ['开始', '最新用户话', '新用户要求'] }, prev, T0 + 60000), false, 'new user message summarizes immediately')
+    assert.equal(shouldDeferProgressSummary(base, prev, T0 + 60000), false, 'semantic-unchanged noise uses zero-LLM fingerprint refresh, not defer')
+    withProgressLedger(store, { sessions: { [base.key]: prev }, sessionMeta: { [base.key]: { key: base.key, agent: 'dsh', id: 'run-1', title: base.title, cwd: base.cwd, updatedAt: base.updatedAt } } })
+    store.saveState({ ...store.loadState(), progressSync: { lastScanAt: T0, lastRunAt: 0, lastLLMAt: 0, deferred: {} } })
+    let calls = 0; const audits = []
+    const summarize = async ({ sessions, cache, now }) => {
+      calls += 1
+      for (const s of sessions) cache[s.key] = { fp: fp(s), semFp: summarySemanticFingerprint(s), userSig: sessionUserSignal(s), summarizedAt: now, doing: '新摘要', result: '', state: 'continue', nextStep: '继续', updatedAt: s.updatedAt }
+      return sessions.length
+    }
+    const r1 = await runProgressSync({ store, llm: { complete: async () => ({ text: 'x' }) }, now: T0 + 5 * 60000, collect: async () => ({ sessions: [runningChanged] }), summarize, audit: (e) => audits.push(e) })
+    assert.equal(r1.ok, true); assert.equal(r1.skipped, 'deferred'); assert.equal(r1.summarized, 0); assert.equal(calls, 0)
+    assert.equal(store.loadState().progressSync.lastStatus, 'deferred')
+    assert.equal(store.loadState().progressSync.lastScanAt, T0, 'cursor kept so deferred running session is re-collected')
+    assert.ok(audits.some((e) => e.type === 'progress_deferred' && e.count === 1))
+    // 冷却不挡延后的重试；超过去抖窗口后正常摘要并推进游标
+    const r2 = await runProgressSync({ store, llm: { complete: async () => ({ text: 'x' }) }, now: T0 + 11 * 60000, collect: async () => ({ sessions: [runningChanged] }), summarize, audit: (e) => audits.push(e) })
+    assert.equal(r2.ok, true); assert.equal(r2.summarized, 1); assert.equal(calls, 1)
+    assert.equal(store.loadState().progressSync.lastStatus, 'ok')
+    assert.equal(store.loadState().progressSync.lastScanAt, T0 + 11 * 60000)
+    // 新用户消息在去抖窗口内也立即摘要
+    const cacheCur = store.loadLedger().sessions?.[base.key] || {}
+    assert.equal(shouldDeferProgressSummary({ ...runningChanged, outcome: 'done' }, cacheCur, T0 + 12 * 60000), false)
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 })
 
 console.log(`\n${passed} progress checks passed`)
