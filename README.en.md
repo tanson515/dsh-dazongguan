@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | **English**
 
-> Latest release: **v0.4.0** (2026-12-30) · [GitHub Release](https://github.com/tanson515/dsh-dazongguan/releases/tag/v0.4.0) · [npm dsh-dazongguan@0.4.0](https://www.npmjs.com/package/dsh-dazongguan/v/0.4.0)
+> Latest release: **v0.5.0** (2026-12-31) · [GitHub Release](https://github.com/tanson515/dsh-dazongguan/releases/tag/v0.5.0) · [npm dsh-dazongguan@0.5.0](https://www.npmjs.com/package/dsh-dazongguan/v/0.5.0)
 
 **DSH Butler** turns DeepSeek Harness (DSH) into a Jarvis-style autonomous agent that coordinates other agents and their work. It brings your local DSH, opencode, Hermes and Antigravity agents under one roof: it learns how you work and who is responsible for what, then patrols, dispatches, resumes, follows up and verifies work on a schedule, backed by a task board, project timeline and task dossiers. It handles coordination, organization and verification; the actual work is still done by the individual agents.
 
@@ -81,6 +81,7 @@ DSH plugin manager → DSH Butler:
 
 ## Release highlights
 
+- **0.5.0 (2026-12-31)**: token-efficient smart heartbeat (deterministic hard gates + small-context patrol worker; silent when nothing needs attention, skips repeated calls while state is unchanged, 4-hour notice cooldown, hard work still wakes the owner directly); lowest reasoning effort for the patrol worker, bounded output retry (3,200 → 4,800 tokens once) and tolerant parsing; slimmer heartbeat/tool schemas/standing guidance and a 50% context budget; semantic deduplication + incremental prompts + 10-minute debounce for running-session progress summaries; evidence-fingerprint dedupe for experience reviews; completed one-time DSH schedules no longer trigger false overdue alerts. Verified live: normal notifications and silent heartbeats with no fallback; across 7 natural heartbeats after rollout, E2-related raw tokens fell about 48.8%. All 23 test suites pass.
 - **0.4.0 (2026-12-30)**: anti-misdispatch guard for hand-offs (auto-resume the recorded session, reject wrong-session/cross-agent reassignment, auto-write-back the new session id after an explicit new-session hand-off); agent-mesh 0.3.0 native DSH session listing (internal mnemon runs filtered, local insight index fills up to 12) and `action=cancel` for running local headless dispatch tasks; session-scoped insight v2 (shadow by default); today's session discovery, cross-system reconciliation and measured execution health; live-verified on DSH 0.4.0-rc.2. 23 test suites pass.
 - **0.3.0 (2026-12-29)**: DSH 0.4 compatibility (workspace v3 adaptation; `engines.dsh >=0.3.0-rc.1 <0.5.0-0`); daytime incremental progress sync; per-agent aggregate alerts for repeated session failures; automatic retry and self-healing for nightly maintenance, insight jobs and task reconciliation; automatic archive of stale events with resurrection protection; stale watch-check reminders; refinements to reporting style, onboarding, task-runtime probes, session handoff, nightly maintenance and backup/restore. 19 test suites.
 - **0.2.2 (2026-12-27)**: experience learning via shared-memory, consolidated nightly maintenance, bundled tool version management and missing-tool degradation.
@@ -91,6 +92,7 @@ See [CHANGELOG.md](CHANGELOG.md) for full details.
 
 ## Document change log
 
+- 2026-12-31: released 0.5.0, updated release highlights with the public summary of the token-saving smart heartbeat, patrol/summary robustness, background deduplication and schedule-alert fix, including measured results (no internal session/task details).
 - 2026-12-30: documented debouncing of progress summaries for running DSH sessions (assistant-only intermediate output/tool churn is re-summarized at most once per 10 minutes; a new user message or a completed/failed turn summarizes immediately; deferred sessions keep the scan cursor so nothing is lost). Reason: implemented the remaining approved token-saving item for running-session debounce while keeping the board eventually consistent.
 - 2026-12-30: documented the smart heartbeat (hard gates + small-context patrol worker + zero calls when unchanged + notice cooldown), 50% context budget and on-demand tool help/summary deduplication; test counts now engine 57, experience 10, progress 17, dispatch-route 10. Reason: the user approved implementing the token-saving design while insisting that proactive task pushing must not be lost.
 - 2026-12-30: updated 0.4.0 release info, live compatibility statement and release highlights; cleaned internal wording/paths in public CHANGELOG/DETAIL. Reason: DSH 0.4.0-rc.2 live verification passed and 0.4.0 is released.

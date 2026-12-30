@@ -261,11 +261,9 @@
 
 ## 变更记录
 
-- **2026-12-30 巡检工人 max-tokens 空输出修复（未发版）**：21:30 1600 output 被思考耗尽返回空；llm.complete 支持 reasoningEffort:"lowest"（resolveModelInfo 最低档，缓存）；工人主 3200、max-tokens 空/坏输出单次重试 4800（有界 2 次）；审计 attempts/tokens 累加/heartbeat_worker_retry；engine 测试覆盖最低档推理强度与重试成功/最终兜底。
-- **2026-12-30 进展同步运行中去抖（未发版）**：DSH 运行中会话仅助手输出/工具变化时 10 分钟内不重复摘要；新用户消息/回合结束立即摘要，延后保留游标；summarizeSessions 记 userSig/summarizedAt；progress 18 项测试。shadow 预览因保真暂不降级。
-- **2026-12-30 修复定时任务过期假警报（未发版）**：scanSchedules 对一次性日程补 wrapper.status 终态/lastDelivery/deliveryHistory 本次 occurrence 送达识别并跳过 soon/overdue；未送达仍报，重复 RRULE（非 COUNT=1）保持原逻辑；假事件 ev:8faa37f6fe9c9f73 已 ack 为 dismissed；discovery 18 项、全量 23 套测试通过；未改 DSH 日程本体。
-- **2026-12-30 实机首跑修复（未发版）**：16:27 轻量巡检 fallback（tokens 2775）无原始文本留存；根因判断为 maxTokens=450 过紧 + 解析仅整段首尾大括号不抗截断/思考/说明；改为 maxTokens=1600 + 配平对象/尾逗号/字段级截断救回 + 审计原始输出头尾/parseMode/finishKind/usage。15:46 进展摘要失败无 LLM 错误/空解析审计，属新增量提示漏/错 key 静默跳过；改为宽松 key 匹配 + 单会话/同数量无 key 顺序兜底 + 强调必须输出 key + 配平 JSON 解析与 mismatch 审计。23 套测试通过（dispatch-route 11、progress 17）。
-- **2026-12-30 省 token 智能心跳与增量摘要（未发版）**：自动 E2 确定性硬门控（用户主动暂停/刚复查暂停不强制唤醒，外部条件类暂停按 6h 复查）+ 小上下文巡检工人（4,000 字符简报；保留每小时主动巡检/推进；无事静默、状态未变零调用、同提醒 4h 冷却、异常回退唤醒；通知仅 193 字符）；心跳发现/复查/快照紧凑化；主会话压力阈值 50%；工具 schema 注册前压缩（实测 −29%）与常驻规则精简（−23%）；摘要语义指纹去噪 + 增量更新提示；经验复盘证据指纹去重；23 套测试通过（engine 57/experience 10/progress 17/dispatch-route 10）。
+- **2026-12-31 发布 0.5.0**：省 token 智能心跳与小上下文巡检工人（确定性硬门控、有具体事项才唤醒、无事静默、状态未变零重复调用、提醒冷却、硬待办直唤醒、用户驱动暂停不自动催）；巡检工人最低推理强度、3,200 主输出预算与 max-tokens 空输出单次 4,800 重试，解析容错与原始输出审计；心跳/工具 schema/常驻规则精简与上下文压力阈值 0.5；摘要语义指纹+增量更新+key 容错，经验复盘证据指纹，运行中会话进展摘要 10 分钟去抖；一次性定时任务已结束/已送达不误报过期。全量 23 套测试通过；自然心跳验证正常通知与静默路径、无兜底；优化后 7 次自然心跳 E2 相关原始 token 约 −48.8%。
+- **2026-12-31 0.5.0 · 定时提醒修正**：`scanSchedules` 读取 DSH 日程 wrapper 的终态与 `lastDelivery`/`deliveryHistory`，一次性日程已完成不生成过期/即将执行提醒；未送达仍提醒；重复日程保持原逻辑。未修改 DSH 日程存储。
+
 - **2026-12-30 01:51 发布验证**：npm 官方 `dsh-dazongguan@0.4.0` latest（shasum `c8f76c670d094f509c3f2c4c84b8d7f3ea04089f`，48 files / 422,298 bytes，tarball 内容已核验）；GitHub Release `v0.4.0`（id `502780403`，tag → `59a0df2`）已发布；公开文档无内部称呼、无内部路径；全量 23 套测试 EXIT=0。 插件市场 awesome-dsh-plugin PR #28046 仅更新 en/zh 描述为 0.4.0 能力（+2/-2，mergeable=true，等 CI/维护者合并；市场条目自动跟随 npm latest）。
 - **2026-12-30 发布 0.4.0**：新增派活防错派与显式新开会话 id 自动回写；支持 agent-mesh 0.3.0 原生 DSH 会话列表（过滤 mnemon 内部会话、本地索引补足最多 12 条）与 `action=cancel`；了解你会话级归并 v2（默认 shadow）、今日会话发现、跨系统对账与真实执行健康；**DSH 0.4.0-rc.2 实机验证通过**（大总管巡检正常、原生会话列表 12 条、取消完成任务 409 语义正常；agent-mesh 0.3.0 网关 `/health` ipc:true）。全量 23 套测试通过。
 - **2026-12-30 重启后线上验收（0.4.0）**：agent-mesh 0.3.0 在 4317 生效（ipc:true）；大总管 action=sessions agent=dsh 走原生列表，实测并修复 mnemon-run-* 内部会话污染（isInternalDshSession/visibleDshSessions 过滤 + 本地索引补足 12 条，提交 1b6497c/5e6a6bf）；action=cancel 对已完成任务 409 正确提示无需取消（成功路径隔离真实 0.3.0 网关 PASS）；23 套测试 EXIT=0。npm 0.3.0 包内 README/CHANGELOG 旧措辞属已批准的旧 staged；DSH 0.4 实机未验。

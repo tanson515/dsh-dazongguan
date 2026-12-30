@@ -2,7 +2,7 @@
 
 **简体中文** | [English](README.en.md)
 
-> 最新发布：**v0.4.0**（2026-12-30）· [GitHub Release](https://github.com/tanson515/dsh-dazongguan/releases/tag/v0.4.0) · [npm dsh-dazongguan@0.4.0](https://www.npmjs.com/package/dsh-dazongguan/v/0.4.0)
+> 最新发布：**v0.5.0**（2026-12-31）· [GitHub Release](https://github.com/tanson515/dsh-dazongguan/releases/tag/v0.5.0) · [npm dsh-dazongguan@0.5.0](https://www.npmjs.com/package/dsh-dazongguan/v/0.5.0)
 
 > **DSH Butler** turns DSH into a Jarvis-style autonomous agent that manages other agents and their work. [Read the English README →](README.en.md)
 
@@ -83,6 +83,7 @@ DSH 插件管理 → 大总管：
 
 ## 版本记录
 
+- **0.5.0（2026-12-31）**：省 token 智能心跳（确定性硬门控 + 小上下文巡检工人；无事静默、状态未变跳过重复调用、4 小时提醒冷却、硬待办直唤醒）；巡检工人最低推理强度、3,200/4,800 有界输出重试与解析容错；心跳/工具 schema/常驻规则瘦身与 50% 上下文预算；摘要语义去重+增量更新+运行中 10 分钟去抖；经验复盘证据指纹；一次性定时任务完成后不再误报过期。实机自然心跳验证正常通知与静默路径、无兜底；优化后 7 次自然心跳 E2 相关原始 token 约 −48.8%。全量 23 套测试通过。
 - **0.4.0（2026-12-30）**：派活防错派（自动沿用原会话、错误会话/跨 agent 改派拒绝、显式新开会话 id 自动回写）；支持 agent-mesh 0.3.0 原生 DSH 会话列表（过滤 mnemon 内部运行会话、本地索引补足）与 `action=cancel` 取消运行中本地 headless 派活任务；了解你会话级归并 v2（默认 shadow）；今日会话发现、跨系统对账与真实执行健康；DSH 0.4.0-rc.2 实机验证通过。全量测试 23 套。
 - **0.3.0（2026-12-29）**：DSH 0.4 兼容（workspace v3 适配，`engines.dsh >=0.3.0-rc.1 <0.5.0-0`）；白天增量进展同步；任意 agent 连续会话失败聚合告警；每晚维护/洞察任务/任务盘点的失败自动退避重试与自愈；旧事件自动归档与防复活；关注查看超时提醒；报告语言与表格规范、首次使用引导、任务运行时探针、会话续接、每晚维护、备份还原等能力完善。全量测试 19 套。
 - **0.2.2（2026-12-27）**：experience learning（shared-memory）、每晚维护合并、随包工具自动版本管理与缺失降级。
@@ -93,6 +94,7 @@ DSH 插件管理 → 大总管：
 
 ## 文档变更记录
 
+- 2026-12-31：发布 0.5.0，更新版本记录与公开更新说明，汇总省 token 智能心跳、巡检/摘要健壮性、后台摘要去重与定时提醒修正的成果与实测数据（不含内部会话/任务细节）。
 - 2026-12-30：补充进展同步对运行中 DSH 会话的摘要去抖（仅助手中间输出/工具调用变化时最多每 10 分钟重摘要一次；新用户消息、回合结束/失败立即摘要；延后会话保留游标不丢）。依据：落实省 token 设计中剩余的运行中会话去抖项，同时保持看板进展最终一致。
 - 2026-12-30：补充智能心跳（硬门控 + 小上下文轻量巡检工人 + 状态未变零调用 + 提醒冷却）、50% 上下文预算与按需工具说明/摘要去重说明；测试计数 engine 57、experience 10、progress 17、dispatch-route 10。依据：用户批准按省 token 研究设计实施，并要求不能丢掉主动推动任务的能力。
 - 2026-12-30：更新 0.4.0 发布信息、实机兼容性说明与版本记录；同步整理 CHANGELOG/DETAIL 的公开表述（去除内部称呼/路径）。依据：DSH 0.4.0-rc.2 实机验收通过并发布 0.4.0。
