@@ -47,7 +47,7 @@ const origFetch = globalThis.fetch
 globalThis.fetch = async (url, opts) => { calls.fetch.push({ url: String(url), opts }); return new Response('ok', { status: 200 }) }
 
 let passed = 0
-async function ok(name, fn) { try { await fn(); passed += 1; console.log('ok -', name) } catch (e) { console.error('FAIL -', name, '\n ', e.message); process.exitCode = 1 } }
+async function ok(name, fn) { try { await fn(); passed += 1; console.log('ok -', name) } catch (e) { console.error('FAIL -', name, '\n ', e.stack || e.message); process.exitCode = 1 } }
 
 await ok('first-run gate: fresh onboarding blocks auto tick, manual run and any model/session activity', async () => {
   assert.equal(store.loadSettings().onboardingDone, false)
@@ -876,12 +876,24 @@ await ok('smart heartbeat: automatic E2 with no hard work asks small patrol work
   const tE2 = { id: 'E2', name: '测试心跳', kind: 'schedule', schedule: { type: 'interval', minutes: 60 }, action: 'A1', level: 'L1', enabled: true, params: { patrol: true } }
   let mode = 'silent'
   let llmCalls = 0
+  let maxTokensEmptyLeft = 0
+  let maxTokensAlwaysEmpty = false
+  const seenWorkerOpts = []
   fakeLlm = {
-    async *stream() {
+    async resolveModelInfo() { return { reasoning: { efforts: [{ id: 'low', name: 'low' }, { id: 'high', name: 'high' }] } } },
+    async *stream(opts) {
       llmCalls += 1
+      seenWorkerOpts.push({ maxTokens: opts.maxTokens, reasoningEffort: opts.reasoningEffort || '' })
+      if (maxTokensAlwaysEmpty || maxTokensEmptyLeft > 0) {
+        if (maxTokensEmptyLeft > 0) maxTokensEmptyLeft -= 1
+        yield { type: 'usage', usage: { inputTokens: 2393, outputTokens: opts.maxTokens, totalTokens: 2393 + opts.maxTokens } }
+        yield { type: 'finish', reason: { kind: 'max-tokens' } }
+        return
+      }
       const text = mode === 'notify'
         ? '{"notify":true,"title":"跟进测试任务","message":"等待任务已停滞，需要核实是否继续推进","nextStep":"先看任务与会话，再决定是否提醒用户或派活","priority":"normal"}'
         : '{"notify":false,"reason":"没有具体需要推动的事项"}'
+      yield { type: 'usage', usage: { inputTokens: 2000, outputTokens: 60, totalTokens: 2060 } }
       yield { type: 'text-delta', text }
       yield { type: 'finish', reason: { kind: 'stop' } }
     },
@@ -943,6 +955,35 @@ await ok('smart heartbeat: automatic E2 with no hard work asks small patrol work
     assert.equal(llmCalls, callsBeforePausedWorker + 1, 'quiet paused state goes through small patrol worker instead')
     const silentAudit = store.loadAudit(260).some((a) => a.type === 'heartbeat_silent' && a.reason === 'worker_no_action')
     assert.ok(silentAudit)
+    assert.equal(seenWorkerOpts.at(-1).reasoningEffort, 'low', 'worker asks llm.complete for the lowest supported reasoning effort')
+    // 21:30 实机复现形态：max-tokens 且空文本 → 主调用 3200 额度被思考耗尽 → 只重试一次 4800，第二次成功不兜底。
+    store.saveState({ ...store.loadState(), heartbeat: {}, stallRemindedAt: now, lastTaskReport: {}, lastTaskReportAt: 0 })
+    maxTokensEmptyLeft = 1
+    const callsBeforeRetry = llmCalls
+    const promptsBeforeRetry = calls.prompt.length
+    await engine.runTrigger(tE2, { now: now + 6000 })
+    assert.equal(llmCalls, callsBeforeRetry + 2, 'max-tokens empty triggers exactly one higher-cap retry')
+    assert.deepEqual(seenWorkerOpts.slice(-2).map((x) => x.maxTokens), [3200, 4800])
+    assert.deepEqual(seenWorkerOpts.slice(-2).map((x) => x.reasoningEffort), ['low', 'low'])
+    assert.equal(calls.prompt.length, promptsBeforeRetry, 'retry succeeded with notify:false => no owner wake')
+    const retryAudit = store.loadAudit(400).find((a) => a.type === 'heartbeat_worker')
+    assert.equal(retryAudit.fallback, false); assert.equal(retryAudit.parseMode, 'json'); assert.equal(retryAudit.notify, false)
+    assert.equal(retryAudit.attempts.length, 2); assert.equal(retryAudit.attempts[0].finishKind, 'max-tokens'); assert.equal(retryAudit.attempts[1].finishKind, 'stop')
+    assert.equal(retryAudit.attempts[0].maxTokens, 3200); assert.equal(retryAudit.attempts[1].maxTokens, 4800)
+    assert.ok(retryAudit.tokens >= 2393 + 3200 + 2060, 'audit tokens sums both attempts')
+    assert.ok(store.loadAudit(400).some((a) => a.type === 'heartbeat_worker_retry' && a.nextMaxTokens === 4800))
+    // 两次都 max-tokens 且空文本 → 有界停止（只 2 次调用）并走最终兜底唤醒核实
+    store.saveState({ ...store.loadState(), heartbeat: {}, stallRemindedAt: now, lastTaskReport: {}, lastTaskReportAt: 0 })
+    maxTokensAlwaysEmpty = true
+    const callsBeforeAlwaysFail = llmCalls
+    const promptsBeforeAlwaysFail = calls.prompt.length
+    await engine.runTrigger(tE2, { now: now + 7000 })
+    assert.equal(llmCalls, callsBeforeAlwaysFail + 2, 'bounded at two attempts, no infinite retry loop')
+    assert.equal(calls.prompt.length, promptsBeforeAlwaysFail + 1, 'final unparseable max-tokens falls back to waking owner for verification')
+    const failAudit = store.loadAudit(450).find((a) => a.type === 'heartbeat_worker')
+    assert.equal(failAudit.fallback, true); assert.equal(failAudit.parseMode, 'empty'); assert.equal(failAudit.finishKind, 'max-tokens')
+    assert.equal(failAudit.attempts.length, 2)
+    maxTokensAlwaysEmpty = false
   } finally {
     fakeLlm = prevLlm
     store.saveSettings(prevSettings)
