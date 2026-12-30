@@ -206,4 +206,30 @@ await ok('unavailable shared-memory still reviews/saves/injects internal cards b
   }
 })
 
+await ok('auto review skips unchanged evidence hash after interval; changed result evidence triggers LLM again', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-exp-test-ev-'))
+  try {
+    const store = createStore(dir)
+    store.saveSettings({ onboardingDone: true, onboardingStage: 'ready', experience: { enabled: true, autoWrite: true, dailyReviewCalls: 5, reviewIntervalHours: 24, writeTarget: 'local' } })
+    const t = Date.now()
+    store.upsertTask({ id: 't-evidence', title: '证据去重测试', status: 'done', agent: 'dsh', resultSummary: '结果A', updatedAt: t, createdAt: t })
+    let llmCalls = 0
+    const llm = { async complete() { llmCalls += 1; return { text: '{"cards":[]}', tokens: 7 } } }
+    const service = createExperienceService({ store, llm, dataDir: dir, runKbOverride: async () => '{"entries":[]}' })
+    const r1 = await service.maybeAutoReview(t)
+    assert.equal(r1.ok, true); assert.equal(llmCalls, 1)
+    // 只有跟踪时间戳变了、证据没变：间隔已到也不重复调用 LLM
+    store.upsertTask({ ...store.loadTasks().find((x) => x.id === 't-evidence'), updatedAt: t + 3600000 })
+    const r2 = await service.maybeAutoReview(t + 25 * 3600000)
+    assert.equal(r2.skipped, 'unchanged-evidence'); assert.equal(llmCalls, 1)
+    assert.ok(store.loadAudit(60).some((a) => a.type === 'experience_review_skipped_unchanged'))
+    // 结果证据变了：重新复盘
+    store.upsertTask({ ...store.loadTasks().find((x) => x.id === 't-evidence'), updatedAt: t + 2 * 3600000, resultSummary: '结果B（有新的验收证据）' })
+    const r3 = await service.maybeAutoReview(t + 50 * 3600000)
+    assert.equal(llmCalls, 2); assert.notEqual(r3.skipped, 'unchanged-evidence')
+  } finally {
+    try { fs.rmSync(dir, { recursive: true, force: true }) } catch { /* self-created temp */ }
+  }
+})
+
 console.log(`${pass} experience checks passed`)

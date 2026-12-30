@@ -19,6 +19,7 @@ import { resolveToolHelpTopic, toolHelpTopicNames } from './lib/tool-help.js'
 import { recordSessionNoCard } from './lib/session-discovery.js'
 import { planDispatchRoute, recentAgentSessions, formatDispatchSessions, taskCancelPatch, visibleDshSessions } from './lib/dispatch-route.js'
 import { dispatchMessageHash } from './lib/dispatch-session-bind.js'
+import { compactToolSchemas } from './lib/tool-schema-compact.js'
 
 export const name = 'dazongguan'
 
@@ -874,9 +875,10 @@ export function apply(ctx, config = {}) {
     },
   ]
   try {
-    const dispatchTool = tools.find((def) => def.name === 'dazongguan_dispatch')
+    const modelTools = compactToolSchemas(tools)
+    const dispatchTool = modelTools.find((def) => def.name === 'dazongguan_dispatch')
     ctx.inject(['tools'], (scoped) => {
-      for (const def of tools) {
+      for (const def of modelTools) {
         if (def === dispatchTool) continue // 派活依赖工具可用性确认后再注册（缺失时不出现在模型工具列表里）
         try { scoped.effect(() => scoped.tools.register(def)) } catch (e) { log('tool register failed: ' + String(e?.message || e)) }
       }

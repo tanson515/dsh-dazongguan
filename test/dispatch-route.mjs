@@ -8,6 +8,7 @@ import path from 'node:path'
 import { normalizeAgentName, originalSessionOfTask, planDispatchRoute, recentAgentSessions, formatDispatchSessions, taskCancelPatch, visibleDshSessions, isInternalDshSession } from '../lib/dispatch-route.js'
 import { dispatchMessageHash, findNewDshSession } from '../lib/dispatch-session-bind.js'
 import { buildDispatchLink } from '../lib/resume.js'
+import { compactToolSchema } from '../lib/tool-schema-compact.js'
 
 let passed = 0
 async function ok(name, fn) {
@@ -180,6 +181,29 @@ await ok('工具源码：dazongguan_dispatch 带 newSession 参数/自动路由�
   const idx = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8')
   assert.ok(idx.includes('dispatchMessageHash(dispatchMessage)') && idx.includes('pendingSessionBind') && idx.includes('新会话 id 会自动回写到任务'))
   assert.ok(idx.includes("'send', 'status', 'agents', 'tasks', 'sessions', 'cancel'") && idx.includes("'/tasks/' + encodeURIComponent(meshTaskId) + '/cancel'") && idx.includes('visibleDshSessions(d.sessions || [], 12)') && idx.includes('当前 agent-mesh 网关不支持取消'), '大总管必须优先原生 DSH 列表（过滤 mnemon 内部运行会话）并接入 cancel 接口且对旧网关给出明确提示')
+})
+
+await ok('SELF-REVIEW 2026-12-30: compactToolSchema 只压缩描述文案，保留参数名/类型/必填/枚举与关键提示', () => {
+  const input = {
+    name: 'dazongguan_dispatch', description: '很长的旧描述'.repeat(100),
+    parameters: { type: 'object', required: ['action'], additionalProperties: false, properties: {
+      action: { type: 'string', enum: ['send', 'cancel'], description: '很长的动作说明'.repeat(20) },
+      message: { type: 'string', description: '很长的 message 说明'.repeat(100) },
+      newSession: { type: 'boolean', description: '很长的新会话说明'.repeat(100) },
+      extra: { type: 'string', description: '短说明' },
+    } },
+  }
+  const out = compactToolSchema(input)
+  assert.ok(out.description.length < input.description.length && out.description.includes('派活/续接'))
+  assert.ok(out.parameters.required.includes('action') && out.parameters.properties.action.enum.includes('cancel'))
+  assert.equal(out.parameters.properties.action.description, 'send|status|agents|tasks|sessions|cancel')
+  assert.equal(out.parameters.properties.message.description, '任务说明')
+  assert.ok(out.parameters.properties.newSession.description.includes('newSession'))
+  assert.equal(out.parameters.properties.extra.description, '短说明', 'short helpful descriptions kept')
+  assert.equal(JSON.stringify(out).length < JSON.stringify(input).length * 0.5, true, 'schema should shrink at least half')
+  assert.equal(input.description.length, '很长的旧描述'.repeat(100).length, 'original tool object not mutated')
+  const idx = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8')
+  assert.ok(idx.includes('compactToolSchemas(tools)') && idx.includes('for (const def of modelTools)'), 'registration uses compacted model tools')
 })
 
 console.log(`\n${passed} dispatch-route checks passed`)

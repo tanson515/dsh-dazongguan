@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createStore } from '../lib/store.js'
-import { sessionFingerprint, latestItemActivity } from '../lib/insight.js'
+import { sessionFingerprint, latestItemActivity, summarizeSessions } from '../lib/insight.js'
 import { mergeProgressItems, applyProgressToTasks, mapItemStatusToTaskStatus, runProgressSync } from '../lib/progress.js'
 
 let passed = 0
@@ -404,6 +404,32 @@ await ok('SELF-REVIEW 2026-12-29: progress never revives legacy/frozen items or 
   const after = r2.ledger.items.find((x) => x.id === 'wi:frozen')
   assert.deepEqual(after.samples, ['旧成果']); assert.equal(after.status, 'done'); assert.deepEqual(after.sessionKeys, [s.key])
   assert.equal(r2.boundTaskIds['wi:frozen'], undefined)
+})
+
+await ok('summarizeSessions: unchanged semantics skip LLM on tool/event noise; real content changes use shorter incremental update prompt', async () => {
+  const s1 = sess('s-sem', T0 + 1000, { userTexts: ['请继续推进', '先补测试'], lastAssistant: '测试补完了' })
+  const cache = {}
+  const prompts = []
+  const audits = []
+  const llm = { async complete(prompt) { prompts.push(prompt); return { text: JSON.stringify({ key: s1.key, doing: '推进测试', result: '测试已完成', state: 'continue', nextStep: '继续验证' }) } } }
+  const n1 = await summarizeSessions({ llm, sessions: [s1], cache, audit: (e) => audits.push(e) })
+  assert.equal(n1, 1); assert.equal(prompts.length, 1)
+  assert.ok(cache[s1.key].semFp && cache[s1.key].fp === fp(s1), 'summary stores semantic + technical fingerprint')
+  // 只有工具调用/事件计数变化：复用摘要、更新技术指纹、零 LLM
+  const noise = { ...s1, assistantCount: 9, eventCount: 99, updatedAt: s1.updatedAt + 5000 }
+  const n2 = await summarizeSessions({ llm, sessions: [noise], cache, audit: (e) => audits.push(e) })
+  assert.equal(n2, 1, 'noise-only change counts as cached summary')
+  assert.equal(prompts.length, 1, 'noise-only change does not call LLM')
+  assert.equal(cache[s1.key].fp, fp(noise), 'technical fingerprint advanced to stop repeated scan')
+  assert.equal(cache[s1.key].doing, '推进测试')
+  assert.ok(audits.some((a) => a.type === 'insight_summary_noise_skipped' && a.count === 1))
+  // 真正的新用户消息：走增量更新 prompt（带上次摘要、不带首条用户历史/完整字段指南）
+  const real = { ...noise, userCount: 3, userTexts: ['请继续推进', '先补测试', '上线后告诉我'], lastAssistant: '已经上线', updatedAt: noise.updatedAt + 5000 }
+  const n3 = await summarizeSessions({ llm, sessions: [real], cache, audit: (e) => audits.push(e) })
+  assert.equal(n3, 1); assert.equal(prompts.length, 2)
+  assert.ok(prompts[1].includes('增量更新助手') && prompts[1].includes('上次摘要') && prompts[1].includes('最新用户说：上线后告诉我'))
+  assert.ok(!prompts[1].includes('请继续推进'), 'incremental prompt drops the old first user message')
+  assert.ok(!prompts[1].includes('写进界面的字也必须遵守'), 'incremental prompt drops repeated field-guide boilerplate')
 })
 
 console.log(`\n${passed} progress checks passed`)

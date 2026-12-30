@@ -863,6 +863,83 @@ await ok('lossless token: owner-ready E2 omits duplicate guides and unchanged ol
   }
 })
 
+await ok('smart heartbeat: automatic E2 with no hard work asks small patrol worker; worker silent => no owner wake and unchanged hour skips worker; proactive push preserved when worker flags a concrete task', async () => {
+  const prevSettings = store.loadSettings()
+  const prevTasks = store.loadTasks()
+  const prevState = store.loadState()
+  const prevWatches = store.loadWatches()
+  const prevDossiers = store.loadDossiers()
+  const prevHabits = store.loadHabits()
+  const prevLlm = fakeLlm
+  const beforePrompts = calls.prompt.length
+  const now = Date.now()
+  const tE2 = { id: 'E2', name: '测试心跳', kind: 'schedule', schedule: { type: 'interval', minutes: 60 }, action: 'A1', level: 'L1', enabled: true, params: { patrol: true } }
+  let mode = 'silent'
+  let llmCalls = 0
+  fakeLlm = {
+    async *stream() {
+      llmCalls += 1
+      const text = mode === 'notify'
+        ? '{"notify":true,"title":"跟进测试任务","message":"等待任务已停滞，需要核实是否继续推进","nextStep":"先看任务与会话，再决定是否提醒用户或派活","priority":"normal"}'
+        : '{"notify":false,"reason":"没有具体需要推动的事项"}'
+      yield { type: 'text-delta', text }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }
+  try {
+    store.saveSettings({ ...prevSettings, onboardingDone: true, onboardingStage: 'ready', llm: { ...prevSettings.llm, enabled: true, dailyBudget: 0, provider: 'test-provider', model: 'test-model' }, heartbeat: { ...(prevSettings.heartbeat || {}), smart: true }, channels: { ...prevSettings.channels, sessionId: 'session-bound', windowsToast: false } })
+    store.saveWatches({ version: 1, seeded: true, items: [] })
+    store.saveHabits(prevHabits)
+    store.saveTasks([])
+    store.saveState({ ...prevState, lastTaskReport: {}, lastTaskReportAt: 0, stallRemindedAt: now, heartbeat: {}, progressSync: {}, sessionDiscovery: prevState.sessionDiscovery || null })
+    const r1 = await engine.runTrigger(tE2, { now })
+    assert.equal(calls.prompt.length, beforePrompts, 'worker says silent: owner session is not woken')
+    assert.ok(llmCalls === 1, 'worker called once')
+    assert.equal(store.loadState().heartbeat.lastWorkerNotify, false)
+    assert.ok(store.loadAudit(120).some((a) => a.type === 'heartbeat_silent' && a.reason === 'worker_no_action'))
+    assert.match(String(r1.summary || ''), /静默/)
+    const r2 = await engine.runTrigger(tE2, { now: now + 1000 })
+    assert.equal(llmCalls, 1, 'unchanged quiet state skips worker entirely next hour')
+    assert.equal(calls.prompt.length, beforePrompts)
+    assert.ok(store.loadAudit(120).some((a) => a.type === 'heartbeat_silent' && a.reason === 'unchanged_silent'))
+    assert.match(String(r2.summary || ''), /静默/)
+    // 有具体可推进事项时，轻量工人唤醒主会话；同一提醒 4 小时冷却内不重复打扰，但主动推动能力保留。
+    mode = 'notify'
+    store.saveTasks([{ id: 'task-smart-follow', title: '测试等待跟进', status: 'waiting', source: 'agent', agent: 'dsh', nextStep: '等确认后继续推进', updatedAt: now - 3 * 3600000, createdAt: now - 3 * 3600000 }])
+    store.saveState({ ...store.loadState(), heartbeat: {}, stallRemindedAt: now, lastTaskReport: {}, lastTaskReportAt: 0 })
+    const beforeNotify = calls.prompt.length
+    await engine.runTrigger(tE2, { now: now + 2000 })
+    assert.equal(calls.prompt.length, beforeNotify + 1, 'worker notify=true wakes owner session')
+    const txt = calls.prompt[calls.prompt.length - 1].content[0].text
+    assert.ok(txt.includes('[大总管 · 主动巡检]') && txt.includes('轻量巡检发现值得跟进') && txt.includes('跟进测试任务'))
+    assert.ok(txt.includes('建议下一步：先看任务与会话，再决定是否提醒用户或派活'))
+    assert.ok(store.loadAudit(160).some((a) => a.type === 'heartbeat_notice_sent' && a.title === '跟进测试任务'))
+    assert.equal(store.loadState().heartbeat.lastWorkerNotify, true)
+    await engine.runTrigger(tE2, { now: now + 3000 })
+    assert.equal(calls.prompt.length, beforeNotify + 1, 'duplicate alert inside cooldown does not wake owner again')
+    assert.ok(store.loadAudit(180).some((a) => a.type === 'heartbeat_notice_suppressed' && a.reason === 'duplicate_within_cooldown'))
+    // 硬待办（无探针暂停任务）直接唤醒主会话，不依赖/不调用轻量工人。
+    const callsBeforeHard = llmCalls
+    store.saveTasks([{ id: 'task-smart-paused', title: '测试暂停复查', status: 'paused', source: 'agent', agent: 'dsh', resumeWhen: '等外部条件满足', updatedAt: now - 3600000, createdAt: now - 3600000 }])
+    store.saveState({ ...store.loadState(), heartbeat: {}, stallRemindedAt: now, lastTaskReport: {}, lastTaskReportAt: 0 })
+    const beforeHard = calls.prompt.length
+    await engine.runTrigger(tE2, { now: now + 4000 })
+    assert.equal(calls.prompt.length, beforeHard + 1, 'hard trigger wakes owner even if worker would be silent')
+    const hardTxt = calls.prompt[calls.prompt.length - 1].content[0].text
+    assert.ok(hardTxt.includes('暂停任务复查 · 本轮必须执行'))
+    assert.equal(llmCalls, callsBeforeHard, 'hard trigger path does not spend a worker call')
+    assert.ok(store.loadAudit(220).some((a) => a.type === 'heartbeat_hard_wake' && (a.reasons || []).some((x) => String(x).startsWith('manual_paused'))))
+  } finally {
+    fakeLlm = prevLlm
+    store.saveSettings(prevSettings)
+    store.saveTasks(prevTasks)
+    store.saveState(prevState)
+    store.saveWatches(prevWatches)
+    store.saveDossiers(prevDossiers)
+    store.saveHabits(prevHabits)
+  }
+})
+
 await ok('lossless token fallback: non-owner trigger session still gets the full guides self-contained', async () => {
   const prevSettings = store.loadSettings()
   const prevTasks = store.loadTasks()
