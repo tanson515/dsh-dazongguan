@@ -784,7 +784,7 @@ await ok('E2 stalled reminder skips archived tasks', async () => {
     store.saveWatches({ version: 1, seeded: true, items: [] })
     const tasks = store.loadTasks()
     tasks.push(
-      { id: 'task-stall-active-t', title: '活动停滞测试任务', status: 'doing', source: 'agent', agent: 'opencode', createdAt: now - 7 * 3600000, updatedAt: now - 7 * 3600000 },
+      { id: 'task-stall-active-t', title: '活动停滞测试任务', status: 'doing', source: 'agent', agent: 'opencode', advancePolicy: 'auto', createdAt: now - 7 * 3600000, updatedAt: now - 7 * 3600000 },
       { id: 'task-stall-archived-t', title: '已归档停滞测试任务', status: 'doing', source: 'agent', agent: 'opencode', archived: true, createdAt: now - 7 * 3600000, updatedAt: now - 7 * 3600000 },
     )
     store.saveTasks(tasks)
@@ -926,7 +926,7 @@ await ok('smart heartbeat: automatic E2 with no hard work asks small patrol work
     assert.match(String(r2.summary || ''), /静默/)
     // 有具体可推进事项时，轻量工人唤醒主会话；同一提醒 4 小时冷却内不重复打扰，但主动推动能力保留。
     mode = 'notify'
-    store.saveTasks([{ id: 'task-smart-follow', title: '测试推进跟进', status: 'doing', source: 'agent', agent: 'dsh', nextStep: '继续推进测试', updatedAt: now - 3 * 3600000, createdAt: now - 3 * 3600000 }])
+    store.saveTasks([{ id: 'task-smart-follow', title: '测试推进跟进', status: 'doing', source: 'agent', agent: 'dsh', advancePolicy: 'auto', nextStep: '继续推进测试', updatedAt: now - 3 * 3600000, createdAt: now - 3 * 3600000 }])
     store.saveState({ ...store.loadState(), heartbeat: {}, stallRemindedAt: now, lastTaskReport: {}, lastTaskReportAt: 0 })
     const beforeNotify = calls.prompt.length
     await engine.runTrigger(tE2, { now: now + 2000 })
@@ -941,7 +941,7 @@ await ok('smart heartbeat: automatic E2 with no hard work asks small patrol work
     assert.ok(store.loadAudit(180).some((a) => a.type === 'heartbeat_notice_suppressed' && a.reason === 'duplicate_within_cooldown'))
     // 硬待办（无探针暂停任务）直接唤醒主会话，不依赖/不调用轻量工人。
     const callsBeforeHard = llmCalls
-    store.saveTasks([{ id: 'task-smart-paused', title: '测试暂停复查', status: 'paused', source: 'agent', agent: 'dsh', resumeWhen: '等外部条件满足', updatedAt: now - 3600000, createdAt: now - 3600000 }])
+    store.saveTasks([{ id: 'task-smart-paused', title: '测试暂停复查', status: 'paused', source: 'agent', agent: 'dsh', advancePolicy: 'auto', resumeWhen: '等外部条件满足', updatedAt: now - 3600000, createdAt: now - 3600000 }])
     store.saveState({ ...store.loadState(), heartbeat: {}, stallRemindedAt: now, lastTaskReport: {}, lastTaskReportAt: 0 })
     const beforeHard = calls.prompt.length
     await engine.runTrigger(tE2, { now: now + 4000 })
@@ -997,7 +997,7 @@ await ok('smart heartbeat: automatic E2 with no hard work asks small patrol work
     mode = 'notify-task'
     const taskNow = new Date(2026, 11, 31, 14, 0, 0).getTime()
     store.saveState({ ...store.loadState(), heartbeat: {}, stallRemindedAt: taskNow, lastTaskReport: {}, lastTaskReportAt: 0 })
-    store.saveTasks([{ id: 'task-smart-taskid', title: '任务级冷却测试', status: 'doing', source: 'agent', agent: 'dsh', nextStep: '继续', updatedAt: taskNow - 2 * 3600000, createdAt: taskNow - 3 * 3600000 }])
+    store.saveTasks([{ id: 'task-smart-taskid', title: '任务级冷却测试', status: 'doing', source: 'agent', agent: 'dsh', advancePolicy: 'auto', nextStep: '继续', updatedAt: taskNow - 2 * 3600000, createdAt: taskNow - 3 * 3600000 }])
     const beforeTaskId = calls.prompt.length
     await engine.runTrigger(tE2, { now: taskNow })
     assert.equal(calls.prompt.length, beforeTaskId + 1, 'first task-specific notice wakes owner')
@@ -1914,12 +1914,12 @@ await ok('N17 recovery tolerates malformed/unknown activation without crashing, 
 await ok('patrol brief & advance policy: only auto candidates shown with real evidence; active/manual/observe/ambiguous hidden; waiting digest only in window', () => {
   const T = new Date(2026, 11, 31, 14, 0, 0).getTime()
   const activeDoing = {
-    id: 'task-doing', title: '正在推进的任务', status: 'doing', agent: 'dsh', nextStep: '旧看板下一步',
+    id: 'task-doing', title: '正在推进的任务', status: 'doing', agent: 'dsh', advancePolicy: 'auto', nextStep: '旧看板下一步',
     updatedAt: T - 2 * 3600000, observedAt: T - 10 * 60000, observedResult: '已修复并验证', observedNextStep: '等待老板验收',
     latestUserAt: T - 5 * 60000, latestUserText: '继续测试新功能', progressNote: '已修复并验证', sessionId: 'sess-x', sessionKeys: [],
   }
   const stalled = {
-    id: 'task-stalled', title: '需要自动推进的停滞任务', status: 'doing', agent: 'dsh', nextStep: '旧看板下一步',
+    id: 'task-stalled', title: '需要自动推进的停滞任务', status: 'doing', agent: 'dsh', advancePolicy: 'auto', nextStep: '旧看板下一步',
     updatedAt: T - 3 * 3600000, observedAt: T - 90 * 60000, observedResult: '已修复并验证', observedNextStep: '等待老板验收',
     latestUserAt: T - 3 * 3600000, latestUserText: '继续测试新功能', latestAssistantAt: T - 2 * 3600000, latestAssistantText: '已完成修复',
     progressNote: '已修复并验证', sessionId: 'sess-y', sessionKeys: ['dsh:sess-y'],
@@ -1933,7 +1933,11 @@ await ok('patrol brief & advance policy: only auto candidates shown with real ev
   assert.equal(isWaitingDigestWindow(new Date(2026, 11, 31, 9, 30, 0).getTime()), true)
   assert.equal(isWaitingDigestWindow(T), false)
   assert.equal(isWaitingDigestWindow(new Date(2026, 11, 31, 20, 30, 0).getTime()), true)
-  assert.equal(taskAdvancePolicy(manual), 'manual'); assert.equal(taskAdvancePolicy({}), 'auto')
+  assert.equal(taskAdvancePolicy(manual), 'manual'); assert.equal(taskAdvancePolicy({}), 'manual', 'default is wait for user')
+  assert.equal(taskAdvancePolicy({ source: 'dispatch' }), 'auto', 'tasks dispatched by the butler stay auto-tracked')
+  assert.equal(taskAdvancePolicy({ source: 'dispatch', advancePolicy: 'manual' }), 'manual', 'explicit task override wins')
+  assert.equal(taskAdvancePolicy({}, { tasks: { defaultAdvancePolicy: 'auto' } }), 'auto', 'global default setting can opt into auto')
+  assert.equal(taskAdvancePolicy({ advancePolicy: 'observe' }, { tasks: { defaultAdvancePolicy: 'auto' } }), 'observe')
   assert.equal(classifyTaskAdvance(activeDoing, ledger, { now: T }), 'owner_active', 'fresh owner message hides task from auto candidates for grace period')
   assert.equal(classifyTaskAdvance({ ...activeDoing, latestUserAt: T - 3 * 3600000, liveTurnState: 'running', observedAt: T - 2 * 60000 }, ledger, { now: T }), 'agent_active')
   assert.equal(classifyTaskAdvance(stalled, ledger, { now: T }), 'auto_candidate')

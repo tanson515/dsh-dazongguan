@@ -28,6 +28,7 @@ ok('defaults match PRD (Q9/Q30)', () => {
   assert.equal(s.channels.sessionId, '')
   assert.equal(s.channels.inbox, undefined)
   assert.equal(s.tasks.stallDays, 3)
+  assert.equal(s.tasks.defaultAdvancePolicy, 'manual', 'default: wait for the user instead of auto-advancing')
   assert.equal(s.onboardingStage, 'welcome')
   assert.equal(s.onboardingDone, false)
   assert.equal(s.backup.enabled, false)
@@ -44,6 +45,8 @@ ok('settings sanitize + defaults (legacy keys dropped)', () => {
   assert.equal(s.defaultAction, undefined)
   assert.equal(s.channels.inbox, undefined)
   assert.equal(s.tasks.stallDays, 30)
+  assert.equal(s.tasks.defaultAdvancePolicy, 'manual', 'invalid/missing default policy falls back to manual')
+  assert.equal(sanitizeSettings({ tasks: { defaultAdvancePolicy: 'auto' } }).tasks.defaultAdvancePolicy, 'auto')
   assert.equal(s.levels.L4, 'auto')
   assert.equal(s.sources.session, false)
   assert.equal(s.sources.rss, undefined) // 外部抓取来源已下线，旧字段忽略
