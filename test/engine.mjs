@@ -2166,6 +2166,7 @@ await ok('opencode round2 P1-B/P2-E: dispatch auto honors ambiguity & pinned nex
       mk('da-async-pin', 'mesh-da-async-pin', { advancePolicy: 'auto', nextStep: 'x', title: 'R2-异步加锁' }),
       mk('da-404next', 'mesh-da-404next', { advancePolicy: 'auto', pinnedFields: ['nextStep'], nextStep: '404也锁定', title: 'R2-404锁定下一步' }),
       mk('da-404amb', 'mesh-da-404amb', { advancePolicy: 'auto', syncConflict: { ambiguous: true, fields: ['status', 'nextStep'], at: old }, nextStep: '歧义404', title: 'R2-404歧义' }),
+      mk('da-404conc', 'mesh-da-404conc', { advancePolicy: 'auto', nextStep: '原下一步', title: 'R2-404并发人工改卡' }),
     ])
     globalThis.fetch = async (url) => {
       const u = String(url); const m = u.match(/\/tasks\/(mesh-da-[^/?#]+)/); const meshId = m ? decodeURIComponent(m[1]) : ''
@@ -2176,11 +2177,12 @@ await ok('opencode round2 P1-B/P2-E: dispatch auto honors ambiguity & pinned nex
       if (meshId === 'mesh-da-async-man') { store.patchTask('da-async-man', { advancePolicy: 'manual' }, { touch: false }); return json({ taskId: meshId, status: 'done', result: { text: '异步改手动结果' } }) }
       if (meshId === 'mesh-da-async-pin') { store.patchTask('da-async-pin', { pinnedFields: ['status'] }, { touch: false }); return json({ taskId: meshId, status: 'done', result: { text: '异步加锁结果' } }) }
       if (meshId === 'mesh-da-404next' || meshId === 'mesh-da-404amb') return json({ error: 'not found' }, 404)
+      if (meshId === 'mesh-da-404conc') { store.patchTask('da-404conc', { status: 'review', nextStep: 'manual board edit' }, { touch: true, at: now }); return json({ error: 'not found' }, 404) }
       throw new Error('unexpected mesh fetch ' + u)
     }
     const before = calls.prompt.length
     const r = await engine.trackDispatchTasks(now)
-    assert.equal(r.checked, 7)
+    assert.equal(r.checked, 8)
     const byId = new Map(store.loadTasks().map((t) => [t.id, t]))
     const amb = byId.get('da-amb')
     assert.equal(amb.status, 'doing', 'auto+ambiguous must not change status'); assert.equal(amb.nextStep, '原下一步')
@@ -2207,10 +2209,14 @@ await ok('opencode round2 P1-B/P2-E: dispatch auto honors ambiguity & pinned nex
     assert.equal(p404amb.status, 'doing', '404 on ambiguous auto must not change status')
     assert.equal(p404amb.nextStep, '歧义404'); assert.equal(p404amb.notified, true); assert.equal(p404amb.updatedAt, old)
     assert.equal(p404amb.syncConflict.ambiguous, true)
+    const p404conc = byId.get('da-404conc')
+    assert.equal(p404conc.status, 'review', '404 during in-flight manual board edit must not override status')
+    assert.equal(p404conc.nextStep, 'manual board edit'); assert.equal(p404conc.updatedAt, now, '404 fact write must not touch updatedAt')
+    assert.equal(p404conc.meshMissing, true); assert.equal(p404conc.syncConflict || '', '')
     assert.equal(calls.prompt.length, before + 1, 'only the allowed auto completion (nextStep pinned) notifies')
     const noticeHead = calls.prompt.at(-1).content[0].text.split('\n\n')[0]
     assert.ok(noticeHead.includes('R2-锁定下一步派活'))
-    for (const hidden of ['R2-歧义派活', 'R2-异步改手动', 'R2-异步加锁', 'R2-404锁定下一步', 'R2-404歧义']) assert.ok(!noticeHead.includes(hidden), 'must not notify: ' + hidden)
+    for (const hidden of ['R2-歧义派活', 'R2-异步改手动', 'R2-异步加锁', 'R2-404锁定下一步', 'R2-404歧义', 'R2-404并发人工改卡']) assert.ok(!noticeHead.includes(hidden), 'must not notify: ' + hidden)
   } finally {
     globalThis.fetch = prevFetch; store.saveTasks(prevTasks); store.saveState(prevState)
   }

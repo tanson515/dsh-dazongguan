@@ -729,6 +729,7 @@ await ok('opencode review regression: new progress card carries live fields; liv
   const t = r.tasks[0]
   assert.equal(t.observedAt, T + 500); assert.equal(t.liveAt, T + 500)
   assert.equal(t.observedUserSig, 'sig-card'); assert.equal(t.liveUserSig, 'sig-card')
+  assert.equal(t.liveUserSigs?.[key], 'sig-card', 'new card initializes per-session fingerprint map')
   assert.equal(t.latestUserAt, T + 200); assert.equal(t.latestUserText, '老板新要求')
   assert.equal(t.latestAssistantAt, T + 450); assert.equal(t.latestAssistantText, '已开始')
   assert.equal(t.latestActivityAt, T + 500)
@@ -772,6 +773,11 @@ await ok('opencode round2 P1-A: blocked owner message auto-replays after ambigui
     assert.equal(a1.status, 'review'); assert.equal(a1.syncConflict?.ambiguous, true)
     assert.equal(a1.pendingOwnerSig, sessionUserSignal(s), 'blocked owner message is persisted on task')
     assert.equal(a1.liveUserSig, 'old-sig')
+    // 阻塞期间重复 tick 同一消息不应重复产生 ownerNew/审计噪声。
+    const again = applyLiveEvidenceToTasks(first.tasks, [s], T + 3000)
+    assert.equal(again.changed, 0)
+    assert.equal(again.autoLog.filter((x) => x.ownerNew).length, 0)
+    assert.equal(again.tasks.find((t) => t.id === 't-blocked-a').pendingOwnerSig, sessionUserSignal(s))
     // B 完成（歧义解除）；11 分钟后会话已不在 live 10 分钟回看窗口，collect 返回空。
     store.saveTasks(first.tasks.map((t) => t.id === 't-blocked-b' ? { ...t, status: 'done', statusChangedAt: T + 3000 } : t))
     const audits = []
@@ -826,6 +832,39 @@ await ok('opencode round2 P1-A/P2-B: status pin release replays pending owner me
   const reopened = applyLiveEvidenceToTasks([noNew], [m1, m2real], T + 8000).tasks[0]
   assert.equal(reopened.status, 'doing', 'a real new user message in a linked session does reopen')
   assert.equal(reopened.liveUserSigs['dsh:m2'], sessionUserSignal(m2real))
+})
+
+await ok('opencode round3 P1-1/P1-2/P2-1: summary syncs liveUserSigs, no-map multi-session scalar does not misfire, manual edit invalidates stale pending', () => {
+  const T = new Date(2026, 11, 31, 19, 0, 0).getTime()
+  const s1 = sess('sum-m1', T + 2000, { agent: 'dsh', key: 'dsh:sum-m1', userCount: 2, userTexts: ['旧', '新要求'], lastUserAt: T + 1800, lastUserText: '新要求', lastAssistantAt: T + 1900, lastAssistantText: '处理中', outcome: '' })
+  const s2 = sess('sum-m2', T + 1000, { agent: 'dsh', key: 'dsh:sum-m2', userCount: 1, userTexts: ['m2旧'], lastUserAt: T - 100000, lastUserText: 'm2旧', lastAssistantAt: T - 90000, lastAssistantText: 'm2旧助手', outcome: '' })
+  const sig1 = sessionUserSignal(s1); const sig2 = sessionUserSignal(s2)
+  const item = { id: 'wi:sum-m', title: '多会话摘要', status: 'continue', samples: ['新进展'], nextSteps: ['继续'], recentAt: T + 2000, agents: ['dsh'], roles: [], sessionKeys: [s1.key, s2.key], sessionIds: [s1.id, s2.id] }
+  const evidence = {
+    [s1.key]: { updatedAt: T + 2000, lastUserAt: T + 1800, lastUserText: '新要求', userSig: sig1, state: 'continue', doing: '新进展', nextStep: '继续' },
+    [s2.key]: { updatedAt: T + 1000, lastUserAt: T - 100000, lastUserText: 'm2旧', userSig: sig2, state: 'continue', doing: '旧进展', nextStep: '继续' },
+  }
+  const task = { id: 't-sum-m', insightId: 'wi:sum-m', title: '多会话摘要', status: 'review', nextStep: '等验收', sessionId: s1.id, sessionIds: [s1.id, s2.id], sessionKeys: [s1.key, s2.key], observedUserSig: 'old-scalar', liveUserSig: 'old-scalar', liveUserSigs: { [s1.key]: 'old-sig1', [s2.key]: sig2 }, updatedAt: T - 5000, statusChangedAt: T - 5000 }
+  const ap = applyProgressToTasks([task], [item], { touchedIds: ['wi:sum-m'], now: T + 3000, taskBindings: { 'wi:sum-m': 't-sum-m' }, evidence }).tasks[0]
+  assert.equal(ap.status, 'doing')
+  assert.equal(ap.liveUserSigs[s1.key], sig1, 'summary updates per-session fingerprint map for consumed evidence')
+  assert.equal(ap.liveUserSigs[s2.key], sig2)
+  // 老板随后把任务改回 review；再次实时同步同一证据不得因旧 map 误改回 doing。
+  const backToReview = { ...ap, status: 'review', nextStep: '人工验收', updatedAt: T + 4000, statusChangedAt: T + 4000 }
+  const live = applyLiveEvidenceToTasks([backToReview], [s1, s2], T + 5000)
+  assert.equal(live.tasks[0].status, 'review')
+  assert.equal(live.autoLog.filter((x) => x.ownerNew).length, 0)
+  // 无 liveUserSigs map 的历史/新任务多会话：标量是 m2 指纹，m1 指纹不同也不能误判旧 m1 为新消息。
+  const noMap = { id: 't-nomap', title: '无map多会话', status: 'review', sessionId: s1.id, sessionIds: [s1.id, s2.id], sessionKeys: [s1.key, s2.key], observedUserSig: sig2, liveUserSig: sig2, updatedAt: T + 2500, statusChangedAt: T + 2500 }
+  const noMapRes = applyLiveEvidenceToTasks([noMap], [s1, s2], T + 3000).tasks[0]
+  assert.equal(noMapRes.status, 'review', 'no-map multi-session must not compare scalar against the wrong session')
+  // 人工把 review+pending 改成 paused/nextStep 并清 pin：陈旧 pending 直接作废，不自动恢复/覆盖。
+  const manual = { id: 't-manual-pause', title: '人工暂停', status: 'paused', nextStep: 'manual pause', pinnedFields: [], syncConflict: '', sessionId: s1.id, sessionKeys: [s1.key], pendingOwnerSig: sig1, pendingOwnerAt: T, pendingOwnerNextStep: 'old next', pendingOwnerText: '新要求', updatedAt: T + 5000, statusChangedAt: T + 5000, observedUserSig: sig1, liveUserSig: sig1 }
+  const manualRes = applyLiveEvidenceToTasks([manual], [], T + 6000)
+  const m = manualRes.tasks[0]
+  assert.equal(m.status, 'paused'); assert.equal(m.nextStep, 'manual pause')
+  assert.equal(m.pendingOwnerSig, undefined, 'stale pending cleared')
+  assert.equal(manualRes.autoLog.filter((x) => x.ownerNew).length, 0)
 })
 
 console.log(`\n${passed} progress checks passed`)

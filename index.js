@@ -20,7 +20,7 @@ import { recordSessionNoCard } from './lib/session-discovery.js'
 import { planDispatchRoute, recentAgentSessions, formatDispatchSessions, taskCancelPatch, visibleDshSessions } from './lib/dispatch-route.js'
 import { dispatchMessageHash } from './lib/dispatch-session-bind.js'
 import { compactToolSchemas } from './lib/tool-schema-compact.js'
-import { PROGRESS_PINNABLE_FIELDS } from './lib/progress.js'
+import { PROGRESS_PINNABLE_FIELDS, clearPendingOwnerFields } from './lib/progress.js'
 import { taskAdvancePolicy } from './lib/heartbeat.js'
 
 export const name = 'dazongguan'
@@ -445,6 +445,8 @@ export function apply(ctx, config = {}) {
           if (args.resumeNextStep !== undefined) patch.resumeNextStep = String(args.resumeNextStep).slice(0, 300)
           const rr = buildTaskUpdate(cur, args, Date.now())
           Object.assign(patch, rr.patch)
+          // 人工显式改状态/下一步/锁定/策略时，作废阻塞期间保留的待重放老板消息，避免下一 tick 覆盖人工决定。
+          if (['status', 'nextStep', 'pinnedFields', 'advancePolicy'].some((k) => args[k] !== undefined)) clearPendingOwnerFields(cur)
           const nextStatus = patch.status !== undefined ? patch.status : (rr.patch && rr.patch.status !== undefined ? rr.patch.status : cur.status)
           if (nextStatus !== cur.status) patch.statusChangedAt = Date.now()
           const updated = store.upsertTask({ ...cur, ...patch })

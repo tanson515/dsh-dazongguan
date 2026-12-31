@@ -318,16 +318,20 @@ await ok('opencode round2 P2-A: runtime resume/reopen preserves pinned nextStep 
   const now = Date.now()
   const store = memStore([
     { id: 'rt-pin-next-paused', title: '锁定下一步暂停', status: 'paused', advancePolicy: 'auto', pinnedFields: ['nextStep'], nextStep: '人工锁定下一步', resumeNextStep: '探针建议下一步', resumeProbe: { kind: 'file', path: path.resolve('package.json') }, resumeEveryMinutes: 60 },
+    { id: 'rt-pin-next-same', title: '锁定下一步相同值', status: 'paused', advancePolicy: 'auto', pinnedFields: ['nextStep'], nextStep: '相同下一步', resumeNextStep: '相同下一步', resumeProbe: { kind: 'file', path: path.resolve('package.json') }, resumeEveryMinutes: 60 },
     { id: 'rt-pin-next-done', title: '锁定下一步验收', status: 'done', advancePolicy: 'auto', pinnedFields: ['nextStep'], nextStep: '人工锁定下一步', doneProbe: { kind: 'file', path: path.resolve('package.json') } },
   ])
   let calls = 0
-  const r = await sweepTaskRuntime(store, now, { probe: async () => { calls += 1; return calls === 1 ? { state: 'met', summary: '恢复条件满足' } : { state: 'not_met', summary: '验收未通过' } } })
-  assert.equal(calls, 2)
+  const r = await sweepTaskRuntime(store, now, { probe: async () => { calls += 1; return calls <= 2 ? { state: 'met', summary: '恢复条件满足' } : { state: 'not_met', summary: '验收未通过' } } })
+  assert.equal(calls, 3)
   const byId = new Map(store.loadTasks().map((t) => [t.id, t]))
   const resumed = byId.get('rt-pin-next-paused')
-  assert.equal(resumed.status, 'doing'); assert.equal(r.resumed, 1)
+  assert.equal(resumed.status, 'doing'); assert.equal(r.resumed, 2)
   assert.equal(resumed.nextStep, '人工锁定下一步', 'paused→doing keeps pinned nextStep')
   assert.ok(resumed.syncConflict?.fields?.includes('nextStep'))
+  const same = byId.get('rt-pin-next-same')
+  assert.equal(same.status, 'doing'); assert.equal(same.nextStep, '相同下一步')
+  assert.ok(!same.syncConflict || !(same.syncConflict.fields || []).includes('nextStep'), 'same pinned nextStep value must not be flagged as a conflict')
   const reopened = byId.get('rt-pin-next-done')
   assert.equal(reopened.status, 'doing'); assert.equal(r.reopened, 1)
   assert.equal(reopened.nextStep, '人工锁定下一步', 'verification failure reopen keeps pinned nextStep')
