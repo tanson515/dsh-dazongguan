@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createStore, localDateString } from '../lib/store.js'
-import { createEngine, batchNewResults } from '../lib/engine.js'
+import { createEngine, batchNewResults, filterObservedNewResults } from '../lib/engine.js'
 import { createLlm } from '../lib/llm.js'
 import { finishNightlyReconcile, requestNightlyReconcile, writeRestoreReconcileMarker, peekRestoreReconcileMarker } from '../lib/nightly-reconcile.js'
 import { requestOwnerSessionRollover } from '../lib/owner-lifecycle-state.js'
@@ -1219,7 +1219,7 @@ await ok('N15 runtime work items force an E2 work block with receipt instruction
   const prevRuntime = store.loadRuntime()
   try {
     store.saveSettings({ ...prevSettings, enabled: true, onboardingDone: true, onboardingStage: 'ready' })
-    store.saveTasks([{ id: 'task-n15-rt', title: '运行时测试任务', status: 'doing', agent: 'opencode', nextStep: '等原会话续跑' }])
+    store.saveTasks([{ id: 'task-n15-rt', title: '运行时测试任务', status: 'doing', agent: 'opencode', advancePolicy: 'auto', nextStep: '等原会话续跑' }])
     store.saveRuntime({ version: 1, updatedAt: Date.now(), items: Array.from({ length: 10 }, (_, i) => ({ id: 'wk-n15-test-' + i, dedupeKey: 'resume:task-n15-rt:' + i, taskId: 'task-n15-rt', kind: 'resume', title: '续跑：运行时测试任务 ' + i, agent: 'opencode', instruction: '自动探针已确认恢复条件满足；回原原会话续派并带 existingTaskId=task-n15-rt。', status: 'queued', createdAt: Date.now() + i, lastDispatchedAt: 0, dispatchCount: 0, completedAt: 0, receiptSummary: '' })) })
     const e2 = store.loadTriggers().find((t) => t.id === 'E2')
     const before = calls.prompt.length
@@ -1248,7 +1248,7 @@ await ok('N15 post-delivery bookkeeping failure is logged without misreporting w
   const origSaveState = store.saveState
   try {
     store.saveSettings({ ...prevSettings, enabled: true, onboardingDone: true, onboardingStage: 'ready' })
-    store.saveTasks([{ id: 'task-n15-post', title: '投递后记账失败测试', status: 'doing', agent: 'opencode' }])
+    store.saveTasks([{ id: 'task-n15-post', title: '投递后记账失败测试', status: 'doing', agent: 'opencode', advancePolicy: 'auto' }])
     store.saveRuntime({ version: 1, updatedAt: Date.now(), items: [{ id: 'wk-n15-post', dedupeKey: 'resume:task-n15-post', taskId: 'task-n15-post', kind: 'resume', title: '续跑投递后测试', agent: 'opencode', instruction: '正常处理并回执', status: 'queued', createdAt: Date.now(), lastDispatchedAt: 0, dispatchCount: 0, completedAt: 0, receiptSummary: '' }] })
     let injected = false
     store.saveState = (s) => {
@@ -1961,6 +1961,21 @@ await ok('patrol brief & advance policy: only auto candidates shown with real ev
   const b9 = buildPatrolBrief({ tasks: [activeDoing, review, observe], ledger, now: new Date(2026, 11, 31, 9, 30, 0).getTime() })
   assert.ok(b9.includes('等老板拍板/验收 · 早晚汇总') && b9.includes('等待老板把关的交付'))
   assert.ok(!b9.includes('只观察不改卡的任务'))
+  // 只观察任务的新结果不进 [新结果] 全局投递；manual/auto 结果仍可投递
+  const obsTasks = [
+    { id: 't-obs', title: '只观察任务', advancePolicy: 'observe', sessionId: 'sid-obs', sessionKeys: ['dsh:sid-obs'], insightId: 'wi:obs' },
+    { id: 't-manual', title: '手动任务', sessionId: 'sid-manual', sessionKeys: ['dsh:sid-manual'] },
+    { id: 't-auto2', title: '自动任务', advancePolicy: 'auto', sessionKeys: ['dsh:sid-auto'] },
+  ]
+  const items = [{ id: 'wi:obs', title: '只观察任务', sessionKeys: ['dsh:sid-obs'], sessionIds: ['sid-obs'] }]
+  const results = [
+    { key: 'dsh:sid-obs', task: '只观察任务', result: 'x' },
+    { key: 'dsh:sid-manual', task: '手动任务', result: 'm' },
+    { key: 'dsh:sid-auto', task: '自动任务', result: 'y' },
+  ]
+  const fr = filterObservedNewResults(obsTasks, items, results, { tasks: { defaultAdvancePolicy: 'manual' } })
+  assert.deepEqual(fr.observed.map((x) => x.key), ['dsh:sid-obs'])
+  assert.deepEqual(fr.visible.map((x) => x.key), ['dsh:sid-manual', 'dsh:sid-auto'])
 })
 
 globalThis.fetch = origFetch

@@ -30,6 +30,8 @@ function memStore(tasks = []) {
     appendAudit(e) { data.audit.push({ ts: Date.now(), ...e }) },
     loadRuntime: () => structuredClone(data.runtime),
     saveRuntime(r) { data.runtime = structuredClone(r) },
+    // 测试夹具默认 auto，保留旧探针用例；显式 manual/observe 的分支在下方单独验证。
+    loadSettings: () => ({ tasks: { defaultAdvancePolicy: 'auto' } }),
   }
 }
 
@@ -246,6 +248,30 @@ await ok('N15 orphan work orders are cancelled when their task is archived, dele
   const audits = store.data.audit.filter((a) => a.type === 'runtime_work_cancelled')
   assert.equal(audits.length, 3); assert.ok(audits.every((a) => a.reason.includes('工作单自动作废')))
   assert.equal(receiptWorkItem(store, all[0].id, 'done', '迟到回执').ok, false)
+})
+
+await ok('advancePolicy manual/observe/ambiguous stops automatic resume & doneProbe verification; only auto tasks probe', async () => {
+  const now = Date.now()
+  const basePaused = { status: 'paused', resumeProbe: { kind: 'file', path: path.resolve('package.json') }, resumeEveryMinutes: 60 }
+  const store = memStore([
+    { ...basePaused, id: 'rt-auto', title: '自动任务', advancePolicy: 'auto' },
+    { ...basePaused, id: 'rt-manual', title: '手动任务', advancePolicy: 'manual' },
+    { ...basePaused, id: 'rt-observe', title: '观察任务', advancePolicy: 'observe' },
+    { ...basePaused, id: 'rt-ambig', title: '歧义任务', advancePolicy: 'auto', syncConflict: { ambiguous: true } },
+    { id: 'rt-done-auto', title: '自动验收', status: 'done', advancePolicy: 'auto', doneProbe: { kind: 'file', path: path.resolve('package.json') } },
+    { id: 'rt-done-manual', title: '手动验收', status: 'done', advancePolicy: 'manual', doneProbe: { kind: 'file', path: path.resolve('package.json') } },
+  ])
+  const probed = []
+  const r = await sweepTaskRuntime(store, now, { probe: async (p) => { probed.push(p.kind + ':' + probed.length); return { state: 'met', summary: '满足' } } })
+  assert.equal(probed.length, 2, 'only explicit-auto paused task and explicit-auto done task are probed')
+  assert.equal(r.resumed, 1); assert.equal(r.verified, 1)
+  const byId = new Map(store.loadTasks().map((t) => [t.id, t]))
+  assert.equal(byId.get('rt-auto').status, 'doing')
+  assert.equal(byId.get('rt-manual').status, 'paused')
+  assert.equal(byId.get('rt-observe').status, 'paused')
+  assert.equal(byId.get('rt-ambig').status, 'paused')
+  assert.equal(byId.get('rt-done-auto').verification.status, 'passed')
+  assert.equal(byId.get('rt-done-manual').verification, undefined, 'manual doneProbe is not run by default')
 })
 
 console.log(`\n${passed} task-runtime checks passed`)

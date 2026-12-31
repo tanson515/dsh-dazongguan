@@ -94,6 +94,7 @@ DSH 插件管理 → 大总管：
 
 ## 文档变更记录
 
+- 2026-12-31 自检补齐手动/只观察任务在自动探针、已排队工作单、盘点疑点硬唤醒与全局 [新结果] 投递上的策略过滤（均只对有效 auto 且非歧义任务自动执行/提醒）；task-runtime 10 项、engine 58 项，全量 23 套通过。依据：默认 manual 后必须让所有自动执行链路一致遵守任务策略，避免 observe/manual 仍被后台探针或通知打扰。
 - 2026-12-31：按老板“开干”确认调整默认推进方式：未显式设置的任务默认 manual（等用户手动，只更新实况不自动推），仅显式 advancePolicy=auto 或 source=dispatch 的任务自动推进；新增设置 tasks.defaultAdvancePolicy（默认 manual）与设置页“任务默认推进方式”下拉、任务行单任务策略下拉（tasks.policy RPC）、dazongguan_prefs defaultAdvancePolicy。依据：用户通常自己主动去各 agent 会话推进任务，大总管应默认观察与等待，不抢着推进。
 - 2026-12-31：新增近实时实况同步（tick 60 秒无 LLM 确定性事实采集）、任务级推进策略 advancePolicy（auto/manual/observe）与确定性分类门控（owner_active/agent_active/auto_candidate/waiting_owner/manual_wait/observe/needs_review）；progress 24 项、engine 58 项，全量 23 套通过。依据：老板确认按“用户主动推进为主、大总管及时判断该自动推还是等用户”的方向改造。
 - 2026-12-31：自检补齐多活跃任务共享同一会话的歧义保护（只广播实况不猜归属）、进行中优先展示 doing、waiting 老板新消息恢复 doing、洞察改状态同步 statusChangedAt 与解锁清冲突；progress 测试 22 项。依据：上线后实机发现 3651/823 共享同一维护会话，旧逻辑只给一张卡回流并可能误判归属。
