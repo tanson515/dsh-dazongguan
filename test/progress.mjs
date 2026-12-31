@@ -6,7 +6,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { createStore } from '../lib/store.js'
 import { sessionFingerprint, latestItemActivity, summarizeSessions, parseJsonObjects, summarySemanticFingerprint, sessionUserSignal } from '../lib/insight.js'
-import { mergeProgressItems, applyProgressToTasks, mapItemStatusToTaskStatus, runProgressSync, shouldDeferProgressSummary, PROGRESS_RUNNING_DEBOUNCE_MS, isDshSessionRunning, inheritSessionLinksOnRollover, applyLiveEvidenceToTasks, runLiveEvidenceSync, liveTurnStateOfSession } from '../lib/progress.js'
+import { mergeProgressItems, applyProgressToTasks as rawApplyProgressToTasks, mapItemStatusToTaskStatus, runProgressSync, shouldDeferProgressSummary, PROGRESS_RUNNING_DEBOUNCE_MS, isDshSessionRunning, inheritSessionLinksOnRollover, applyLiveEvidenceToTasks as rawApplyLiveEvidenceToTasks, runLiveEvidenceSync, liveTurnStateOfSession, consumePendingOwner } from '../lib/progress.js'
+// 旧进程/实况推进用例默认按 auto 策略验证；manual/observe 策略门控由下方专门的回归用例覆盖（也可传 settings 覆盖默认）。
+const AUTO_SETTINGS = { tasks: { defaultAdvancePolicy: 'auto' } }
+const applyProgressToTasks = (tasks, items, opts = {}) => rawApplyProgressToTasks(tasks, items, { settings: AUTO_SETTINGS, ...opts })
+const applyLiveEvidenceToTasks = (tasks, sessions, now, settings = AUTO_SETTINGS) => rawApplyLiveEvidenceToTasks(tasks, sessions, now, settings)
 
 let passed = 0
 async function ok(name, fn) {
@@ -144,6 +148,7 @@ function tmpStore() {
   const store = createStore(dir)
   const s = store.loadSettings()
   s.enabled = true; s.onboardingDone = true; s.onboardingStage = 'ready'; s.channels.sessionId = 'session-owner'
+  s.tasks = { ...(s.tasks || {}), defaultAdvancePolicy: 'auto' }
   s.llm = { ...s.llm, enabled: true, provider: 'fake', model: 'fake' }
   store.saveSettings(s)
   store.saveTriggers([])
@@ -865,6 +870,125 @@ await ok('opencode round3 P1-1/P1-2/P2-1: summary syncs liveUserSigs, no-map mul
   assert.equal(m.status, 'paused'); assert.equal(m.nextStep, 'manual pause')
   assert.equal(m.pendingOwnerSig, undefined, 'stale pending cleared')
   assert.equal(manualRes.autoLog.filter((x) => x.ownerNew).length, 0)
+})
+
+await ok('opencode round4 P1-1/P1-2/P1-3: manual edit consumes fingerprint + timestamp guard; summary per-session owner detection; status-pin hold keeps fresh pending and replays', () => {
+  const T = new Date(2026, 11, 31, 20, 0, 0).getTime()
+  const s = sess('s-r4-manual', T, { agent: 'dsh', key: 'dsh:s-r4-manual', userCount: 2, userTexts: ['旧', '新要求'], lastUserAt: T, lastUserText: '新要求', lastAssistantAt: T - 1000, lastAssistantText: '旧助手', outcome: '' })
+  const sig = sessionUserSignal(s)
+  // 人工暂停/改下一步（index 路径调用 consumePendingOwner）后，带真实会话证据的 live tick 不得重开。
+  const task = { id: 't-r4-manual-edit', advancePolicy: 'auto', status: 'review', sessionId: s.id, sessionIds: [s.id], sessionKeys: [s.key], nextStep: '等验收', liveUserSigs: { [s.key]: 'old-sig' }, observedUserSig: 'old-sig', liveUserSig: 'old-sig', pendingOwnerSig: sig, pendingOwnerSessionKey: s.key, pendingOwnerAt: T + 1000, pendingOwnerText: '新要求', pendingOwnerNextStep: '新 next', updatedAt: T - 5000, statusChangedAt: T - 5000 }
+  consumePendingOwner(task)
+  Object.assign(task, { status: 'paused', nextStep: 'manual pause', updatedAt: T + 5000, statusChangedAt: T + 5000, pinnedFields: [], syncConflict: '' })
+  const live1 = applyLiveEvidenceToTasks([task], [s], T + 6000)
+  assert.equal(live1.tasks[0].status, 'paused', 'manual pause + consumed fingerprint stays paused under real session evidence')
+  assert.equal(live1.tasks[0].nextStep, 'manual pause')
+  assert.equal(live1.tasks[0].updatedAt, T + 5000)
+  assert.equal(live1.autoLog.filter((x) => x.ownerNew).length, 0)
+  // 即使 map 未消费（旧状态/外部改卡），lastUserAt 早于人工改卡时间也不能凭 map 差异重开。
+  const taskOldMap = { ...task, liveUserSigs: { [s.key]: 'old-sig' }, observedUserSig: 'old-sig', liveUserSig: 'old-sig' }
+  const live2 = applyLiveEvidenceToTasks([taskOldMap], [s], T + 6000)
+  assert.equal(live2.tasks[0].status, 'paused')
+  assert.equal(live2.tasks[0].nextStep, 'manual pause')
+  assert.equal(live2.autoLog.filter((x) => x.ownerNew).length, 0)
+
+  // P1-2 摘要层多会话：仅助手活动更新最新会话，指纹 map 完整且均未变 → 不能 ownerNew / 改 doing / 改 nextStep。
+  const m1 = sess('sumr4-m1', T + 1000, { agent: 'dsh', key: 'dsh:sumr4-m1', userCount: 1, userTexts: ['m1旧'], lastUserAt: T - 50000, lastUserText: 'm1旧', lastAssistantAt: T - 50000, lastAssistantText: 'old a1', outcome: 'done' })
+  const m2 = sess('sumr4-m2', T + 4000, { agent: 'dsh', key: 'dsh:sumr4-m2', userCount: 1, userTexts: ['m2旧'], lastUserAt: T - 60000, lastUserText: 'm2旧', lastAssistantAt: T + 4000, lastAssistantText: '助手只做了新活', outcome: 'done' })
+  const sigM1 = sessionUserSignal(m1); const sigM2 = sessionUserSignal(m2)
+  const item = { id: 'wi:sumr4', title: '摘要多会话', status: 'continue', samples: ['摘要新进展'], nextSteps: ['摘要建议下一步'], recentAt: T + 4000, agents: ['dsh'], roles: [], sessionKeys: [m1.key, m2.key], sessionIds: [m1.id, m2.id] }
+  const ev = {
+    [m1.key]: { updatedAt: T + 1000, lastUserAt: T - 50000, lastUserText: 'm1旧', lastAssistantAt: T - 50000, lastAssistantText: 'old a1', userSig: sigM1, state: 'continue', doing: 'm1旧进展', nextStep: 'm1建议' },
+    [m2.key]: { updatedAt: T + 4000, lastUserAt: T - 60000, lastUserText: 'm2旧', lastAssistantAt: T + 4000, lastAssistantText: '助手只做了新活', userSig: sigM2, state: 'continue', doing: '摘要新进展', nextStep: '摘要建议下一步' },
+  }
+  const tSum = { id: 't-r4-summary', advancePolicy: 'auto', insightId: 'wi:sumr4', title: '摘要多会话', status: 'review', nextStep: '等人工验收', sessionId: m1.id, sessionIds: [m1.id, m2.id], sessionKeys: [m1.key, m2.key], liveUserSigs: { [m1.key]: sigM1, [m2.key]: sigM2 }, observedUserSig: sigM1, liveUserSig: sigM1, latestUserAt: T - 50000, latestAssistantAt: T - 50000, updatedAt: T - 2000, statusChangedAt: T - 2000 }
+  const sumRes = applyProgressToTasks([tSum], [item], { touchedIds: ['wi:sumr4'], now: T + 5000, taskBindings: { 'wi:sumr4': 't-r4-summary' }, evidence: ev, settings: AUTO_SETTINGS }).tasks[0]
+  assert.equal(sumRes.status, 'review', 'assistant-only newest session must not reopen review')
+  assert.equal(sumRes.nextStep, '等人工验收', 'formal nextStep must not be overwritten without new owner message')
+  assert.equal(sumRes.updatedAt, T - 2000)
+  assert.equal(sumRes.observedResult, '摘要新进展')
+  assert.ok(!sumRes.liveUserSigs[m2.key] || sumRes.liveUserSigs[m2.key] === sigM2)
+
+  // P1-3 waiting + status pin：摘要 hold 更新实况/记录 pendingAt=now，不把下一 tick 误判陈旧；解锁后重放新下一步。
+  const sp = sess('slot-r4', T, { agent: 'dsh', key: 'dsh:slot-r4', userCount: 2, userTexts: ['旧', '新要求'], lastUserAt: T - 100, lastUserText: '新要求', lastAssistantAt: T - 50, lastAssistantText: '处理', outcome: '' })
+  const sigP = sessionUserSignal(sp)
+  const itemP = { id: 'wi:slotr4', title: '锁定等待', status: 'continue', samples: ['新进展'], nextSteps: ['new next'], recentAt: T, agents: ['dsh'], roles: [], sessionKeys: [sp.key], sessionIds: [sp.id] }
+  const evP = { [sp.key]: { updatedAt: T, lastUserAt: T - 100, lastUserText: '新要求', lastAssistantAt: T - 50, lastAssistantText: '处理', userSig: sigP, state: 'continue', doing: '新进展', nextStep: 'new next' } }
+  const tWait = { id: 't-r4-waitpin', advancePolicy: 'auto', insightId: 'wi:slotr4', title: '锁定等待', status: 'waiting', pinnedFields: ['status'], nextStep: '旧下一步', observedUserSig: 'old-scalar', liveUserSig: 'old-scalar', sessionId: sp.id, sessionIds: [sp.id], sessionKeys: [sp.key], updatedAt: T - 5000, statusChangedAt: T - 5000 }
+  const hold = applyProgressToTasks([tWait], [itemP], { touchedIds: ['wi:slotr4'], now: T + 1000, taskBindings: { 'wi:slotr4': 't-r4-waitpin' }, evidence: evP, settings: AUTO_SETTINGS }).tasks[0]
+  assert.equal(hold.status, 'waiting'); assert.equal(hold.nextStep, '旧下一步', 'blocked status must not rewrite formal nextStep')
+  assert.equal(hold.pendingOwnerSig, sigP); assert.equal(hold.pendingOwnerSessionKey, sp.key); assert.equal(hold.pendingOwnerAt, T + 1000)
+  assert.equal(hold.updatedAt, T - 5000)
+  const holdNext = applyLiveEvidenceToTasks([hold], [], T + 2000, AUTO_SETTINGS).tasks[0]
+  assert.equal(holdNext.pendingOwnerSig, sigP, 'fresh pending survives next tick despite status pin')
+  assert.equal(holdNext.status, 'waiting')
+  const holdLive = applyLiveEvidenceToTasks([holdNext], [sp], T + 3000, AUTO_SETTINGS)
+  assert.equal(holdLive.autoLog.filter((x) => x.ownerNew && !x.pendingReplay).length, 0, 'blocked pending not re-audited every tick')
+  assert.equal(holdLive.tasks[0].pendingOwnerSig, sigP)
+  const unlocked = applyLiveEvidenceToTasks([{ ...holdLive.tasks[0], pinnedFields: [] }], [], T + 11 * 60000, AUTO_SETTINGS).tasks[0]
+  assert.equal(unlocked.status, 'doing', 'fresh pending replays after unpin beyond 10-minute lookback')
+  assert.equal(unlocked.nextStep, 'new next')
+  assert.equal(unlocked.pendingOwnerSig, undefined)
+  assert.ok(!unlocked.syncConflict || !(unlocked.syncConflict.fields || []).includes('status'))
+
+  // P2-3 摘要 hold 的 pendingOwnerSessionKey 指向真正产生指纹的会话（最新证据 m2），而不是 sk[0]。
+  const h1 = sess('hold-m1', T + 1000, { agent: 'dsh', key: 'dsh:hold-m1', userCount: 1, userTexts: ['h1旧'], lastUserAt: T - 90000, lastUserText: 'h1旧', lastAssistantAt: T - 90000, lastAssistantText: 'h1a', outcome: 'done' })
+  const h2 = sess('hold-m2', T + 3000, { agent: 'dsh', key: 'dsh:hold-m2', userCount: 2, userTexts: ['h2旧', 'h2新要求'], lastUserAt: T + 2500, lastUserText: 'h2新要求', lastAssistantAt: T + 3000, lastAssistantText: 'h2a', outcome: '' })
+  const hSig1 = sessionUserSignal(h1); const hSig2Old = 'old-h2-sig'; const hSig2New = sessionUserSignal(h2)
+  const itemH = { id: 'wi:holdr4', title: '多会话锁定', status: 'continue', samples: ['新进展'], nextSteps: ['新下一步'], recentAt: T + 3000, agents: ['dsh'], roles: [], sessionKeys: [h1.key, h2.key], sessionIds: [h1.id, h2.id] }
+  const evH = {
+    [h1.key]: { updatedAt: T + 1000, lastUserAt: T - 90000, lastUserText: 'h1旧', lastAssistantAt: T - 90000, lastAssistantText: 'h1a', userSig: hSig1, state: 'continue', doing: 'h1进展', nextStep: 'h1下一步' },
+    [h2.key]: { updatedAt: T + 3000, lastUserAt: T + 2500, lastUserText: 'h2新要求', lastAssistantAt: T + 3000, lastAssistantText: 'h2a', userSig: hSig2New, state: 'continue', doing: '新进展', nextStep: '新下一步' },
+  }
+  const tHold = { id: 't-r4-holdkey', advancePolicy: 'auto', insightId: 'wi:holdr4', title: '多会话锁定', status: 'review', pinnedFields: ['status'], nextStep: '等验收', sessionId: h1.id, sessionIds: [h1.id, h2.id], sessionKeys: [h1.key, h2.key], liveUserSigs: { [h1.key]: hSig1, [h2.key]: hSig2Old }, observedUserSig: hSig1, liveUserSig: hSig1, updatedAt: T - 1000, statusChangedAt: T - 1000 }
+  const held = applyProgressToTasks([tHold], [itemH], { touchedIds: ['wi:holdr4'], now: T + 4000, taskBindings: { 'wi:holdr4': 't-r4-holdkey' }, evidence: evH, settings: AUTO_SETTINGS }).tasks[0]
+  assert.equal(held.pendingOwnerSig, hSig2New)
+  assert.equal(held.pendingOwnerSessionKey, h2.key, 'pending key must match the session that produced pendingOwnerSig')
+  assert.equal(held.liveUserSigs[h2.key], hSig2Old, 'blocked owner session fingerprint stays old in map')
+  const heldReplay = applyLiveEvidenceToTasks([{ ...held, pinnedFields: [] }], [], T + 11 * 60000, AUTO_SETTINGS).tasks[0]
+  assert.equal(heldReplay.status, 'doing')
+  assert.equal(heldReplay.liveUserSigs[h2.key], hSig2New)
+  assert.equal(heldReplay.liveUserSigs[h1.key], hSig1)
+})
+
+await ok('opencode round4 P2-1/P2-2: no-map multi-session opencode anchor detects real new owner message; manual/observe only update evidence, manual paths consume pending', () => {
+  const T = new Date(2026, 11, 31, 20, 30, 0).getTime()
+  const o1New = sess('oc-r4-1', T, { agent: 'opencode', key: 'opencode:oc-r4-1', userCount: 2, userTexts: ['旧需求', 'real new demand'], lastUserAt: 0, lastUserText: 'real new demand', outcome: 'done' })
+  const o1Old = { ...o1New, userCount: 1, userTexts: ['旧需求'], lastUserText: '旧需求' }
+  const o2 = sess('oc-r4-2', T - 1000, { agent: 'opencode', key: 'opencode:oc-r4-2', userCount: 1, userTexts: ['m2 old'], lastUserAt: 0, lastUserText: 'm2 old', outcome: 'done' })
+  const oldSig = sessionUserSignal(o1Old)
+  const tOc = { id: 't-r4-oc', advancePolicy: 'auto', title: 'opencode多会话无map', status: 'review', sessionId: o1New.id, sessionIds: [o1New.id, o2.id], sessionKeys: [o1New.key, o2.key], observedUserSig: oldSig, liveUserSig: oldSig, updatedAt: T - 50000, statusChangedAt: T - 50000 }
+  const ocRes = applyLiveEvidenceToTasks([tOc], [o1New, o2], T + 1000, AUTO_SETTINGS).tasks[0]
+  assert.equal(ocRes.status, 'doing', 'anchor session scalar comparison must catch real new message even with lastUserAt=0')
+  assert.equal(ocRes.liveUserSigs[o1New.key], sessionUserSignal(o1New))
+
+  // manual/observe：live 与摘要都不自动改状态/下一步/不 pending；只更新实况与指纹表。
+  const s = sess('s-r4-policy', T, { agent: 'dsh', key: 'dsh:s-r4-policy', userCount: 2, userTexts: ['旧', '继续'], lastUserAt: T, lastUserText: '继续', lastAssistantAt: T + 100, lastAssistantText: '完成', outcome: 'done' })
+  const sig = sessionUserSignal(s)
+  for (const policy of ['manual', 'observe']) {
+    const tLive = { id: 't-r4-live-' + policy, advancePolicy: policy, title: '策略门控', status: 'review', nextStep: '人工下一步', sessionId: s.id, sessionIds: [s.id], sessionKeys: [s.key], observedUserSig: 'old', liveUserSig: 'old', updatedAt: T - 1000, statusChangedAt: T - 1000 }
+    const lr = applyLiveEvidenceToTasks([tLive], [s], T + 2000, AUTO_SETTINGS).tasks[0]
+    assert.equal(lr.status, 'review', policy + ' live must not auto reopen')
+    assert.equal(lr.nextStep, '人工下一步')
+    assert.equal(lr.pendingOwnerSig, undefined)
+    assert.equal(lr.liveUserSigs[s.key], sig, policy + ' live still consumes evidence fingerprint')
+    assert.equal(lr.latestUserText, '继续')
+    const item = { id: 'wi:r4-' + policy, title: '策略门控', status: 'done', samples: ['完成'], nextSteps: ['新下一步'], recentAt: T + 200, agents: ['dsh'], roles: [], sessionKeys: [s.key], sessionIds: [s.id] }
+    const ev = { [s.key]: { updatedAt: T + 200, lastUserAt: T, lastUserText: '继续', lastAssistantAt: T + 100, lastAssistantText: '完成', userSig: sig, state: 'done', doing: '完成', nextStep: '新下一步' } }
+    const tSum = { id: 't-r4-sum-' + policy, advancePolicy: policy, insightId: 'wi:r4-' + policy, title: '策略门控', status: 'doing', nextStep: '人工下一步', sessionId: s.id, sessionIds: [s.id], sessionKeys: [s.key], observedUserSig: 'old', liveUserSig: 'old', updatedAt: T - 1000, statusChangedAt: T - 1000 }
+    const sr = applyProgressToTasks([tSum], [item], { touchedIds: ['wi:r4-' + policy], now: T + 3000, taskBindings: { ['wi:r4-' + policy]: 't-r4-sum-' + policy }, evidence: ev, settings: AUTO_SETTINGS }).tasks[0]
+    assert.equal(sr.status, 'doing', policy + ' summary must not auto change status')
+    assert.equal(sr.nextStep, '人工下一步')
+    assert.equal(sr.pendingOwnerSig, undefined)
+    assert.equal(sr.observedResult, '完成')
+    assert.equal(sr.liveUserSigs[s.key], sig)
+  }
+  // manual/observe 任务的遗留 pending 被消费丢弃，不重放；人工改策略后的状态不被旧消息改回。
+  const tManualPending = { id: 't-r4-manual-pending', advancePolicy: 'manual', title: '手动遗留pending', status: 'paused', nextStep: 'manual pause', pendingOwnerSig: sig, pendingOwnerAt: T, pendingOwnerSessionKey: s.key, pendingOwnerNextStep: '旧建议', sessionId: s.id, sessionIds: [s.id], sessionKeys: [s.key], observedUserSig: 'old', liveUserSig: 'old', updatedAt: T + 5000, statusChangedAt: T + 5000 }
+  const mr = applyLiveEvidenceToTasks([tManualPending], [], T + 6000, AUTO_SETTINGS).tasks[0]
+  assert.equal(mr.status, 'paused'); assert.equal(mr.nextStep, 'manual pause')
+  assert.equal(mr.pendingOwnerSig, undefined)
+  assert.equal(mr.liveUserSigs[s.key], sig)
 })
 
 console.log(`\n${passed} progress checks passed`)

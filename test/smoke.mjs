@@ -85,12 +85,15 @@ ok('opencode review regression: tasks.policy helper updates only policy without 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-smoke-policy-'))
   try {
     const store = createStore(dir)
-    store.upsertTask({ id: 'task-policy-t', title: '策略修改不改时间', status: 'doing', updatedAt: 12345 })
+    store.upsertTask({ id: 'task-policy-t', title: '策略修改不改时间', status: 'review', updatedAt: 12345, pendingOwnerSig: 'pending-sig', pendingOwnerSessionKey: 'dsh:s-policy', pendingOwnerAt: 12346, liveUserSigs: { 'dsh:s-policy': 'old' } })
     store.saveSettings({ tasks: { defaultAdvancePolicy: 'manual' } })
     const r = applyTaskPolicy(store, 'task-policy-t', 'auto')
     assert.equal(r.ok, true); assert.equal(r.effective, 'auto')
     let t = store.loadTasks().find((x) => x.id === 'task-policy-t')
     assert.equal(t.advancePolicy, 'auto'); assert.equal(t.updatedAt, 12345, 'policy change must not refresh updatedAt')
+    assert.equal(t.pendingOwnerSig, undefined, 'policy change consumes pending owner message')
+    assert.equal(t.liveUserSigs['dsh:s-policy'], 'pending-sig', 'consumed pending fingerprint is remembered in map')
+    assert.equal(t.liveUserSig, 'pending-sig')
     const r2 = applyTaskPolicy(store, 'task-policy-t', '')
     t = store.loadTasks().find((x) => x.id === 'task-policy-t')
     assert.equal(r2.effective, 'manual'); assert.equal(t.updatedAt, 12345)
@@ -98,6 +101,7 @@ ok('opencode review regression: tasks.policy helper updates only policy without 
     assert.ok(TOOL_HELP.dazongguan_prefs.includes('defaultAdvancePolicy') && TOOL_HELP.dazongguan_prefs.includes('manual'), 'full prefs help documents defaultAdvancePolicy')
     const idxSrc = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8')
     assert.ok(idxSrc.includes('defaultAdvancePolicy 设置新任务默认推进策略'), 'prefs tool description documents defaultAdvancePolicy')
+    assert.ok(idxSrc.includes('consumePendingOwner(tk)'), 'insight setStatus consumes pending owner message')
   } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 })
 

@@ -20,7 +20,7 @@ import { recordSessionNoCard } from './lib/session-discovery.js'
 import { planDispatchRoute, recentAgentSessions, formatDispatchSessions, taskCancelPatch, visibleDshSessions } from './lib/dispatch-route.js'
 import { dispatchMessageHash } from './lib/dispatch-session-bind.js'
 import { compactToolSchemas } from './lib/tool-schema-compact.js'
-import { PROGRESS_PINNABLE_FIELDS, clearPendingOwnerFields } from './lib/progress.js'
+import { PROGRESS_PINNABLE_FIELDS, consumePendingOwner, PENDING_OWNER_FIELDS } from './lib/progress.js'
 import { taskAdvancePolicy } from './lib/heartbeat.js'
 
 export const name = 'dazongguan'
@@ -37,7 +37,15 @@ export function applyTaskPolicy(store, id, advancePolicy, via = 'panel') {
   if (!task) throw new Error('没有找到这个任务')
   const ap = String(advancePolicy ?? '')
   if (ap !== '' && !['auto', 'manual', 'observe'].includes(ap)) throw new Error('advancePolicy 只能是 auto / manual / observe，或空字符串跟随默认')
-  const updated = store.patchTask(id, { advancePolicy: ap }, { touch: false })
+  const patch = { advancePolicy: ap }
+  if (task.pendingOwnerSig) {
+    // 人工切换策略：先消费待重放消息的指纹并清理 pending，避免切到 manual/observe 后仍被自动改回 doing。
+    const consumed = { ...task }
+    consumePendingOwner(consumed)
+    for (const k of ['liveUserSigs', 'liveUserSig', 'observedUserSig']) if (JSON.stringify(consumed[k]) !== JSON.stringify(task[k])) patch[k] = consumed[k]
+    for (const k of PENDING_OWNER_FIELDS) patch[k] = undefined
+  }
+  const updated = store.patchTask(id, patch, { touch: false })
   store.appendAudit({ type: 'task_policy_changed', taskId: id, title: task.title, from: task.advancePolicy || '', to: ap, via })
   return { ok: true, id, effective: taskAdvancePolicy(updated || { ...task, advancePolicy: ap }, store.loadSettings()) }
 }
@@ -445,8 +453,8 @@ export function apply(ctx, config = {}) {
           if (args.resumeNextStep !== undefined) patch.resumeNextStep = String(args.resumeNextStep).slice(0, 300)
           const rr = buildTaskUpdate(cur, args, Date.now())
           Object.assign(patch, rr.patch)
-          // 人工显式改状态/下一步/锁定/策略时，作废阻塞期间保留的待重放老板消息，避免下一 tick 覆盖人工决定。
-          if (['status', 'nextStep', 'pinnedFields', 'advancePolicy'].some((k) => args[k] !== undefined)) clearPendingOwnerFields(cur)
+          // 人工显式改状态/下一步/锁定/策略时，作废阻塞期间保留的待重放老板消息并消费其指纹，避免下一 tick 覆盖人工决定。
+          if (['status', 'nextStep', 'pinnedFields', 'advancePolicy'].some((k) => args[k] !== undefined)) consumePendingOwner(cur)
           const nextStatus = patch.status !== undefined ? patch.status : (rr.patch && rr.patch.status !== undefined ? rr.patch.status : cur.status)
           if (nextStatus !== cur.status) patch.statusChangedAt = Date.now()
           const updated = store.upsertTask({ ...cur, ...patch })
@@ -603,7 +611,13 @@ export function apply(ctx, config = {}) {
           try {
             const r = syncTasksFromLedger(store.loadTasks(), lg)
             const tk = r.tasks.find((x) => x.insightId === it.id)
-            if (tk) { const mapSt = args.status === 'done' ? 'done' : args.status === 'waiting' ? 'waiting' : 'doing'; if (tk.status !== mapSt) { tk.status = mapSt; tk.updatedAt = Date.now(); tk.statusChangedAt = tk.updatedAt; r.changed += 1 } }
+            if (tk) {
+              const beforeTk = JSON.stringify(tk)
+              consumePendingOwner(tk)
+              const mapSt = args.status === 'done' ? 'done' : args.status === 'waiting' ? 'waiting' : 'doing'
+              if (tk.status !== mapSt) { tk.status = mapSt; tk.updatedAt = Date.now(); tk.statusChangedAt = tk.updatedAt }
+              if (JSON.stringify(tk) !== beforeTk) r.changed += 1
+            }
             if (r.changed) store.saveTasks(r.tasks)
           } catch { /* ignore */ }
           store.appendAudit({ type: 'insight_status_manual', id: it.id, status: it.status, via: 'tool' })
