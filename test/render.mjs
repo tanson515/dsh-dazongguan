@@ -1,3 +1,4 @@
+import './isolate-env.mjs'
 // Render smoke test: mount the client Panel in jsdom with a fake host
 // connection and check that onboarding + v4 tabs render without throwing.
 import assert from 'node:assert/strict'
@@ -236,7 +237,7 @@ assert.ok(!text.includes('多久找一次（小时，24=每天）') && !text.inc
 assert.ok(text.includes('发现后怎么处理'), 'discovery mode select rendered')
 assert.ok(text.includes('先提一嘴（默认，不调研不动手）') && text.includes('主动调研（先只读查清再汇报）') && text.includes('主动做（直接调研并推进；外部副作用仍先问）'), 'three discovery modes rendered')
 assert.ok(text.includes('发现几条合格的就立即全部提，不限条数，不再等心跳'), 'no daily cap + immediate hint rendered')
-assert.ok(text.includes('任务巡检') && text.includes('多久没进展算卡住（天，1–30，E9 看板巡检）') && text.includes('E2 心跳对 doing 超 6 小时'), 'E9 stalled threshold setting rendered with accurate E2 scope')
+assert.ok(text.includes('任务巡检') && text.includes('多久没进展算卡住（天，1–30，看板巡检）') && text.includes('只针对有效“自动推进”且无歧义的待办/进行中任务') && text.includes('E2 心跳对有效 auto 的 doing 任务超 6 小时'), 'stalled threshold setting rendered with accurate board/E2 auto-only scope')
 assert.ok(text.includes('最近建议') && text.includes('给联机 devtunnel 做存活复核') && text.includes('等您决定'), 'recent suggestions rendered')
 assert.ok(text.includes('已暂停至') && text.includes('恢复主动建议'), 'suggestion pause state and resume button rendered')
 assert.ok(text.includes('采纳') && text.includes('不做'), 'offered suggestion has accept/reject controls')

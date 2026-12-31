@@ -1,3 +1,4 @@
+import './isolate-env.mjs'
 // Sync integration test: start the self-hosted sync server on a test port and
 // sync two independent stores (device A → device B).
 import assert from 'node:assert/strict'

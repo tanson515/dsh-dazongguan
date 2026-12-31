@@ -166,6 +166,7 @@
 - `channels.sessionId` 大总管会话、`newSessionCwd`、`channels.windowsToast`（Windows 通知弹窗，设置页可改；E6 各子检查提醒使用）；`channels.notifyWebhook/imWebhook` 为旧自定义 A3 触发器保留的底层兼容项，普通内置流程不使用，面板不再展示。
 - `sync.enabled/url/token/user/intervalMinutes`（设置页可改；自建同步端点 `scripts/sync-server.mjs`；只同步用户自建规则、任务、画像）。
 - `tasks.stallDays`（E6 board 看板巡检卡住天数，默认 3，设置页可改 1–30；仅有效 auto 非歧义 todo/doing 参与，停滞时间按真实实况/会话活动；E2 心跳对有效 auto doing 超 6 小时无真实活动的停滞提醒固定 6 小时，不受此项影响）。
+- `tasks.defaultAdvancePolicy`（新任务默认推进策略，默认 `manual` 等用户手动；可设 `auto`/`observe`；单任务显式 `advancePolicy` 优先，`source=dispatch` 默认 auto。设置页「任务默认推进方式」、`dazongguan_task add/update` 与 `dazongguan_prefs` 可改；`manual` 只更新实况不自动提醒/复查/推进，`observe` 只采集实况不提醒，`auto` 才参与自动提醒、探针与工作单。改策略走 `patchTask(touch:false)` 不刷新 updatedAt）。
 - `discovery.enabled / discovery.hours / discovery.mode`（值得做：默认开、24 小时评审一次，1–720 小时可配；mode 默认 `ask` 先提一嘴，可 `research` 主动调研、`do` 主动做；设置页、`dazongguan_prefs` 与对话可改）。
 - 触发间隔只在 `triggers.json` 的 E2/E6 `schedule.minutes`（触发规则页可改）；`dazongguan_prefs` 不再暴露假的巡检间隔。
 - 数据文件：`watches.json`（关注清单配置/状态）、`suggestions.json`（候选、状态、通知时间/模式/失败原因/自动采纳标记）。
@@ -260,6 +261,7 @@
 - **运行中复查（2026-12-29 20:06）**：真实 E2 19:18 已送达三类固定块，大总管逐项处置并指出误开会话仍显示进行中。查实 a99/5f 日志无 turn/end 被中断。修 statusLabelOf（无收尾记录显示未收尾/可能已中断）；新增 dazongguan_task action=no_card + recordSessionNoCard（noCard 落 state/当日索引/审计 session_discovery_no_card，unlinked 剔除、块与摘要标已核实不立卡原因）；discovery 17 项、全量 21 套通过（.tmp/npm-test-livecheck.log）。
 
 ## 变更记录
+- **2026-12-31 opencode 第二轮复审修复（未发版）**：按 `opencode第二轮复审-20261231.md` 修复：① 阻塞期间持久化 `pendingOwnerSig/At/SessionKey/Text/NextStep`，`applyLiveEvidenceToTasks` 无新会话也重评关联歧义并自动重放老板消息，解除歧义/解锁后清合成冲突；② `trackDispatchTasks` 异步后重读最新任务/设置，auto 遵守歧义与 `nextStep` 锁定、事实写入不刷 updatedAt、404 同样守 pin；③ 运行时恢复/验收保留 pinned nextStep 并写冲突；④ 实时层 `liveUserSigs` 按会话记录指纹，避免最新会话切换误判 ownerNew；⑤ 测试统一 `test/isolate-env.mjs` 隔离真实用户目录，`lib/insight.js` 会话读取支持 `DZG_OPENCODE_DB/DZG_HERMES_DB`；⑥ `dueRuntimeWork` 排除 archived/done/status 锁定任务的到期工单；⑦ 同步 client.js 任务巡检文案与本说明 `tasks.defaultAdvancePolicy`。新增回归并真实环境全量 23 套通过。依据：第二轮 opencode 复审报告与老板“修复后原会话复审直到无问题”要求。
 - **2026-12-31 opencode 独立审查修复（未发版）**：按 opencode（go2 DeepSeek）独立审查报告修复全部 P1/P2：E6.board 到期/卡住提醒只对有效 auto 非歧义 todo/doing 并纳入 liveAt/observedAt/latestUserAt/latestAssistantAt 等真实活动时间；已有 insightId 的 paused 任务摘要回流不再被冻结丢入 unlinked；歧义或 pinnedFields.status 挡下恢复时保留 observed/live 用户指纹，解除后同一老板消息仍可恢复；trackDispatchTasks 对 observe/manual/pinned 只记事实不改卡/不通知；测试隔离真实用户目录；运行时探针检查 status 锁定与异步回写前二次校验；classifyTaskAdvance 顺序统一（owner/agent 活动优先）；实时层检查全部关联会话的歧义；自动 E2 仅复查有效 auto；新结果过滤非 observe 优先；review/paused 无迁移不改正式 nextStep；等待验收冷却统一全局 waiting_digest 8h、fallback 纳入 4h 冷却；tasks.policy 不改 updatedAt、dispatch/insight/摘要新卡补齐元数据、DSH 非 done/failed 终态归一 ended、空 taskId 工作单不放行；同步 README/README.en/DETAIL/工具帮助。新增回归；全量 23 套 267 项断言通过。依据：opencode 独立审查报告（opencode独立审查-20261231.md）。
 
 - **2026-12-31 二次自检（未发版）**：`dossierPending` 过滤 `observe` 任务，不再为只观察任务发送 `[大总管 · 任务调研]` 系统消息；清理 CHANGELOG 旧的默认 auto 描述，统一为默认 manual。engine 增加只观察任务不触发档案调研的断言；全量 23 套通过。

@@ -1,3 +1,4 @@
+import './isolate-env.mjs'
 // 每晚维护编排回归：单飞后台执行、E5/复盘/主动建议合并、保守复盘、补跑窗口、派活结果优先。
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

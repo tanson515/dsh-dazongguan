@@ -1,3 +1,4 @@
+import './isolate-env.mjs'
 // 巡检告警辅助回归：opencode 连续失败聚合、旧事件自动归档、关注查看任务超时未回写提醒。
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

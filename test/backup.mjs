@@ -1,3 +1,4 @@
+import './isolate-env.mjs'
 // N12：Agent 核心数据备份 — 默认关闭、首次全量、增量、不删旧备份、按类别恢复、只读损坏校验与重启助手。
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

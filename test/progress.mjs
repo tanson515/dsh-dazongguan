@@ -1,3 +1,4 @@
+import './isolate-env.mjs'
 // 白天增量进展核对（E6 progress）回归：纯函数规则 + 注入假扫描/摘要的主流程（无变化零 LLM、冷却、失败不推进游标、批次上限）。
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -756,6 +757,75 @@ await ok('live evidence sync: no LLM needed, saves live tasks/state and audit; a
     assert.equal(store.loadState().liveEvidence.lastChanged, 1)
     assert.equal(typeof r.ownerEvents, 'number')
   } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
+await ok('opencode round2 P1-A: blocked owner message auto-replays after ambiguity clears even with no sessions in 10-minute lookback', async () => {
+  const { dir, store } = tmpStore()
+  try {
+    const T = new Date(2026, 11, 31, 18, 0, 0).getTime()
+    const s = sess('s-blocked-replay', T, { agent: 'dsh', key: 'dsh:s-blocked-replay', userCount: 2, userTexts: ['旧要求', '继续新的阶段'], lastUserAt: T, lastUserText: '继续新的阶段', lastAssistantAt: T + 1000, lastAssistantText: '开始处理', outcome: '' })
+    const baseA = { id: 't-blocked-a', title: '共享阻塞A', status: 'review', sessionId: s.id, sessionIds: [s.id], sessionKeys: [s.key], nextStep: '等老板验收', observedUserSig: 'old-sig', liveUserSig: 'old-sig', updatedAt: T - 60000, statusChangedAt: T - 60000 }
+    const baseB = { id: 't-blocked-b', title: '共享阻塞B', status: 'doing', sessionId: s.id, sessionIds: [s.id], sessionKeys: [s.key], updatedAt: T - 60000, statusChangedAt: T - 60000 }
+    store.saveTasks([baseA, baseB])
+    const first = applyLiveEvidenceToTasks([baseA, baseB], [s], T + 2000)
+    const a1 = first.tasks.find((t) => t.id === 't-blocked-a')
+    assert.equal(a1.status, 'review'); assert.equal(a1.syncConflict?.ambiguous, true)
+    assert.equal(a1.pendingOwnerSig, sessionUserSignal(s), 'blocked owner message is persisted on task')
+    assert.equal(a1.liveUserSig, 'old-sig')
+    // B 完成（歧义解除）；11 分钟后会话已不在 live 10 分钟回看窗口，collect 返回空。
+    store.saveTasks(first.tasks.map((t) => t.id === 't-blocked-b' ? { ...t, status: 'done', statusChangedAt: T + 3000 } : t))
+    const audits = []
+    const later = T + 11 * 60000
+    const r = await runLiveEvidenceSync({
+      store, settings: store.loadSettings(), now: later,
+      collect: async () => ({ sessions: [] }), audit: (e) => audits.push(e),
+    })
+    assert.equal(r.ok, true); assert.equal(r.scanned, 0); assert.ok(r.changed >= 1)
+    const a2 = store.loadTasks().find((t) => t.id === 't-blocked-a')
+    assert.equal(a2.status, 'doing', 'pending owner message replays after ambiguity clears without new session events')
+    assert.equal(a2.syncConflict || '', '', 'synthetic ambiguity conflict is cleared')
+    assert.equal(a2.pendingOwnerSig, undefined)
+    assert.equal(a2.liveUserSig, sessionUserSignal(s)); assert.equal(a2.observedUserSig, sessionUserSignal(s))
+    assert.ok(a2.nextStep.includes('继续新的阶段'))
+    assert.ok(a2.statusChangedAt >= later)
+    assert.ok(audits.some((e) => e.type === 'task_live_observed' && e.taskId === 't-blocked-a' && e.pendingReplay && e.statusChanged))
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
+await ok('opencode round2 P1-A/P2-B: status pin release replays pending owner message; switching newest linked session without new user message does not reopen', async () => {
+  const { dir, store } = tmpStore()
+  try {
+    const T = new Date(2026, 11, 31, 18, 10, 0).getTime()
+    const s = sess('s-pin-replay', T, { agent: 'dsh', key: 'dsh:s-pin-replay', userCount: 2, userTexts: ['旧要求', '继续解锁后任务'], lastUserAt: T, lastUserText: '继续解锁后任务', lastAssistantAt: T + 1000, lastAssistantText: '处理中', outcome: '' })
+    const pinned = { id: 't-pin-replay', title: '锁定待重放', status: 'review', sessionId: s.id, sessionIds: [s.id], sessionKeys: [s.key], nextStep: '等验收', pinnedFields: ['status'], observedUserSig: 'old-sig', liveUserSig: 'old-sig', updatedAt: T - 60000, statusChangedAt: T - 60000 }
+    store.saveTasks([pinned])
+    const blocked = applyLiveEvidenceToTasks([pinned], [s], T + 2000).tasks[0]
+    assert.equal(blocked.status, 'review'); assert.equal(blocked.syncConflict.fields.includes('status'), true)
+    assert.equal(blocked.pendingOwnerSig, sessionUserSignal(s))
+    store.saveTasks([{ ...blocked, pinnedFields: [] }])
+    const r = await runLiveEvidenceSync({ store, settings: store.loadSettings(), now: T + 11 * 60000, collect: async () => ({ sessions: [] }), audit: () => {} })
+    assert.equal(r.ok, true); assert.ok(r.changed >= 1)
+    const replayed = store.loadTasks().find((t) => t.id === 't-pin-replay')
+    assert.equal(replayed.status, 'doing', 'same owner message replays after status pin is removed')
+    assert.equal(replayed.syncConflict || '', '')
+    assert.equal(replayed.liveUserSig, sessionUserSignal(s))
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+  // P2-B：任务关联 m1/m2；m1 的指纹已被记录，仅 m2 助手活动使 m2 更新，不产生 ownerNew。
+  const T = new Date(2026, 11, 31, 18, 20, 0).getTime()
+  const m1 = sess('m1', T, { agent: 'dsh', key: 'dsh:m1', userCount: 2, userTexts: ['旧1'], lastUserAt: T - 5000, lastUserText: '旧1', lastAssistantAt: T - 1000, lastAssistantText: 'm1 活动', outcome: '' })
+  const m2old = sess('m2', T - 2000, { agent: 'dsh', key: 'dsh:m2', userCount: 1, userTexts: ['旧2'], lastUserAt: T - 100000, lastUserText: '旧2', lastAssistantAt: T - 100000, lastAssistantText: '旧助手', outcome: '' })
+  const sig1 = sessionUserSignal(m1)
+  const taskM = { id: 't-multi-no-false', title: '多会话不误开', status: 'review', sessionId: 'm1', sessionIds: ['m1', 'm2'], sessionKeys: ['dsh:m1', 'dsh:m2'], nextStep: '等验收', observedUserSig: sig1, liveUserSig: sig1, liveUserSigs: { 'dsh:m1': sig1, 'dsh:m2': sessionUserSignal(m2old) }, updatedAt: T, statusChangedAt: T }
+  const m2newer = { ...m2old, updatedAt: T + 5000 } // 只是助手活动更新，lastUserAt 仍旧
+  const noNew = applyLiveEvidenceToTasks([taskM], [m1, m2newer], T + 6000).tasks[0]
+  assert.equal(noNew.status, 'review', 'switching newest session without a new user message must not reopen')
+  assert.equal(noNew.liveUserSig, sig1)
+  assert.equal(noNew.liveUserSigs['dsh:m2'], sessionUserSignal(m2old))
+  // m2 真有新用户消息（指纹变化）→ 恢复 doing
+  const m2real = { ...m2newer, userCount: 2, userTexts: ['旧2', 'm2 新要求'], lastUserAt: T + 7000, lastUserText: 'm2 新要求' }
+  const reopened = applyLiveEvidenceToTasks([noNew], [m1, m2real], T + 8000).tasks[0]
+  assert.equal(reopened.status, 'doing', 'a real new user message in a linked session does reopen')
+  assert.equal(reopened.liveUserSigs['dsh:m2'], sessionUserSignal(m2real))
 })
 
 console.log(`\n${passed} progress checks passed`)

@@ -1,3 +1,4 @@
+import './isolate-env.mjs'
 // v3: 定时唤醒（patrol）唤醒大总管会话；watch / social 等来源触发器已删（交给 agent）。
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

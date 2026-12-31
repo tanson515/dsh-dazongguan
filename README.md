@@ -94,6 +94,7 @@ DSH 插件管理 → 大总管：
 
 ## 文档变更记录
 
+- 2026-12-31 opencode 第二轮复审修复同步（未发版）：说明阻塞解除后自动重放待处理老板消息、派活跟踪遵守歧义/nextStep 锁定且事实写入不刷 updatedAt、运行时保留 pinned nextStep、多会话按会话记录用户指纹、全部测试统一临时目录隔离并支持 `DZG_OPENCODE_DB/DZG_HERMES_DB`、到期工时单排除归档/完成/锁定任务；同步 client.js 与 DETAIL。依据：`opencode第二轮复审-20261231.md` 与老板复审要求。
 - 2026-12-31 opencode 独立审查修复同步（未发版）：更新自动巡检/看板提醒口径为仅有效 `auto` 且非歧义任务，明确 `manual` 不自动复查、`observe` 不提醒、等待验收汇总统一走全局 `waiting_digest` 冷却；补充 fallback 冷却、帮助文本 `defaultAdvancePolicy`、元数据与文档描述。新增 engine/progress/task-runtime/insight/smoke 回归；真实环境全量 23 套 267 项断言通过。依据：opencode 独立审查报告（`opencode独立审查-20261231.md`）与修复方案。
 - 2026-12-31 二次自检补齐只观察任务的档案调研过滤（`dossierPending` 不再为 observe 任务发 `[任务调研]` 系统消息），并清理 CHANGELOG 中旧的“默认 auto”矛盾描述；engine 断言与全量 23 套通过。依据：只观察任务不应触发任何自动提醒/调研消息，文档口径需与默认 manual 一致。
 - 2026-12-31 自检补齐手动/只观察任务在自动探针、已排队工作单、盘点疑点硬唤醒与全局 [新结果] 投递上的策略过滤（均只对有效 auto 且非歧义任务自动执行/提醒）；task-runtime 10 项、engine 58 项，全量 23 套通过。依据：默认 manual 后必须让所有自动执行链路一致遵守任务策略，避免 observe/manual 仍被后台探针或通知打扰。

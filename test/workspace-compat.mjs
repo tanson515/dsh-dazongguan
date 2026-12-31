@@ -1,3 +1,4 @@
+import './isolate-env.mjs'
 // DSH 0.3/0.4 工作区兼容回归：0.4 workspace v3 无 Workspace.path（改 environments.mainDirectory + resolveByPath），0.3 回退 ws.path。
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

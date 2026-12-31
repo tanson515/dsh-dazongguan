@@ -1,3 +1,4 @@
+import './isolate-env.mjs'
 // 「了解你」会话级归并 v2 回归：归属迁移/冻结、显式任务回填、LLM clusters 校验与兜底、
 // 已归属项只刷自己的会话、旧项不变、影子模式不改可见台账、syncTasksFromLedger 复用任务/不删旧卡/新卡 review。
 import assert from 'node:assert/strict'

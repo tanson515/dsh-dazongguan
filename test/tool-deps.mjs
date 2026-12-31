@@ -1,3 +1,4 @@
+import './isolate-env.mjs'
 // 随包工具（agent-mesh / dsh-shared-memory）版本决策与运行时安装/更新/回退挂载回归。
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

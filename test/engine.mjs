@@ -1,3 +1,4 @@
+import './isolate-env.mjs'
 // Engine-level integration test with a fake host ctx: gate, levels, confirm,
 // actions A0–A4, legacy settings migrated, snapshots. No real DSH services required.
 import assert from 'node:assert/strict'
@@ -2147,6 +2148,96 @@ await ok('opencode review regression: automatic E2/runtime path filters review b
     const manualReview = blockOf(manualText, '【暂停任务复查 · 本轮必须执行', '【本轮回复要求】')
     for (const id of ['人工暂停需复查', '只观察暂停', '自动暂停需复查', '歧义暂停不复查']) assert.ok(manualReview.includes(id), 'manual E2 keeps full review block: ' + id)
     assert.ok(!manualText.includes('wk-no-task') && !manualText.includes('无任务工单'))
+  } finally {
+    store.saveSettings(prevSettings); store.saveTasks(prevTasks); store.saveState(prevState); store.saveRuntime(prevRuntime)
+  }
+})
+
+await ok('opencode round2 P1-B/P2-E: dispatch auto honors ambiguity & pinned nextStep, fact-only writes keep updatedAt, and rechecks latest policy/pin after fetch', async () => {
+  const prevTasks = store.loadTasks(); const prevState = store.loadState(); const prevFetch = globalThis.fetch
+  const now = Date.now() + 180 * 60000; const old = now - 100000
+  const mk = (id, meshId, extra) => ({ id, title: 'R2-' + id, status: 'doing', source: 'dispatch', agent: 'opencode', meshTaskId: meshId, nextStep: '原下一步', trackedDone: false, notified: false, updatedAt: old, createdAt: old, ...extra })
+  try {
+    store.saveTasks([
+      mk('da-amb', 'mesh-da-amb', { advancePolicy: 'auto', syncConflict: { ambiguous: true, fields: ['status', 'nextStep'], at: old }, title: 'R2-歧义派活' }),
+      mk('da-nextpin', 'mesh-da-nextpin', { advancePolicy: 'auto', pinnedFields: ['nextStep'], nextStep: '人工锁定下一步', title: 'R2-锁定下一步派活' }),
+      mk('da-fact', 'mesh-da-fact', { advancePolicy: 'auto', nextStep: '正在执行（opencode）', meshStatus: 'running', resultSummary: 'old fact', title: 'R2-仅事实变化' }),
+      mk('da-async-man', 'mesh-da-async-man', { advancePolicy: 'auto', nextStep: 'x', title: 'R2-异步改手动' }),
+      mk('da-async-pin', 'mesh-da-async-pin', { advancePolicy: 'auto', nextStep: 'x', title: 'R2-异步加锁' }),
+      mk('da-404next', 'mesh-da-404next', { advancePolicy: 'auto', pinnedFields: ['nextStep'], nextStep: '404也锁定', title: 'R2-404锁定下一步' }),
+      mk('da-404amb', 'mesh-da-404amb', { advancePolicy: 'auto', syncConflict: { ambiguous: true, fields: ['status', 'nextStep'], at: old }, nextStep: '歧义404', title: 'R2-404歧义' }),
+    ])
+    globalThis.fetch = async (url) => {
+      const u = String(url); const m = u.match(/\/tasks\/(mesh-da-[^/?#]+)/); const meshId = m ? decodeURIComponent(m[1]) : ''
+      const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { 'content-type': 'application/json' } })
+      if (meshId === 'mesh-da-amb') return json({ taskId: meshId, status: 'done', result: { text: '歧义完成结果' } })
+      if (meshId === 'mesh-da-nextpin') return json({ taskId: meshId, status: 'done', result: { text: '锁定下一步完成' } })
+      if (meshId === 'mesh-da-fact') return json({ taskId: meshId, status: 'running', result: { text: 'new fact' } })
+      if (meshId === 'mesh-da-async-man') { store.patchTask('da-async-man', { advancePolicy: 'manual' }, { touch: false }); return json({ taskId: meshId, status: 'done', result: { text: '异步改手动结果' } }) }
+      if (meshId === 'mesh-da-async-pin') { store.patchTask('da-async-pin', { pinnedFields: ['status'] }, { touch: false }); return json({ taskId: meshId, status: 'done', result: { text: '异步加锁结果' } }) }
+      if (meshId === 'mesh-da-404next' || meshId === 'mesh-da-404amb') return json({ error: 'not found' }, 404)
+      throw new Error('unexpected mesh fetch ' + u)
+    }
+    const before = calls.prompt.length
+    const r = await engine.trackDispatchTasks(now)
+    assert.equal(r.checked, 7)
+    const byId = new Map(store.loadTasks().map((t) => [t.id, t]))
+    const amb = byId.get('da-amb')
+    assert.equal(amb.status, 'doing', 'auto+ambiguous must not change status'); assert.equal(amb.nextStep, '原下一步')
+    assert.equal(amb.resultSummary, '歧义完成结果'); assert.equal(amb.notified, true); assert.equal(amb.updatedAt, old, 'ambiguous auto fact write must not touch updatedAt')
+    assert.equal(amb.syncConflict.ambiguous, true)
+    const nextpin = byId.get('da-nextpin')
+    assert.equal(nextpin.status, 'done', 'status can advance while nextStep pinned')
+    assert.equal(nextpin.nextStep, '人工锁定下一步', 'nextStep pin preserved')
+    assert.ok(nextpin.syncConflict?.fields?.includes('nextStep'))
+    const fact = byId.get('da-fact')
+    assert.equal(fact.status, 'doing'); assert.equal(fact.nextStep, '正在执行（opencode）'); assert.equal(fact.resultSummary, 'new fact')
+    assert.equal(fact.updatedAt, old, 'auto fact-only update must not touch updatedAt')
+    assert.equal(fact.statusChangedAt, undefined)
+    const asyncMan = byId.get('da-async-man')
+    assert.equal(asyncMan.advancePolicy, 'manual'); assert.equal(asyncMan.status, 'doing', 'manual set during await blocks auto completion')
+    assert.equal(asyncMan.nextStep, 'x'); assert.equal(asyncMan.notified, true); assert.equal(asyncMan.updatedAt, old)
+    const asyncPin = byId.get('da-async-pin')
+    assert.equal(asyncPin.status, 'doing', 'status pin added during await blocks status change')
+    assert.equal(asyncPin.nextStep, 'x'); assert.ok(asyncPin.syncConflict?.fields?.includes('status')); assert.equal(asyncPin.updatedAt, old)
+    const p404next = byId.get('da-404next')
+    assert.equal(p404next.status, 'waiting'); assert.equal(p404next.nextStep, '404也锁定', '404 must not overwrite pinned nextStep')
+    assert.ok(p404next.syncConflict?.fields?.includes('nextStep')); assert.equal(p404next.meshMissing, true)
+    const p404amb = byId.get('da-404amb')
+    assert.equal(p404amb.status, 'doing', '404 on ambiguous auto must not change status')
+    assert.equal(p404amb.nextStep, '歧义404'); assert.equal(p404amb.notified, true); assert.equal(p404amb.updatedAt, old)
+    assert.equal(p404amb.syncConflict.ambiguous, true)
+    assert.equal(calls.prompt.length, before + 1, 'only the allowed auto completion (nextStep pinned) notifies')
+    const noticeHead = calls.prompt.at(-1).content[0].text.split('\n\n')[0]
+    assert.ok(noticeHead.includes('R2-锁定下一步派活'))
+    for (const hidden of ['R2-歧义派活', 'R2-异步改手动', 'R2-异步加锁', 'R2-404锁定下一步', 'R2-404歧义']) assert.ok(!noticeHead.includes(hidden), 'must not notify: ' + hidden)
+  } finally {
+    globalThis.fetch = prevFetch; store.saveTasks(prevTasks); store.saveState(prevState)
+  }
+})
+
+await ok('opencode round2 P2-D: dueRuntimeWork skips archived/done/pinned-status tasks even on manual E2/unswept path', async () => {
+  const prevTasks = store.loadTasks(); const prevState = store.loadState(); const prevRuntime = store.loadRuntime(); const prevSettings = store.loadSettings()
+  const now = Date.now()
+  const tE2 = { id: 'T-E2-due-filter', name: '运行工作单过滤测试', kind: 'schedule', schedule: { type: 'interval', minutes: 60 }, params: {}, action: 'A1', level: 'L1', enabled: true }
+  const work = (id, taskId) => ({ id, dedupeKey: id, taskId, kind: 'resume', title: '工单-' + id, agent: 'opencode', instruction: '测试', status: 'queued', createdAt: now, lastDispatchedAt: 0, dispatchCount: 0, completedAt: 0, receiptSummary: '' })
+  try {
+    store.saveSettings({ ...prevSettings, llm: { ...prevSettings.llm, enabled: false }, channels: { ...prevSettings.channels, sessionId: 'session-bound', windowsToast: false } })
+    store.saveTasks([
+      { id: 'dr-auto', title: '有效自动任务', status: 'paused', advancePolicy: 'auto', updatedAt: now - 3600000, createdAt: now - 3600000 },
+      { id: 'dr-done', title: '已完成自动任务', status: 'done', advancePolicy: 'auto', updatedAt: now - 3600000, createdAt: now - 3600000 },
+      { id: 'dr-arch', title: '已归档自动任务', status: 'paused', advancePolicy: 'auto', archived: true, updatedAt: now - 3600000, createdAt: now - 3600000 },
+      { id: 'dr-pin', title: '锁定状态自动任务', status: 'paused', advancePolicy: 'auto', pinnedFields: ['status'], updatedAt: now - 3600000, createdAt: now - 3600000 },
+    ])
+    store.saveRuntime({ version: 1, updatedAt: now, items: [work('wk-dr-auto', 'dr-auto'), work('wk-dr-done', 'dr-done'), work('wk-dr-arch', 'dr-arch'), work('wk-dr-pin', 'dr-pin')] })
+    store.saveState({ ...prevState, stallRemindedAt: now, lastTaskReport: {}, lastTaskReportAt: 0, heartbeat: {} })
+    const before = calls.prompt.length
+    await engine.runTrigger(tE2, { runtimeUrgent: true, now })
+    assert.equal(calls.prompt.length, before + 1)
+    const text = calls.prompt.at(-1).content[0].text
+    const wi = text.slice(text.indexOf('【任务运行时工作单'))
+    assert.ok(wi.includes('wk-dr-auto'), 'valid auto work item is dispatched')
+    for (const id of ['wk-dr-done', 'wk-dr-arch', 'wk-dr-pin']) assert.ok(!text.includes(id), 'dueRuntimeWork must skip ' + id)
   } finally {
     store.saveSettings(prevSettings); store.saveTasks(prevTasks); store.saveState(prevState); store.saveRuntime(prevRuntime)
   }

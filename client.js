@@ -104,9 +104,9 @@ window.__ModuleLoader__.load({
     const TRIGGER_INFO = {
       E2: ['心跳巡检', '唤醒大总管：自己判断这一轮推进什么（派活 / 核实 / 跟进 / 收尾）', 'Heartbeat — wake 大总管 to pick and do the next useful thing'],
       E5: ['了解你', '看 DSH / opencode / Hermes 的会话 → 工作项 / 习惯 / 助手一览；新任务交大总管深入调研写任务档案', 'Getting to know you — scan sessions and hand new tasks to 大总管 for dossiers'],
-      E6: ['任务与会话巡检', '合并检查：会话卡住/未收尾、任务结果、看板到期/卡住、白天新会话进展同步（原 E6/E7/E9 + 新增进展核对）', 'Merged task & session patrol (pending / job results / board) + daytime progress sync'],
+      E6: ['任务与会话巡检', '合并检查：会话发现、会话卡住/未收尾、任务结果、看板到期/卡住、白天新会话进展同步（原 E6/E7/E9 + 新增进展核对）；看板提醒只针对有效 auto 且非歧义的待办/进行中任务', 'Merged task & session patrol (discovery / pending / job results / board) + daytime progress sync; board reminders apply only to effective-auto, non-ambiguous todo/doing tasks'],
       E7: ['任务完成 / 失败', '跟踪的会话与 DSH 定时任务结果', 'Job results check'],
-      E9: ['任务看板巡检', '任务到期 / 卡住提醒（投递会话 + toast）', 'Task board due/stall reminder'],
+      E9: ['任务看板巡检（已并入 E6）', '历史名称；现由 E6 看板子检查处理到期 / 卡住提醒，仅针对有效 auto 且非歧义的待办/进行中任务', 'Legacy name; merged into E6 board check for effective-auto, non-ambiguous todo/doing tasks'],
     }
 
     function fmtTime(ms) {
@@ -837,12 +837,12 @@ window.__ModuleLoader__.load({
           h('div', { style: { ...S.hint, marginTop: 4 } }, `当前模型：${data.llm?.provider || '?'} / ${data.llm?.model || '?'}（默认用 DSH 默认模型）`)),
         h('div', { style: S.card }, h('div', { style: S.h2 }, T('任务巡检', 'Task patrol')),
           h('div', { style: S.grid },
-            field(T('多久没进展算卡住（天，1–30，E9 看板巡检）', 'Stalled after N days (1–30, E9 board)'), input(form.tasksStallDays, (v) => set('tasksStallDays', v), { type: 'number', min: 1, max: 30 })),
+            field(T('多久没进展算卡住（天，1–30，看板巡检）', 'Stalled after N days (1–30, board patrol)'), input(form.tasksStallDays, (v) => set('tasksStallDays', v), { type: 'number', min: 1, max: 30 })),
             field(T('任务默认推进方式', 'Default task advance policy'), h('select', { style: S.input, value: form.advancePolicyDefault || 'manual', onChange: (e) => set('advancePolicyDefault', e.target.value) },
               h('option', { value: 'manual' }, T('等用户手动（默认：只更新实况，不自动推）', 'Wait for user (default: evidence only, no auto-push)')),
               h('option', { value: 'observe' }, T('只观察（不提醒不推进）', 'Observe only (no reminders or pushes)')),
               h('option', { value: 'auto' }, T('自动推进（允许大总管在需要时主动推进）', 'Auto advance (allow the butler to push when needed)'))))),
-          h('div', { style: { ...S.hint, marginTop: 4 } }, T('E9 看板巡检按这个天数判断卡住并提醒；E2 心跳对 doing 超 6 小时无新会话的停滞提醒固定 6 小时。默认等用户手动推进（大总管只更新实况，不抢着推进）；只有显式设为自动推进或已由大总管派出去跟踪（dispatch）的任务才自动推；单任务可在任务行下拉里覆盖默认值。', 'E9 uses this threshold for stalled reminders; E2 heartbeats always flag doing tasks with 6h without new activity. Default is wait-for-user (the butler updates evidence without pushing); only tasks explicitly set to auto or dispatched/tracked by the butler auto-advance. You can override the default per task from the dropdown on each task row.'))),
+          h('div', { style: { ...S.hint, marginTop: 4 } }, T('任务与会话巡检（E6）的看板子检查按这个天数判断卡住并提醒，但只针对有效“自动推进”且无歧义的待办/进行中任务；等用户手动或只观察任务不自动提醒、不自动复查。E2 心跳对有效 auto 的 doing 任务超 6 小时无真实活动时做停滞提醒（固定 6 小时）。默认等用户手动推进（大总管只更新实况，不抢着推进）；只有显式设为自动推进或已由大总管派出去跟踪（dispatch）的任务才自动推；单任务可在任务行下拉里覆盖默认值。', 'The E6 board check uses this threshold for stalled reminders only for effective-auto, non-ambiguous todo/doing tasks; manual and observe tasks get no automatic board reminders or rechecks. E2 heartbeats flag effective-auto doing tasks without real activity for 6 hours (fixed). Default is wait-for-user (the butler updates evidence without pushing); only tasks explicitly set to auto or dispatched/tracked by the butler auto-advance. You can override the default per task from the dropdown on each task row.'))),
         h('div', { style: S.card }, h('div', { style: S.h2 }, T('主动建议 · 值得做的事', 'Proactive suggestions · worth doing')),
           h('div', { style: S.grid },
             field(T('启用「值得做」评审（随每晚维护运行）', 'Enable worth-doing review (runs in nightly maintenance)'), h('input', { type: 'checkbox', checked: !!form.discoveryEnabled, onChange: (e) => set('discoveryEnabled', e.target.checked) })),

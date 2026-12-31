@@ -1,3 +1,4 @@
+import './isolate-env.mjs'
 // New-session notification flow: the first use creates one long-lived 大总管
 // session; later patrol batches are delivered into that same session as one
 // message that asks the boss how to handle the items.

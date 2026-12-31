@@ -1,3 +1,4 @@
+import './isolate-env.mjs'
 // 2026-12-29 漏读新会话修复回归：真实事件时间、跨工作区今日发现、固定输入/审计、任务会话关联、
 // 关注↔DSH 日程对账、执行健康、旧结果不重报。全部隔离 DSH_HOME + 临时 store，不碰真实用户数据。
 import assert from 'node:assert/strict'

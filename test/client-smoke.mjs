@@ -1,3 +1,4 @@
+import './isolate-env.mjs'
 // Loads client.js in Node with a fake module loader + fake React to make sure
 // the factory/apply path is sound before the browser ever sees it.
 import assert from 'node:assert/strict'

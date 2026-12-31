@@ -1,3 +1,4 @@
+import './isolate-env.mjs'
 // 行为洞察（v2）：读三个 agent 的会话（含子 agent），LLM 总结「在做什么工作」，
 // 归并成工作项（继续推进 / 已完成 / 可归档），并提炼可变化的「用户习惯」。
 import assert from 'node:assert/strict'
@@ -65,6 +66,15 @@ await ok('archived sessions are excluded before reading and removed from old cac
     db.close()
     const hs = await readHermesSessions({ dbPath: hdb, days: 3650 })
     assert.deepEqual(hs.map((s) => s.id), ['h-active'])
+    // DZG_HERMES_DB 覆盖：未显式传 dbPath 时也读指定临时库，避免 collectInsightSessions/测试误读真实用户数据库。
+    const prevHenv = process.env.DZG_HERMES_DB
+    try {
+      process.env.DZG_HERMES_DB = hdb
+      const viaEnv = await readHermesSessions({ days: 3650 })
+      assert.deepEqual(viaEnv.map((s) => s.id), ['h-active'], 'DZG_HERMES_DB override is honoured')
+      process.env.DZG_HERMES_DB = path.join(ar, 'no-such-hermes.db')
+      assert.deepEqual(await readHermesSessions({ days: 3650 }), [], 'missing DZG_HERMES_DB path yields no sessions')
+    } finally { if (prevHenv === undefined) delete process.env.DZG_HERMES_DB; else process.env.DZG_HERMES_DB = prevHenv }
     const keys = await readArchivedSessionKeys({ dshWorkspaceFile: wf, hermesDb: hdb, opencodeDb: path.join(ar, 'missing.db') })
     assert.ok(keys.has('dsh:session-archived-1') && keys.has('hermes:h-arch') && keys.has('hermes:h-auto') && !keys.has('dsh:session-active-1'))
   } finally { fs.rmSync(ar, { recursive: true, force: true }) }

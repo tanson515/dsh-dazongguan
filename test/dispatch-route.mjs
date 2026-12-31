@@ -1,3 +1,4 @@
+import './isolate-env.mjs'
 // 派活路由守卫回归（2026-12-29 大总管派错会话事故）：
 // 同一任务自动回原会话、错 session/跨 agent 拒绝、dsh 不带 session 拒绝并指引用 sessions 索引找回原维护会话、
 // 显式 newSession:true 才能在原 agent 新开会话；列表从了解你索引兜底 DSH 近期会话。

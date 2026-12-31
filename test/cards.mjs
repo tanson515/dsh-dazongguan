@@ -1,3 +1,4 @@
+import './isolate-env.mjs'
 // dzg-card 对话卡片：客户端围栏 HOC 解析/渲染/回退 + 首次了解报告原生卡片输出。
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
