@@ -20,7 +20,7 @@ import { recordSessionNoCard } from './lib/session-discovery.js'
 import { planDispatchRoute, recentAgentSessions, formatDispatchSessions, taskCancelPatch, visibleDshSessions } from './lib/dispatch-route.js'
 import { dispatchMessageHash } from './lib/dispatch-session-bind.js'
 import { compactToolSchemas } from './lib/tool-schema-compact.js'
-import { PROGRESS_PINNABLE_FIELDS, consumePendingOwner, PENDING_OWNER_FIELDS } from './lib/progress.js'
+import { PROGRESS_PINNABLE_FIELDS, consumePendingOwner, PENDING_OWNER_FIELDS, pendingOwnerClearPatch } from './lib/progress.js'
 import { taskAdvancePolicy } from './lib/heartbeat.js'
 
 export const name = 'dazongguan'
@@ -53,6 +53,17 @@ export function applyTaskPolicy(store, id, advancePolicy, via = 'panel') {
 // 仅显式改状态/正式下一步/策略才作废待重放的老板消息；只改 pinnedFields（包括 pinnedFields:[] 解锁）必须保留 pending 供下次 live 重放。
 export function manualTaskEditConsumesPending(args = {}) {
   return ['status', 'nextStep', 'advancePolicy'].some((k) => args?.[k] !== undefined)
+}
+
+// 任务工具 update 的统一持久化：upsertTask 会与磁盘旧任务合并，无法删除键；需要清 pending 时再用 patchTask 写 undefined 删除，
+// 保留 pending 时则把捕获时间刷新到本次 upsert 的 updatedAt，避免仅改备注/解锁 pin 被误判陈旧。
+export function persistTaskUpdate(store, cur, patch, { clearPending = false } = {}) {
+  let base = cur
+  if (clearPending && cur && cur.pendingOwnerSig) { base = { ...cur }; consumePendingOwner(base) }
+  const updated = store.upsertTask({ ...base, ...patch })
+  if (clearPending) store.patchTask(cur.id, pendingOwnerClearPatch(), { touch: false })
+  else if (updated && updated.pendingOwnerSig) store.patchTask(cur.id, { pendingOwnerAt: Number(updated.updatedAt) || Date.now() }, { touch: false })
+  return store.loadTasks().find((t) => t.id === cur.id) || updated
 }
 
 export function apply(ctx, config = {}) {
@@ -464,11 +475,7 @@ export function apply(ctx, config = {}) {
           if (manualBoardEdit) consumePendingOwner(cur)
           const nextStatus = patch.status !== undefined ? patch.status : (rr.patch && rr.patch.status !== undefined ? rr.patch.status : cur.status)
           if (nextStatus !== cur.status) patch.statusChangedAt = Date.now()
-          const updated = store.upsertTask({ ...cur, ...patch })
-          if (!manualBoardEdit && updated && updated.pendingOwnerSig) {
-            // 人工 upsert 会刷新 updatedAt；同步刷新 pending 捕获时间，避免仅改备注/解锁 pin 被误判为 pending 过期。
-            try { store.patchTask(cur.id, { pendingOwnerAt: Number(updated.updatedAt) || Date.now() }, { touch: false }) } catch { /* ignore */ }
-          }
+          const updated = persistTaskUpdate(store, cur, patch, { clearPending: manualBoardEdit })
           if (rr.audit) store.appendAudit(rr.audit)
           if (cur.reviewNeeded) store.appendAudit({ type: 'task_review_cleared', taskId: cur.id, via: 'task_update' })
           if (probeChanged) store.appendAudit({ type: 'task_probe_set', taskId: cur.id, hasResumeProbe: !!updated.resumeProbe, hasDoneProbe: !!updated.doneProbe })

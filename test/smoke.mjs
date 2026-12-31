@@ -5,7 +5,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { createStore, sanitizeSettings, sanitizeTrigger, defaultSettings, defaultTriggers, localDateString } from '../lib/store.js'
 import { hashId } from '../lib/sources.js'
-import { clientLedgerView, applyTaskPolicy, manualTaskEditConsumesPending } from '../index.js'
+import { clientLedgerView, applyTaskPolicy, manualTaskEditConsumesPending, persistTaskUpdate } from '../index.js'
+import { consumePendingOwner, applyLiveEvidenceToTasks } from '../lib/progress.js'
 import { PLAIN_GUIDE, PLAIN_FIELD_GUIDE, PLAIN_ALL_GUIDE, dispatchBoardCopy, LEARNING_INTRO_TEXT, learningWaitReply, buildLearningReport } from '../lib/plain.js'
 import { buildResumeReviewBlock, buildTaskUpdate, buildDispatchLink } from '../lib/resume.js'
 import { TOOL_HELP, TOOL_HELP_NAMES, resolveToolHelpTopic, toolHelpTopicNames } from '../lib/tool-help.js'
@@ -107,6 +108,28 @@ ok('opencode review regression: tasks.policy helper updates only policy without 
     assert.equal(manualTaskEditConsumesPending({ status: 'paused' }), true)
     assert.equal(manualTaskEditConsumesPending({ nextStep: 'manual' }), true)
     assert.equal(manualTaskEditConsumesPending({ advancePolicy: 'manual' }), true)
+    // 真实 createStore：显式改状态消费 pending 后，存储层必须真正删除 pending 字段（upsertTask 合并不了删除键）。
+    store.upsertTask({ id: 'task-update-t', title: '人工暂停持久化', status: 'review', advancePolicy: 'auto', pinnedFields: ['status'], nextStep: '等验收', pendingOwnerSig: 'pnew', pendingOwnerAt: 888, pendingOwnerSessionKey: 'dsh:s-up', pendingOwnerNextStep: 'pnext', liveUserSigs: { 'dsh:s-up': 'old' }, updatedAt: 777, statusChangedAt: 777 })
+    let cur = store.loadTasks().find((x) => x.id === 'task-update-t')
+    consumePendingOwner(cur)
+    persistTaskUpdate(store, cur, { status: 'paused', pinnedFields: [] }, { clearPending: true })
+    let saved = store.loadTasks().find((x) => x.id === 'task-update-t')
+    assert.equal(saved.status, 'paused')
+    assert.equal(saved.pendingOwnerSig, undefined, 'store reload must not retain deleted pendingOwnerSig')
+    assert.equal(saved.pendingOwnerAt, undefined, 'store reload must not retain pendingOwnerAt')
+    assert.equal(saved.pendingOwnerNextStep, undefined)
+    assert.equal(saved.liveUserSigs['dsh:s-up'], 'pnew')
+    const liveAfterPause = applyLiveEvidenceToTasks([saved], [], Date.now() + 60000, { tasks: { defaultAdvancePolicy: 'auto' } }).tasks[0]
+    assert.equal(liveAfterPause.status, 'paused', 'same-ms/clock-rollback stale guard cannot replay deleted pending after explicit status edit')
+    // 仅解锁 pinnedFields：保留 pending 并刷新 pendingOwnerAt=updatedAt，下一 tick 无会话仍能重放。
+    store.upsertTask({ id: 'task-unlock-t', title: '解锁保留pending', status: 'review', advancePolicy: 'auto', pinnedFields: ['status'], nextStep: '等验收', pendingOwnerSig: 'unlock-sig', pendingOwnerAt: 100, pendingOwnerSessionKey: 'dsh:s-unlock', pendingOwnerNextStep: '解锁后下一步', updatedAt: 100, statusChangedAt: 100 })
+    cur = store.loadTasks().find((x) => x.id === 'task-unlock-t')
+    persistTaskUpdate(store, cur, { pinnedFields: [] }, { clearPending: false })
+    saved = store.loadTasks().find((x) => x.id === 'task-unlock-t')
+    assert.equal(saved.pendingOwnerSig, 'unlock-sig')
+    assert.equal(saved.pendingOwnerAt, saved.updatedAt, 'pending capture time refreshed to upsert updatedAt')
+    const liveUnlock = applyLiveEvidenceToTasks([saved], [], Date.now() + 60000, { tasks: { defaultAdvancePolicy: 'auto' } }).tasks[0]
+    assert.equal(liveUnlock.status, 'doing'); assert.equal(liveUnlock.nextStep, '解锁后下一步')
   } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 })
 

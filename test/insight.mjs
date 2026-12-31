@@ -61,22 +61,28 @@ await ok('archived sessions are excluded before reading and removed from old cac
     add.run('h-active', 'active', null, 'D:\\x', now, null, null, now, 'default', 0, 0)
     add.run('h-arch', 'arch', null, 'D:\\x', now, null, null, now, 'default', 1, 0)
     add.run('h-auto', 'auto', null, 'D:\\x', now, null, null, now, 'default', 0, 1)
+    add.run('h-ms', '毫秒时间戳', null, 'D:\\x', now, null, null, now, 'default', 0, 0)
     const addMsg = db.prepare("insert into messages values (?,?,'user',?)")
     for (const id of ['h-active', 'h-arch', 'h-auto']) addMsg.run(id, '在吗', now)
+    addMsg.run('h-ms', '毫秒用户消息', (now + 10) * 1000)
     const addAssistant = db.prepare("insert into messages values (?,?,'assistant',?)")
     addAssistant.run('h-active', '完成', now + 5)
+    addAssistant.run('h-ms', '毫秒助手', (now + 11) * 1000)
     db.close()
     const hs = await readHermesSessions({ dbPath: hdb, days: 3650 })
-    assert.deepEqual(hs.map((s) => s.id), ['h-active'])
-    assert.equal(hs[0].lastUserAt, now * 1000, 'Hermes lastUserAt derives from messages.timestamp')
-    assert.equal(hs[0].lastAssistantAt, (now + 5) * 1000, 'Hermes lastAssistantAt derives from messages.timestamp')
-    assert.equal(hs[0].lastAssistant, '完成')
+    assert.deepEqual(hs.map((s) => s.id).sort(), ['h-active', 'h-ms'])
+    const hActive = hs.find((s) => s.id === 'h-active'); const hMs = hs.find((s) => s.id === 'h-ms')
+    assert.equal(hActive.lastUserAt, now * 1000, 'Hermes lastUserAt derives from messages.timestamp seconds')
+    assert.equal(hActive.lastAssistantAt, (now + 5) * 1000, 'Hermes lastAssistantAt derives from messages.timestamp seconds')
+    assert.equal(hActive.lastAssistant, '完成')
+    assert.equal(hMs.lastUserAt, (now + 10) * 1000, 'Hermes millisecond timestamps are not multiplied again')
+    assert.equal(hMs.lastAssistantAt, (now + 11) * 1000)
     // DZG_HERMES_DB 覆盖：未显式传 dbPath 时也读指定临时库，避免 collectInsightSessions/测试误读真实用户数据库。
     const prevHenv = process.env.DZG_HERMES_DB
     try {
       process.env.DZG_HERMES_DB = hdb
       const viaEnv = await readHermesSessions({ days: 3650 })
-      assert.deepEqual(viaEnv.map((s) => s.id), ['h-active'], 'DZG_HERMES_DB override is honoured')
+      assert.deepEqual(viaEnv.map((s) => s.id).sort(), ['h-active', 'h-ms'], 'DZG_HERMES_DB override is honoured')
       process.env.DZG_HERMES_DB = path.join(ar, 'no-such-hermes.db')
       assert.deepEqual(await readHermesSessions({ days: 3650 }), [], 'missing DZG_HERMES_DB path yields no sessions')
     } finally { if (prevHenv === undefined) delete process.env.DZG_HERMES_DB; else process.env.DZG_HERMES_DB = prevHenv }

@@ -1014,6 +1014,12 @@ await ok('opencode round5 P1-1/P1-2/P2-1: pin unlock keeps pending; opencode no-
   const ocTask2 = { ...ocTask, updatedAt: T + 6000, statusChangedAt: T + 6000 }
   const ocLive2 = applyLiveEvidenceToTasks([ocTask2], [ocNoTs], T + 7000, AUTO_SETTINGS)
   assert.equal(ocLive2.tasks[0].status, 'paused', 'no-timestamp session whose updatedAt <= board touch must not reopen')
+  // P3-1：无 lastUserAt 且助手活动把 updatedAt 推到人工改卡之后，也无法确认是新用户消息，map 有旧指纹时保守不重开。
+  const ocNoTsNewer = { ...ocOld, lastUserAt: 0, updatedAt: T + 9000 }
+  const ocTask3 = { ...ocTask, updatedAt: T + 5000, statusChangedAt: T + 5000 }
+  const ocLive3 = applyLiveEvidenceToTasks([ocTask3], [ocNoTsNewer], T + 10000, AUTO_SETTINGS)
+  assert.equal(ocLive3.tasks[0].status, 'paused', 'no-timestamp map-diff with newer assistant updatedAt is conservatively ignored')
+  assert.equal(ocLive3.autoLog.filter((x) => x.ownerNew).length, 0)
 
   // P2-1：manual 任务带 pending(m1)，摘要只收到 m2 证据 → 清 pending 且把 m1 pending 指纹记入 map；切回 auto 后旧 m1 消息不再重开。
   const s1 = sess('r5-m1', T + 1000, { agent: 'dsh', key: 'dsh:r5-m1', userCount: 2, userTexts: ['m1旧', 'm1新要求'], lastUserAt: T + 500, lastUserText: 'm1新要求', lastAssistantAt: T + 1000, lastAssistantText: 'm1a', outcome: '' })

@@ -94,6 +94,7 @@ DSH 插件管理 → 大总管：
 
 ## 文档变更记录
 
+- 2026-12-31 opencode 第六轮复审修复同步（未发版）：修复任务工具显式改状态/下一步/策略时消费 pending 的存储层删除（`persistTaskUpdate` + `pendingOwnerClearPatch`），真实 store 回归通过；无用户时间戳 + map 旧指纹差异保守不重开；pending 文案取真实 owner 会话；DETAIL 旧历史记录加策略门控注记；真实环境全量 23 套 277 项通过。依据：`opencode第六轮复审-20261231.md`。
 - 2026-12-31 opencode 第五轮复审修复同步（未发版）：真实 `pinnedFields:[]` 解锁保留 pending；opencode/Hermes 读取器补真实消息时间戳并加无时间戳时间上界；manual/observe 摘要与歧义广播消费 pending 指纹；tool-help 限定仅有效 auto 自动恢复；真实环境全量 23 套 277 项通过。依据：`opencode第五轮复审-20261231.md`。
 - 2026-12-31 opencode 第四轮复审修复同步（未发版）：修正人工改卡消费 pending + 时间戳保护、摘要多会话按指纹表判定、pending 捕获时间/实际会话键、opencode/Hermes 无时间戳锚点、策略 RPC/insight setStatus 清理 pending，并明确 `manual`/`observe` 只更新实况不改状态/下一步；真实环境全量 23 套 275 项通过。依据：`opencode第四轮复审-20261231.md`。
 - 2026-12-31 opencode 第三轮复审修复同步（未发版）：说明摘要/实时指纹表同步、无 map 多会话防误判、人工改卡清理 pending 与陈旧 pending 丢弃、dispatch 404 并发人工改卡保护、阻塞 pending 不重复审计、runtime 冲突卫生；真实环境全量 23 套 273 项通过且 fs 钩子测试零真实会话数据访问。依据：`opencode第三轮复审-20261231.md`。
