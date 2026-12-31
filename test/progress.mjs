@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createStore } from '../lib/store.js'
 import { sessionFingerprint, latestItemActivity, summarizeSessions, parseJsonObjects, summarySemanticFingerprint, sessionUserSignal } from '../lib/insight.js'
-import { mergeProgressItems, applyProgressToTasks, mapItemStatusToTaskStatus, runProgressSync, shouldDeferProgressSummary, PROGRESS_RUNNING_DEBOUNCE_MS, isDshSessionRunning, inheritSessionLinksOnRollover } from '../lib/progress.js'
+import { mergeProgressItems, applyProgressToTasks, mapItemStatusToTaskStatus, runProgressSync, shouldDeferProgressSummary, PROGRESS_RUNNING_DEBOUNCE_MS, isDshSessionRunning, inheritSessionLinksOnRollover, applyLiveEvidenceToTasks, runLiveEvidenceSync, liveTurnStateOfSession } from '../lib/progress.js'
 
 let passed = 0
 async function ok(name, fn) {
@@ -591,6 +591,71 @@ await ok('multi-task shared session: live evidence is broadcast to all active li
   const done = applyProgressToTasks([{ id: 't-doneev', insightId: 'wi:shared-active', title: '待验收', status: 'doing', source: 'agent', sessionId: sid, nextStep: '推进中', observedUserSig: 'sig-new', statusChangedAt: T - 1000, updatedAt: T - 1000 }], [item], { touchedIds: ['wi:shared-active'], now: T + 3000, taskBindings: { 'wi:shared-active': 't-doneev' }, evidence: doneEvidence, ambiguousSessions: new Set() })
   assert.equal(done.tasks[0].status, 'review'); assert.equal(done.tasks[0].observedResult, '本阶段完成结果')
   assert.equal(done.tasks[0].nextStep, '请老板验收')
+})
+
+await ok('live evidence: new owner message reopens review/waiting immediately without LLM; pinned conflict; assistant activity recorded without auto-done', () => {
+  const T = new Date(2026, 11, 31, 16, 0, 0).getTime()
+  const s = sess('session-live', T, {
+    agent: 'dsh', key: 'dsh:session-live', userCount: 3, userTexts: ['开始', '旧要求', '继续做新阶段'],
+    lastUserAt: T - 3000, lastUserText: '继续做新阶段', lastAssistantAt: T - 1000, lastAssistantText: '收到，正在处理',
+    assistantCount: 4, outcome: '', turnEndKind: '',
+  })
+  const sig = sessionUserSignal(s)
+  assert.equal(liveTurnStateOfSession(s), 'running')
+  assert.equal(liveTurnStateOfSession({ ...s, outcome: 'done' }), 'ended')
+  assert.equal(liveTurnStateOfSession({ agent: 'opencode', stateHint: 'done', outcome: '' }), 'ended')
+  const tasks = [
+    { id: 't-live-review', title: '待验收任务', status: 'review', source: 'agent', sessionId: 'session-live', nextStep: '等老板验收', observedUserSig: 'old-sig', statusChangedAt: T - 60000, updatedAt: T - 60000 },
+    { id: 't-live-pin', title: '锁定任务', status: 'review', source: 'agent', sessionId: 'session-live', nextStep: '锁定下一步', pinnedFields: ['status'], observedUserSig: 'old-sig', statusChangedAt: T - 60000, updatedAt: T - 60000 },
+  ]
+  // 两任务共享同一会话 → 歧义：只广播实况、不改状态
+  const amb = applyLiveEvidenceToTasks(tasks, [s], T + 1000)
+  const a1 = amb.tasks.find((t) => t.id === 't-live-review'); const p1 = amb.tasks.find((t) => t.id === 't-live-pin')
+  assert.equal(a1.status, 'review'); assert.equal(p1.status, 'review')
+  assert.equal(a1.latestUserText, '继续做新阶段'); assert.ok(a1.latestUserAt >= T - 3000)
+  assert.equal(a1.liveTurnState, 'running'); assert.equal(a1.latestAssistantText, '收到，正在处理')
+  assert.equal(a1.syncConflict?.ambiguous, true); assert.equal(p1.syncConflict?.ambiguous, true)
+  assert.ok(a1.sessionKeys.includes('dsh:session-live'))
+  // 单任务无歧义：老板新消息立即 review→doing（不等摘要）；中间态 liveUserSig 记录、observedUserSig 留给摘要层
+  const one = applyLiveEvidenceToTasks([tasks[0]], [s], T + 1000).tasks[0]
+  assert.equal(one.status, 'doing'); assert.equal(one.statusChangedAt, T + 1000); assert.equal(one.updatedAt, T + 1000)
+  assert.equal(one.nextStep, '等老板验收', 'live layer does not overwrite nextStep; summary will refine it')
+  assert.equal(one.liveUserSig, sig); assert.equal(one.observedUserSig, 'old-sig')
+  assert.equal(one.liveAt, T); assert.equal(one.latestUserText, '继续做新阶段')
+  // 无新老板消息（sig 已同步）→ 不再重复恢复；助手继续输出仅更新实况，不自动转 review/done
+  const same = applyLiveEvidenceToTasks([{ ...one, status: 'review', statusChangedAt: T + 5000, updatedAt: T + 5000, liveUserSig: sig }], [s], T + 2000).tasks[0]
+  assert.equal(same.status, 'review', 'same user signal does not repeatedly reopen')
+  assert.equal(same.latestAssistantText, '收到，正在处理')
+  assert.equal(same.liveTurnState, 'running')
+  // pinned status blocks auto reopen and surfaces conflict
+  const pinned = applyLiveEvidenceToTasks([tasks[1]], [s], T + 1000).tasks[0]
+  assert.equal(pinned.status, 'review'); assert.ok(pinned.syncConflict.fields.includes('status'))
+  assert.equal(pinned.latestUserText, '继续做新阶段')
+})
+
+await ok('live evidence sync: no LLM needed, saves live tasks/state and audit; assistant-only turn does not close a doing task', async () => {
+  const { dir, store } = tmpStore()
+  try {
+    const T = new Date(2026, 11, 31, 16, 30, 0).getTime()
+    const s = sess('session-live-sync', T, {
+      agent: 'dsh', key: 'dsh:session-live-sync', title: '实时同步', userCount: 2, userTexts: ['要求'],
+      lastUserAt: T - 20000, lastUserText: '按新要求继续', lastAssistantAt: T - 1000, lastAssistantText: '已完成第一步',
+      assistantCount: 2, outcome: 'done', turnEndKind: 'stop',
+    })
+    store.saveTasks([{ id: 't-live-sync', title: '实时同步任务', status: 'doing', source: 'agent', agent: 'dsh', nextStep: '继续步骤', sessionId: 'session-live-sync', updatedAt: T - 60000, statusChangedAt: T - 60000 }])
+    store.saveState({ ...store.loadState(), liveEvidence: null })
+    const audits = []
+    const r = await runLiveEvidenceSync({ store, settings: store.loadSettings(), now: T, collect: async () => ({ sessions: [s] }), audit: (e) => audits.push(e) })
+    assert.equal(r.ok, true); assert.equal(r.changed, 1); assert.equal(r.scanned, 1)
+    const t = store.loadTasks().find((x) => x.id === 't-live-sync')
+    assert.equal(t.status, 'doing', 'assistant activity alone never auto-closes a task')
+    assert.equal(t.latestUserText, '按新要求继续'); assert.equal(t.latestAssistantText, '已完成第一步')
+    assert.equal(t.liveTurnState, 'ended'); assert.equal(t.liveAt, T)
+    assert.ok(t.sessionKeys.includes('dsh:session-live-sync'))
+    assert.ok(audits.some((a) => a.type === 'task_live_observed' && a.taskId === 't-live-sync' && a.assistantUpdated))
+    assert.equal(store.loadState().liveEvidence.lastChanged, 1)
+    assert.equal(typeof r.ownerEvents, 'number')
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 })
 
 console.log(`\n${passed} progress checks passed`)

@@ -10,7 +10,7 @@ import { createLlm } from '../lib/llm.js'
 import { finishNightlyReconcile, requestNightlyReconcile, writeRestoreReconcileMarker, peekRestoreReconcileMarker } from '../lib/nightly-reconcile.js'
 import { requestOwnerSessionRollover } from '../lib/owner-lifecycle-state.js'
 import { dispatchMessageHash } from '../lib/dispatch-session-bind.js'
-import { buildPatrolBrief, taskRealLastActivity, isWaitingDigestWindow } from '../lib/heartbeat.js'
+import { buildPatrolBrief, taskRealLastActivity, isWaitingDigestWindow, classifyTaskAdvance, taskAdvancePolicy } from '../lib/heartbeat.js'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-engine-'))
 // 隔离真实 DSH 计划任务/会话文件，避免测试候选数随外部计划任务临近而漂移
@@ -1911,29 +1911,52 @@ await ok('N17 recovery tolerates malformed/unknown activation without crashing, 
   }
 })
 
-await ok('patrol brief: real latest activity/observed/user evidence shown; waiting task hidden outside digest window and included during digest', () => {
+await ok('patrol brief & advance policy: only auto candidates shown with real evidence; active/manual/observe/ambiguous hidden; waiting digest only in window', () => {
   const T = new Date(2026, 11, 31, 14, 0, 0).getTime()
-  const doing = {
+  const activeDoing = {
     id: 'task-doing', title: '正在推进的任务', status: 'doing', agent: 'dsh', nextStep: '旧看板下一步',
     updatedAt: T - 2 * 3600000, observedAt: T - 10 * 60000, observedResult: '已修复并验证', observedNextStep: '等待老板验收',
     latestUserAt: T - 5 * 60000, latestUserText: '继续测试新功能', progressNote: '已修复并验证', sessionId: 'sess-x', sessionKeys: [],
   }
+  const stalled = {
+    id: 'task-stalled', title: '需要自动推进的停滞任务', status: 'doing', agent: 'dsh', nextStep: '旧看板下一步',
+    updatedAt: T - 3 * 3600000, observedAt: T - 90 * 60000, observedResult: '已修复并验证', observedNextStep: '等待老板验收',
+    latestUserAt: T - 3 * 3600000, latestUserText: '继续测试新功能', latestAssistantAt: T - 2 * 3600000, latestAssistantText: '已完成修复',
+    progressNote: '已修复并验证', sessionId: 'sess-y', sessionKeys: ['dsh:sess-y'],
+  }
   const review = { id: 'task-review', title: '等待老板把关的交付', status: 'review', agent: 'dsh', nextStep: '请老板验收', updatedAt: T - 3 * 3600000 }
-  const ledger = { sessionMeta: { 'dsh:sess-x': { id: 'sess-x', updatedAt: T - 15 * 60000 } } }
-  assert.equal(taskRealLastActivity(doing, ledger), T - 5 * 60000, 'latest activity uses the freshest evidence time, not old updatedAt')
+  const manual = { ...stalled, id: 'task-manual', title: '等用户手动推进的任务', advancePolicy: 'manual' }
+  const observe = { ...stalled, id: 'task-observe', title: '只观察不改卡的任务', advancePolicy: 'observe' }
+  const ambiguous = { ...stalled, id: 'task-ambiguous', title: '共享会话的另一个任务', syncConflict: { ambiguous: true, fields: ['status', 'nextStep'] } }
+  const ledger = { sessionMeta: { 'dsh:sess-x': { id: 'sess-x', updatedAt: T - 15 * 60000 }, 'dsh:sess-y': { id: 'sess-y', updatedAt: T - 2 * 3600000 } } }
+  assert.equal(taskRealLastActivity(activeDoing, ledger), T - 5 * 60000, 'latest activity uses the freshest evidence time, not old updatedAt')
   assert.equal(isWaitingDigestWindow(new Date(2026, 11, 31, 9, 30, 0).getTime()), true)
   assert.equal(isWaitingDigestWindow(T), false)
   assert.equal(isWaitingDigestWindow(new Date(2026, 11, 31, 20, 30, 0).getTime()), true)
-  const b = buildPatrolBrief({ tasks: [doing, review], ledger, now: T })
-  assert.ok(b.includes('task-doing') && b.includes('最近活动 不到1小时'))
-  assert.ok(b.includes('最新实况（不到1小时前）：已修复并验证'))
-  assert.ok(b.includes('老板最新说（不到1小时前）：继续测试新功能'))
+  assert.equal(taskAdvancePolicy(manual), 'manual'); assert.equal(taskAdvancePolicy({}), 'auto')
+  assert.equal(classifyTaskAdvance(activeDoing, ledger, { now: T }), 'owner_active', 'fresh owner message hides task from auto candidates for grace period')
+  assert.equal(classifyTaskAdvance({ ...activeDoing, latestUserAt: T - 3 * 3600000, liveTurnState: 'running', observedAt: T - 2 * 60000 }, ledger, { now: T }), 'agent_active')
+  assert.equal(classifyTaskAdvance(stalled, ledger, { now: T }), 'auto_candidate')
+  assert.equal(classifyTaskAdvance(manual, ledger, { now: T }), 'manual_wait')
+  assert.equal(classifyTaskAdvance(observe, ledger, { now: T }), 'observe')
+  assert.equal(classifyTaskAdvance(ambiguous, ledger, { now: T }), 'needs_review')
+  assert.equal(classifyTaskAdvance(review, ledger, { now: T }), 'waiting_owner')
+  const b = buildPatrolBrief({ tasks: [activeDoing, stalled, manual, observe, ambiguous, review], ledger, now: T })
+  assert.ok(b.includes('【可自动推进候选') && b.includes('task-stalled｜doing') && b.includes('最近活动 1小时'))
+  assert.ok(b.includes('最新实况（1小时前）：已修复并验证'))
+  assert.ok(b.includes('老板最新说（3小时前）：继续测试新功能'))
   assert.ok(b.includes('实况建议下一步：等待老板验收') && b.includes('看板待回流'))
-  const ambiguous = { ...doing, id: 'task-ambiguous', title: '共享会话的另一个任务', syncConflict: { ambiguous: true, fields: ['status', 'nextStep'] } }
-  assert.ok(buildPatrolBrief({ tasks: [ambiguous], ledger, now: T }).includes('看板待核实：同一会话关联多个活跃任务'))
+  assert.ok(b.includes('【用户/助手刚在处理 · 不提醒、不自动推进】') && b.includes('task-doing《正在推进的任务》'))
+  assert.ok(!b.includes('task-doing｜doing'), 'owner-active task is not in auto candidates')
+  assert.ok(b.includes('【等用户手动推进 · 不自动推】共 1 项') && b.includes('task-manual'))
+  assert.ok(!b.includes('task-manual｜doing') && !b.includes('等用户手动推进的任务｜'), 'manual task details not offered as candidate')
+  assert.ok(b.includes('【只观察 · 不提醒】共 1 项') && b.includes('task-observe'))
+  assert.ok(b.includes('【看板待核实 · 同一会话关联多个活跃任务，不自动改卡】共 1 项') && b.includes('task-ambiguous'))
+  assert.ok(!b.includes('task-ambiguous｜doing'), 'ambiguous task not offered as candidate')
   assert.ok(b.includes('【等老板拍板/验收】共 1 项') && !b.includes('等待老板把关的交付'), 'waiting task details hidden outside digest window')
-  const b9 = buildPatrolBrief({ tasks: [doing, review], ledger, now: new Date(2026, 11, 31, 9, 30, 0).getTime() })
+  const b9 = buildPatrolBrief({ tasks: [activeDoing, review, observe], ledger, now: new Date(2026, 11, 31, 9, 30, 0).getTime() })
   assert.ok(b9.includes('等老板拍板/验收 · 早晚汇总') && b9.includes('等待老板把关的交付'))
+  assert.ok(!b9.includes('只观察不改卡的任务'))
 })
 
 globalThis.fetch = origFetch
