@@ -2,7 +2,7 @@
 
 **简体中文** | [English](README.en.md)
 
-> 最新发布：**v0.5.0**（2026-12-31）· [GitHub Release](https://github.com/tanson515/dsh-dazongguan/releases/tag/v0.5.0) · [npm dsh-dazongguan@0.5.0](https://www.npmjs.com/package/dsh-dazongguan/v/0.5.0)
+> 最新发布：**v0.5.1**（2027-01-01）· [GitHub Release](https://github.com/tanson515/dsh-dazongguan/releases/tag/v0.5.1) · [npm dsh-dazongguan@0.5.1](https://www.npmjs.com/package/dsh-dazongguan/v/0.5.1)
 
 > **DSH Butler** turns DSH into a Jarvis-style autonomous agent that manages other agents and their work. [Read the English README →](README.en.md)
 
@@ -83,6 +83,7 @@ DSH 插件管理 → 大总管：
 
 ## 版本记录
 
+- **0.5.1（2027-01-01）**：默认推进策略改为 `manual`（等用户手动；仅显式 `auto` 或已派活跟踪任务自动推进，`observe` 只采集实况）；新增近实时实况同步（60 秒 tick）、按会话指纹的老板新消息恢复与阻塞期间待重放消息、`pinnedFields`/歧义/并发人工改卡保护；E6 看板、E2 复查/探针/工作单与等待验收冷却统一守策略并只对有效 auto，fallback 也受 4 小时冷却；全量测试统一临时目录隔离真实用户数据；同一 opencode 会话七轮独立复审修复全部 P1/P2 后未发现阻塞问题（全量 23 套 277 项通过）。
 - **0.5.0（2026-12-31）**：省 token 智能心跳（确定性硬门控 + 小上下文巡检工人；无事静默、状态未变跳过重复调用、4 小时提醒冷却、硬待办直唤醒）；巡检工人最低推理强度、3,200/4,800 有界输出重试与解析容错；心跳/工具 schema/常驻规则瘦身与 50% 上下文预算；摘要语义去重+增量更新+运行中 10 分钟去抖；经验复盘证据指纹；一次性定时任务完成后不再误报过期。实机自然心跳验证正常通知与静默路径、无兜底；优化后 7 次自然心跳 E2 相关原始 token 约 −48.8%。全量 23 套测试通过。
 - **0.4.0（2026-12-30）**：派活防错派（自动沿用原会话、错误会话/跨 agent 改派拒绝、显式新开会话 id 自动回写）；支持 agent-mesh 0.3.0 原生 DSH 会话列表（过滤 mnemon 内部运行会话、本地索引补足）与 `action=cancel` 取消运行中本地 headless 派活任务；了解你会话级归并 v2（默认 shadow）；今日会话发现、跨系统对账与真实执行健康；DSH 0.4.0-rc.2 实机验证通过。全量测试 23 套。
 - **0.3.0（2026-12-29）**：DSH 0.4 兼容（workspace v3 适配，`engines.dsh >=0.3.0-rc.1 <0.5.0-0`）；白天增量进展同步；任意 agent 连续会话失败聚合告警；每晚维护/洞察任务/任务盘点的失败自动退避重试与自愈；旧事件自动归档与防复活；关注查看超时提醒；报告语言与表格规范、首次使用引导、任务运行时探针、会话续接、每晚维护、备份还原等能力完善。全量测试 19 套。
@@ -94,6 +95,7 @@ DSH 插件管理 → 大总管：
 
 ## 文档变更记录
 
+- 2027-01-01 发布 0.5.1（升版依据：`0.5.0` 已于 2026-12-31 发布到 npm/GitHub/商城，后续默认 manual 策略、实况回流与七轮复审修复需要新版本承载）：更新 package.json/package-lock 到 0.5.1，更新最新发布链接与版本亮点，CHANGELOG 将未发版条目归档为 `0.5.1（2027-01-01）`。
 - 2026-12-31 opencode 第六轮复审修复同步（未发版）：修复任务工具显式改状态/下一步/策略时消费 pending 的存储层删除（`persistTaskUpdate` + `pendingOwnerClearPatch`），真实 store 回归通过；无用户时间戳 + map 旧指纹差异保守不重开；pending 文案取真实 owner 会话；DETAIL 旧历史记录加策略门控注记；真实环境全量 23 套 277 项通过。依据：`opencode第六轮复审-20261231.md`。
 - 2026-12-31 opencode 第五轮复审修复同步（未发版）：真实 `pinnedFields:[]` 解锁保留 pending；opencode/Hermes 读取器补真实消息时间戳并加无时间戳时间上界；manual/observe 摘要与歧义广播消费 pending 指纹；tool-help 限定仅有效 auto 自动恢复；真实环境全量 23 套 277 项通过。依据：`opencode第五轮复审-20261231.md`。
 - 2026-12-31 opencode 第四轮复审修复同步（未发版）：修正人工改卡消费 pending + 时间戳保护、摘要多会话按指纹表判定、pending 捕获时间/实际会话键、opencode/Hermes 无时间戳锚点、策略 RPC/insight setStatus 清理 pending，并明确 `manual`/`observe` 只更新实况不改状态/下一步；真实环境全量 23 套 275 项通过。依据：`opencode第四轮复审-20261231.md`。
