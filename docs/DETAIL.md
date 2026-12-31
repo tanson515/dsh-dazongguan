@@ -261,6 +261,7 @@
 
 ## 变更记录
 
+- **2026-12-31 二次自检（未发版）**：`dossierPending` 过滤 `observe` 任务，不再为只观察任务发送 `[大总管 · 任务调研]` 系统消息；清理 CHANGELOG 旧的默认 auto 描述，统一为默认 manual。engine 增加只观察任务不触发档案调研的断言；全量 23 套通过。
 - **2026-12-31 自检：默认 manual 策略贯穿自动链路（未发版）**：`sweepTaskRuntime` 恢复/验收探针只对有效 auto（非歧义）任务执行；到期运行时工作单只唤醒 auto 任务的 E2；盘点疑点硬门控只统计 auto 任务；`filterObservedNewResults` 让只观察任务的新结果不进全局 `[新结果]` 投递并写审计；与默认 manual/显式 auto/dispatch auto/observe 规则一致。task-runtime 测试 10 项、engine 58 项，全量 23 套通过。
 - **2026-12-31 默认改为等用户手动推进（未发版）**：`taskAdvancePolicy` 新默认：显式 `advancePolicy` 优先；否则 `source=dispatch` 为 auto，其余按全局 `settings.tasks.defaultAdvancePolicy`（默认 manual）；`observe` 保持只观察。任务工具/列表、prefs 工具、设置页“任务默认推进方式”和任务行下拉（RPC `tasks.policy`）均可配置；旧未设置策略任务默认不再自动推进，需要时显式设 auto。
 - **2026-12-31 近实时实况同步与推进策略（未发版）**：新增 engine tick 每 60 秒无 LLM 的 `runLiveEvidenceSync`（回看 10 分钟、只更新显式关联任务），记录 `liveAt/liveTurnState/liveUserSig/latestUserAt/latestUserText/latestAssistantAt/latestAssistantText`；归属明确时老板新消息立即让 `waiting/review/paused→doing`，多活跃任务共享会话只广播实况标歧义；摘要回流对齐 `liveUserSig`。任务工具与列表新增 `advancePolicy`（auto/manual/observe），`classifyTaskAdvance` 按 owner_active(30m)/agent_active(15m)/auto_candidate/waiting_owner/manual_wait/observe/needs_review 分类；简报只把 auto_candidate 当自动推进候选，manual/observe/ambiguous 不进候选/汇总，停滞与暂停硬门控也遵守策略。测试 progress 24、engine 58，全量 23 套通过。

@@ -186,14 +186,16 @@ await ok('dossierPending skips paused/done tasks and stops asking once fields ex
   store.upsertTask({ id: 'task-paused-t', title: '暂停测试任务', status: 'paused', source: 'user' })
   store.upsertTask({ id: 'task-done-t', title: '完成测试任务', status: 'done', source: 'user' })
   store.upsertTask({ id: 'task-active-t', title: '在跑测试任务', status: 'doing', source: 'user' })
+  store.upsertTask({ id: 'task-observe-t', title: '只观察测试任务', status: 'doing', source: 'user', advancePolicy: 'observe' })
   let ids = engine.dossierPending({ items: [] }).map((x) => x.task.id)
   assert.ok(ids.includes('task-active-t'))
   assert.ok(!ids.includes('task-paused-t'))
   assert.ok(!ids.includes('task-done-t'))
+  assert.ok(!ids.includes('task-observe-t'), 'observe task does not trigger dossier research system prompt')
   store.upsertTask({ id: 'task-active-t', startedAt: '2026-12-24', nextAt: '2026-12-25', nextNode: '检查' })
   ids = engine.dossierPending({ items: [] }).map((x) => x.task.id)
   assert.ok(!ids.includes('task-active-t'))
-  for (const id of ['task-paused-t', 'task-done-t', 'task-active-t']) store.removeTask(id)
+  for (const id of ['task-paused-t', 'task-done-t', 'task-active-t', 'task-observe-t']) store.removeTask(id)
 })
 
 await ok('manual run is blocked while another run is in progress (tick/runManual mutex)', async () => {
