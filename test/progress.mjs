@@ -991,4 +991,45 @@ await ok('opencode round4 P2-1/P2-2: no-map multi-session opencode anchor detect
   assert.equal(mr.liveUserSigs[s.key], sig)
 })
 
+await ok('opencode round5 P1-1/P1-2/P2-1: pin unlock keeps pending; opencode no-timestamp slap guard blocks old message; manual summary consume keeps pending fingerprint', () => {
+  const T = new Date(2026, 11, 31, 21, 0, 0).getTime()
+  // P1-1：模拟人工 tool update pinnedFields:[]（保留 pending 并刷新捕获时间=upsert updatedAt），之后无会话证据仍能重放。
+  const sU = sess('unlock-r5', T, { agent: 'dsh', key: 'dsh:unlock-r5', userCount: 2, userTexts: ['旧', '继续'], lastUserAt: T, lastUserText: '继续', lastAssistantAt: T, lastAssistantText: '收到', outcome: '' })
+  const sigU = sessionUserSignal(sU)
+  const blocked = { id: 't-r5-unlock', advancePolicy: 'auto', title: '解锁重放', status: 'review', pinnedFields: ['status'], nextStep: '等验收', sessionId: sU.id, sessionIds: [sU.id], sessionKeys: [sU.key], observedUserSig: 'old', liveUserSig: 'old', liveUserSigs: { [sU.key]: 'old' }, pendingOwnerSig: sigU, pendingOwnerAt: T, pendingOwnerSessionKey: sU.key, pendingOwnerText: '继续', pendingOwnerNextStep: '继续下一步', updatedAt: T - 5000, statusChangedAt: T - 5000 }
+  const unlockedByTool = { ...blocked, pinnedFields: [], updatedAt: T + 5000, pendingOwnerAt: T + 5000 }
+  const rr = applyLiveEvidenceToTasks([unlockedByTool], [], T + 11 * 60000, AUTO_SETTINGS).tasks[0]
+  assert.equal(rr.status, 'doing', 'pinnedFields:[] unlock must keep pending and replay later without sessions')
+  assert.equal(rr.nextStep, '继续下一步')
+
+  // P1-2：opencode 会话有真实 lastUserAt（早于人工暂停）但 updatedAt 因助手活动较新，人工暂停后旧消息不能重开。
+  const ocOld = sess('oc-r5-old', T + 5000, { agent: 'opencode', key: 'opencode:oc-r5-old', userCount: 2, userTexts: ['旧', '旧新消息'], lastUserAt: T, lastUserText: '旧新消息', outcome: 'done' })
+  const ocTask = { id: 't-r5-ocpause', advancePolicy: 'auto', title: 'opencode人工暂停', status: 'paused', nextStep: 'manual pause', sessionId: ocOld.id, sessionIds: [ocOld.id], sessionKeys: [ocOld.key], observedUserSig: 'old', liveUserSig: 'old', liveUserSigs: { [ocOld.key]: 'old' }, updatedAt: T + 5000, statusChangedAt: T + 5000 }
+  const ocLive = applyLiveEvidenceToTasks([ocTask], [ocOld], T + 6000, AUTO_SETTINGS)
+  assert.equal(ocLive.tasks[0].status, 'paused', 'opencode old message before manual pause must not reopen even with newer assistant updatedAt')
+  assert.equal(ocLive.tasks[0].nextStep, 'manual pause')
+  assert.equal(ocLive.autoLog.filter((x) => x.ownerNew).length, 0)
+  // 无 lastUserAt 兜底：会话 updatedAt <= 看板最近变更时间，也不视为新消息。
+  const ocNoTs = { ...ocOld, lastUserAt: 0, updatedAt: T + 5000 }
+  const ocTask2 = { ...ocTask, updatedAt: T + 6000, statusChangedAt: T + 6000 }
+  const ocLive2 = applyLiveEvidenceToTasks([ocTask2], [ocNoTs], T + 7000, AUTO_SETTINGS)
+  assert.equal(ocLive2.tasks[0].status, 'paused', 'no-timestamp session whose updatedAt <= board touch must not reopen')
+
+  // P2-1：manual 任务带 pending(m1)，摘要只收到 m2 证据 → 清 pending 且把 m1 pending 指纹记入 map；切回 auto 后旧 m1 消息不再重开。
+  const s1 = sess('r5-m1', T + 1000, { agent: 'dsh', key: 'dsh:r5-m1', userCount: 2, userTexts: ['m1旧', 'm1新要求'], lastUserAt: T + 500, lastUserText: 'm1新要求', lastAssistantAt: T + 1000, lastAssistantText: 'm1a', outcome: '' })
+  const s2 = sess('r5-m2', T + 2000, { agent: 'dsh', key: 'dsh:r5-m2', userCount: 1, userTexts: ['m2旧'], lastUserAt: T - 90000, lastUserText: 'm2旧', lastAssistantAt: T + 2000, lastAssistantText: '助手m2活动', outcome: 'done' })
+  const sig1 = sessionUserSignal(s1); const sig2 = sessionUserSignal(s2)
+  const tMan = { id: 't-r5-manual-pending', advancePolicy: 'manual', insightId: 'wi:r5m', title: '手动多会话', status: 'review', nextStep: '人工验收', sessionId: s1.id, sessionIds: [s1.id, s2.id], sessionKeys: [s1.key, s2.key], pendingOwnerSig: sig1, pendingOwnerSessionKey: s1.key, pendingOwnerAt: T - 100, pendingOwnerNextStep: '旧建议', observedUserSig: 'm1-old', liveUserSig: 'm1-old', liveUserSigs: { [s1.key]: 'm1-old', [s2.key]: 'm2-old' }, updatedAt: T - 5000, statusChangedAt: T - 5000 }
+  const itemOnlyM2 = { id: 'wi:r5m', title: '手动多会话', status: 'continue', samples: ['m2进展'], nextSteps: ['继续'], recentAt: T + 2000, agents: ['dsh'], roles: [], sessionKeys: [s1.key, s2.key], sessionIds: [s1.id, s2.id] }
+  const evOnlyM2 = { [s2.key]: { updatedAt: T + 2000, lastUserAt: T - 90000, lastUserText: 'm2旧', lastAssistantAt: T + 2000, lastAssistantText: '助手m2活动', userSig: sig2, state: 'continue', doing: 'm2进展', nextStep: '继续' } }
+  const sumMan = applyProgressToTasks([tMan], [itemOnlyM2], { touchedIds: ['wi:r5m'], now: T + 3000, taskBindings: { 'wi:r5m': 't-r5-manual-pending' }, evidence: evOnlyM2, settings: { tasks: { defaultAdvancePolicy: 'manual' } } }).tasks[0]
+  assert.equal(sumMan.status, 'review'); assert.equal(sumMan.pendingOwnerSig, undefined)
+  assert.equal(sumMan.liveUserSigs[s1.key], sig1, 'manual summary discard must consume pending fingerprint into map')
+  assert.equal(sumMan.liveUserSigs[s2.key], sig2)
+  // 人工切回 auto（此处任务已无 pending），带两会话证据 live 不再重开旧 m1 消息。
+  const switched = applyLiveEvidenceToTasks([{ ...sumMan, advancePolicy: 'auto' }], [s1, s2], T + 4000, AUTO_SETTINGS)
+  assert.equal(switched.tasks[0].status, 'review', 'old pending message must not reopen after switching back to auto')
+  assert.equal(switched.autoLog.filter((x) => x.ownerNew).length, 0)
+})
+
 console.log(`\n${passed} progress checks passed`)

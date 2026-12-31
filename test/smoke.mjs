@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createStore, sanitizeSettings, sanitizeTrigger, defaultSettings, defaultTriggers, localDateString } from '../lib/store.js'
 import { hashId } from '../lib/sources.js'
-import { clientLedgerView, applyTaskPolicy } from '../index.js'
+import { clientLedgerView, applyTaskPolicy, manualTaskEditConsumesPending } from '../index.js'
 import { PLAIN_GUIDE, PLAIN_FIELD_GUIDE, PLAIN_ALL_GUIDE, dispatchBoardCopy, LEARNING_INTRO_TEXT, learningWaitReply, buildLearningReport } from '../lib/plain.js'
 import { buildResumeReviewBlock, buildTaskUpdate, buildDispatchLink } from '../lib/resume.js'
 import { TOOL_HELP, TOOL_HELP_NAMES, resolveToolHelpTopic, toolHelpTopicNames } from '../lib/tool-help.js'
@@ -102,6 +102,11 @@ ok('opencode review regression: tasks.policy helper updates only policy without 
     const idxSrc = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8')
     assert.ok(idxSrc.includes('defaultAdvancePolicy 设置新任务默认推进策略'), 'prefs tool description documents defaultAdvancePolicy')
     assert.ok(idxSrc.includes('consumePendingOwner(tk)'), 'insight setStatus consumes pending owner message')
+    assert.equal(manualTaskEditConsumesPending({ pinnedFields: [] }), false, 'pinnedFields unlock preserves pending for replay')
+    assert.equal(manualTaskEditConsumesPending({ pinnedFields: ['status'] }), false)
+    assert.equal(manualTaskEditConsumesPending({ status: 'paused' }), true)
+    assert.equal(manualTaskEditConsumesPending({ nextStep: 'manual' }), true)
+    assert.equal(manualTaskEditConsumesPending({ advancePolicy: 'manual' }), true)
   } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 })
 
@@ -147,6 +152,7 @@ ok('lossless token tool help: full original usage stays available on demand; sch
   assert.ok(toolHelpTopicNames().includes('dispatch') && toolHelpTopicNames().includes('reconcile'))
   assert.ok(TOOL_HELP.dazongguan_dispatch.includes('taskTitle') && TOOL_HELP.dazongguan_dispatch.includes('原负责 agent 的原会话'), 'full dispatch rules remain available via help')
   assert.ok(TOOL_HELP.dazongguan_task.includes('resumeProbe') && TOOL_HELP.dazongguan_reconcile.includes('finish'), 'probe/reconcile details remain available via help')
+  assert.ok(TOOL_HELP.dazongguan_task.includes('仅有效 auto 任务') && TOOL_HELP.dazongguan_task.includes('manual/observe 不会'), 'task help limits auto resume to effective-auto tasks')
   const idxSrc = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8')
   assert.ok(idxSrc.includes("name: 'dazongguan_help'"), 'on-demand help tool is registered')
   assert.ok(!idxSrc.includes('把任务派给其他 agent（agent-mesh 任务总线），或让它继续之前的对话'), 'old verbose dispatch description no longer bloats every-step schema')

@@ -50,6 +50,11 @@ export function applyTaskPolicy(store, id, advancePolicy, via = 'panel') {
   return { ok: true, id, effective: taskAdvancePolicy(updated || { ...task, advancePolicy: ap }, store.loadSettings()) }
 }
 
+// 仅显式改状态/正式下一步/策略才作废待重放的老板消息；只改 pinnedFields（包括 pinnedFields:[] 解锁）必须保留 pending 供下次 live 重放。
+export function manualTaskEditConsumesPending(args = {}) {
+  return ['status', 'nextStep', 'advancePolicy'].some((k) => args?.[k] !== undefined)
+}
+
 export function apply(ctx, config = {}) {
   const dataDir = config?.dataDir || defaultDataDir()
   const store = createStore(dataDir)
@@ -453,11 +458,17 @@ export function apply(ctx, config = {}) {
           if (args.resumeNextStep !== undefined) patch.resumeNextStep = String(args.resumeNextStep).slice(0, 300)
           const rr = buildTaskUpdate(cur, args, Date.now())
           Object.assign(patch, rr.patch)
-          // 人工显式改状态/下一步/锁定/策略时，作废阻塞期间保留的待重放老板消息并消费其指纹，避免下一 tick 覆盖人工决定。
-          if (['status', 'nextStep', 'pinnedFields', 'advancePolicy'].some((k) => args[k] !== undefined)) consumePendingOwner(cur)
+          // 人工显式改状态/下一步/策略时，作废阻塞期间保留的待重放老板消息并消费其指纹，避免下一 tick 覆盖人工决定。
+          // 仅改 pinnedFields（尤其 pinnedFields:[] 解锁）必须保留 pending，让下一次实时 tick 正常重放被挡下的老板消息。
+          const manualBoardEdit = manualTaskEditConsumesPending(args)
+          if (manualBoardEdit) consumePendingOwner(cur)
           const nextStatus = patch.status !== undefined ? patch.status : (rr.patch && rr.patch.status !== undefined ? rr.patch.status : cur.status)
           if (nextStatus !== cur.status) patch.statusChangedAt = Date.now()
           const updated = store.upsertTask({ ...cur, ...patch })
+          if (!manualBoardEdit && updated && updated.pendingOwnerSig) {
+            // 人工 upsert 会刷新 updatedAt；同步刷新 pending 捕获时间，避免仅改备注/解锁 pin 被误判为 pending 过期。
+            try { store.patchTask(cur.id, { pendingOwnerAt: Number(updated.updatedAt) || Date.now() }, { touch: false }) } catch { /* ignore */ }
+          }
           if (rr.audit) store.appendAudit(rr.audit)
           if (cur.reviewNeeded) store.appendAudit({ type: 'task_review_cleared', taskId: cur.id, via: 'task_update' })
           if (probeChanged) store.appendAudit({ type: 'task_probe_set', taskId: cur.id, hasResumeProbe: !!updated.resumeProbe, hasDoneProbe: !!updated.doneProbe })

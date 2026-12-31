@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createStore } from '../lib/store.js'
-import { readDshSessions, readHermesSessions, readArchivedSessionKeys, groupSessions, groupKeyOf, summarizeSessions, mergeWorkItems, updateHabits, applyHabitUpdates, parseJsonObjects, sessionFingerprint, habitsBrief, rangeDays, syncTasksFromLedger, isTaskLikeHabit, isOwnerSession, rosterStats, buildRoster, buildHabitsInjection, buildAgentDirectory, insightJobRestartNeeded, freshInsightJobFor, insightSummaryLists, habitPrompt, rosterPrompt } from '../lib/insight.js'
+import { readDshSessions, readHermesSessions, readOpencodeSessions, readArchivedSessionKeys, groupSessions, groupKeyOf, summarizeSessions, mergeWorkItems, updateHabits, applyHabitUpdates, parseJsonObjects, sessionFingerprint, habitsBrief, rangeDays, syncTasksFromLedger, isTaskLikeHabit, isOwnerSession, rosterStats, buildRoster, buildHabitsInjection, buildAgentDirectory, insightJobRestartNeeded, freshInsightJobFor, insightSummaryLists, habitPrompt, rosterPrompt } from '../lib/insight.js'
 
 let passed = 0
 async function ok(name, fn) { try { await fn(); passed += 1; console.log('ok -', name) } catch (e) { console.error('FAIL -', name, '\n ', e.message); process.exitCode = 1 } }
@@ -63,9 +63,14 @@ await ok('archived sessions are excluded before reading and removed from old cac
     add.run('h-auto', 'auto', null, 'D:\\x', now, null, null, now, 'default', 0, 1)
     const addMsg = db.prepare("insert into messages values (?,?,'user',?)")
     for (const id of ['h-active', 'h-arch', 'h-auto']) addMsg.run(id, '在吗', now)
+    const addAssistant = db.prepare("insert into messages values (?,?,'assistant',?)")
+    addAssistant.run('h-active', '完成', now + 5)
     db.close()
     const hs = await readHermesSessions({ dbPath: hdb, days: 3650 })
     assert.deepEqual(hs.map((s) => s.id), ['h-active'])
+    assert.equal(hs[0].lastUserAt, now * 1000, 'Hermes lastUserAt derives from messages.timestamp')
+    assert.equal(hs[0].lastAssistantAt, (now + 5) * 1000, 'Hermes lastAssistantAt derives from messages.timestamp')
+    assert.equal(hs[0].lastAssistant, '完成')
     // DZG_HERMES_DB 覆盖：未显式传 dbPath 时也读指定临时库，避免 collectInsightSessions/测试误读真实用户数据库。
     const prevHenv = process.env.DZG_HERMES_DB
     try {
@@ -78,6 +83,33 @@ await ok('archived sessions are excluded before reading and removed from old cac
     const keys = await readArchivedSessionKeys({ dshWorkspaceFile: wf, hermesDb: hdb, opencodeDb: path.join(ar, 'missing.db') })
     assert.ok(keys.has('dsh:session-archived-1') && keys.has('hermes:h-arch') && keys.has('hermes:h-auto') && !keys.has('dsh:session-active-1'))
   } finally { fs.rmSync(ar, { recursive: true, force: true }) }
+})
+
+await ok('readOpencodeSessions derives lastUserAt/lastAssistantAt from message timestamps and honours DZG_OPENCODE_DB', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-oc-reader-'))
+  const prev = process.env.DZG_OPENCODE_DB
+  try {
+    const dbPath = path.join(dir, 'opencode.db')
+    const { DatabaseSync } = await import('node:sqlite')
+    const db = new DatabaseSync(dbPath)
+    db.exec('create table session_v2 (id text, title text, directory text, time_created integer, time_updated integer, idle_outcome text, parent_id text, agent text, time_archived integer); create table session_message (session_id text, type text, data text, time_created integer); create table session_part (session_id text, type text, data text, time_created integer);')
+    const base = Date.now() - 20000
+    db.prepare('insert into session_v2 values (?,?,?,?,?,?,?,?,?)').run('oc-r', '会话', 'D:/x', base, base + 5000, 'succeeded', null, 'build', null)
+    db.prepare('insert into session_message values (?,?,?,?)').run('oc-r', 'user', JSON.stringify({ text: '你好' }), base + 2000)
+    db.prepare('insert into session_part values (?,?,?,?)').run('oc-r', 'text', JSON.stringify({ text: '回复' }), base + 2500)
+    db.close()
+    const got = await readOpencodeSessions({ dbPath, days: 7 })
+    assert.equal(got.length, 1)
+    assert.equal(got[0].lastUserAt, base + 2000, 'opencode lastUserAt from session_message.time_created')
+    assert.equal(got[0].lastAssistantAt, base + 2500, 'opencode lastAssistantAt from session_part.time_created')
+    assert.equal(got[0].lastUserText, '你好'); assert.equal(got[0].lastAssistant, '回复')
+    process.env.DZG_OPENCODE_DB = dbPath
+    const viaEnv = await readOpencodeSessions({ days: 7 })
+    assert.equal(viaEnv.length, 1, 'DZG_OPENCODE_DB override is honoured')
+  } finally {
+    if (prev === undefined) delete process.env.DZG_OPENCODE_DB; else process.env.DZG_OPENCODE_DB = prev
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 await ok('groupSessions collapses sessions by agent + cwd (one job, many sessions)', async () => {

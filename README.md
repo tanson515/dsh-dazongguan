@@ -94,6 +94,7 @@ DSH 插件管理 → 大总管：
 
 ## 文档变更记录
 
+- 2026-12-31 opencode 第五轮复审修复同步（未发版）：真实 `pinnedFields:[]` 解锁保留 pending；opencode/Hermes 读取器补真实消息时间戳并加无时间戳时间上界；manual/observe 摘要与歧义广播消费 pending 指纹；tool-help 限定仅有效 auto 自动恢复；真实环境全量 23 套 277 项通过。依据：`opencode第五轮复审-20261231.md`。
 - 2026-12-31 opencode 第四轮复审修复同步（未发版）：修正人工改卡消费 pending + 时间戳保护、摘要多会话按指纹表判定、pending 捕获时间/实际会话键、opencode/Hermes 无时间戳锚点、策略 RPC/insight setStatus 清理 pending，并明确 `manual`/`observe` 只更新实况不改状态/下一步；真实环境全量 23 套 275 项通过。依据：`opencode第四轮复审-20261231.md`。
 - 2026-12-31 opencode 第三轮复审修复同步（未发版）：说明摘要/实时指纹表同步、无 map 多会话防误判、人工改卡清理 pending 与陈旧 pending 丢弃、dispatch 404 并发人工改卡保护、阻塞 pending 不重复审计、runtime 冲突卫生；真实环境全量 23 套 273 项通过且 fs 钩子测试零真实会话数据访问。依据：`opencode第三轮复审-20261231.md`。
 - 2026-12-31 opencode 第二轮复审修复同步（未发版）：说明阻塞解除后自动重放待处理老板消息、派活跟踪遵守歧义/nextStep 锁定且事实写入不刷 updatedAt、运行时保留 pinned nextStep、多会话按会话记录用户指纹、全部测试统一临时目录隔离并支持 `DZG_OPENCODE_DB/DZG_HERMES_DB`、到期工时单排除归档/完成/锁定任务；同步 client.js 与 DETAIL。依据：`opencode第二轮复审-20261231.md` 与老板复审要求。
