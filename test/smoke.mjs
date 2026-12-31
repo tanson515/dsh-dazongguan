@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { sanitizeSettings, sanitizeTrigger, defaultSettings, defaultTriggers, localDateString } from '../lib/store.js'
+import { createStore, sanitizeSettings, sanitizeTrigger, defaultSettings, defaultTriggers, localDateString } from '../lib/store.js'
 import { hashId } from '../lib/sources.js'
-import { clientLedgerView } from '../index.js'
+import { clientLedgerView, applyTaskPolicy } from '../index.js'
 import { PLAIN_GUIDE, PLAIN_FIELD_GUIDE, PLAIN_ALL_GUIDE, dispatchBoardCopy, LEARNING_INTRO_TEXT, learningWaitReply, buildLearningReport } from '../lib/plain.js'
 import { buildResumeReviewBlock, buildTaskUpdate, buildDispatchLink } from '../lib/resume.js'
 import { TOOL_HELP, TOOL_HELP_NAMES, resolveToolHelpTopic, toolHelpTopicNames } from '../lib/tool-help.js'
@@ -78,6 +78,26 @@ ok('trigger sanitize', () => {
   assert.equal(t.action, 'A1')
   assert.equal(t.enabled, true)
   assert.ok(t.id)
+})
+
+ok('opencode review regression: tasks.policy helper updates only policy without touching updatedAt; prefs help mentions defaultAdvancePolicy', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-smoke-policy-'))
+  try {
+    const store = createStore(dir)
+    store.upsertTask({ id: 'task-policy-t', title: '策略修改不改时间', status: 'doing', updatedAt: 12345 })
+    store.saveSettings({ tasks: { defaultAdvancePolicy: 'manual' } })
+    const r = applyTaskPolicy(store, 'task-policy-t', 'auto')
+    assert.equal(r.ok, true); assert.equal(r.effective, 'auto')
+    let t = store.loadTasks().find((x) => x.id === 'task-policy-t')
+    assert.equal(t.advancePolicy, 'auto'); assert.equal(t.updatedAt, 12345, 'policy change must not refresh updatedAt')
+    const r2 = applyTaskPolicy(store, 'task-policy-t', '')
+    t = store.loadTasks().find((x) => x.id === 'task-policy-t')
+    assert.equal(r2.effective, 'manual'); assert.equal(t.updatedAt, 12345)
+    assert.ok(store.loadAudit(20).filter((a) => a.type === 'task_policy_changed' && a.taskId === 'task-policy-t').length >= 2)
+    assert.ok(TOOL_HELP.dazongguan_prefs.includes('defaultAdvancePolicy') && TOOL_HELP.dazongguan_prefs.includes('manual'), 'full prefs help documents defaultAdvancePolicy')
+    const idxSrc = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8')
+    assert.ok(idxSrc.includes('defaultAdvancePolicy 设置新任务默认推进策略'), 'prefs tool description documents defaultAdvancePolicy')
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 })
 
 ok('hashId deterministic', () => {

@@ -107,7 +107,7 @@ await ok('task sync: 实况回流按证据更新状态/下一步；paused无新�
   assert.equal(by.get('t-p').status, 'paused')
   assert.equal(by.get('t-p').nextStep, '等老板说继续')
   assert.equal(by.get('t-r').status, 'review')
-  assert.equal(by.get('t-r').nextStep, '不应覆盖 review 下一步', 'review task updates nextStep from fresh evidence')
+  assert.equal(by.get('t-r').nextStep, '等你试听', 'review task without a new owner message keeps its formal nextStep')
   assert.equal(by.get('t-r').progressNote, 'R 完成', 'review task still gets progress note')
   assert.equal(by.get('t-h').status, 'review', 'manual/agent task follows fresh done evidence → review, never done')
   assert.equal(by.get('t-h').nextStep, '不应覆盖人工')
@@ -537,7 +537,10 @@ await ok('task evidence sync: owner-new resumes paused; pinned status/nextStep a
   assert.equal(by.get('t-review').status, 'doing'); assert.equal(by.get('t-review').nextStep, '继续验证新功能')
   assert.equal(by.get('t-paused').status, 'doing'); assert.equal(by.get('t-paused').nextStep, '继续验证新功能')
   assert.equal(by.get('t-pinned').status, 'review'); assert.equal(by.get('t-pinned').nextStep, '锁定，不覆盖')
-  assert.deepEqual(by.get('t-pinned').syncConflict.fields, ['status', 'nextStep'])
+  // 状态被锁定挡下时未进入 doing，按新口径不同步正式 nextStep，只记录 status 冲突；用户指纹也保留，解锁后同一条消息仍可恢复。
+  assert.deepEqual(by.get('t-pinned').syncConflict.fields, ['status'])
+  assert.equal(by.get('t-pinned').observedUserSig, 'oldSig')
+  assert.equal(by.get('t-pinned').liveUserSig, undefined)
   assert.equal(by.get('t-pinned').observedResult, '按老板新要求推进', 'observed layer still updates when board fields are pinned')
   // 没有新老板消息的待验收任务保持 review（即使同批另一个 item 有 ownerNew）
   const stale = applyProgressToTasks([{ id: 't-review-only', insightId: 'wi:oldnews', title: '旧消息', status: 'review', nextStep: '等验收', observedUserSig: 'newSig', statusChangedAt: T - 1000, updatedAt: T + 5000 }], [{ id: 'wi:oldnews', title: '旧消息', status: 'continue', samples: ['x'], nextSteps: ['等验收'], sessionKeys: [key], sessionIds: ['session-owner-push'], recentAt: T + 2000 }], { touchedIds: ['wi:oldnews'], now: T + 3000, evidence })
@@ -631,6 +634,103 @@ await ok('live evidence: new owner message reopens review/waiting immediately wi
   const pinned = applyLiveEvidenceToTasks([tasks[1]], [s], T + 1000).tasks[0]
   assert.equal(pinned.status, 'review'); assert.ok(pinned.syncConflict.fields.includes('status'))
   assert.equal(pinned.latestUserText, '继续做新阶段')
+})
+
+await ok('opencode review regression: paused task with existing insightId is not frozen; summary still flows instead of unlinked', () => {
+  const T = new Date(2026, 11, 31, 17, 0, 0).getTime()
+  const s = sess('s-paused-merge', T, { title: '暂停任务会话' })
+  const key = s.key
+  const ledger = {
+    items: [{ id: 'wi:paused-merge', title: '暂停任务', status: 'continue', groups: ['opencode::D:/proj'], samples: ['旧进展'], nextSteps: ['旧下一步'], recentAt: T - 60000, sessionCount: 1, sessionKeys: [key], sessionIds: [s.id], legacy: false, frozen: false }],
+    sessionMeta: { [key]: { key, agent: 'opencode', id: s.id, title: s.title, cwd: s.cwd, updatedAt: T - 60000 } },
+    sessions: { [key]: { fp: 'old-fp', state: 'continue', doing: '旧进展', nextStep: '旧下一步', result: '' } },
+    sessionOwner: { [key]: 'wi:paused-merge' },
+  }
+  const cache = { [key]: { fp: fp(s), state: 'continue', doing: '暂停期间新进展', result: '', nextStep: '新下一步', updatedAt: T } }
+  const tasks = [{ id: 'task-paused-merge', insightId: 'wi:paused-merge', title: '暂停任务', status: 'paused', nextStep: '等老板说继续', sessionId: s.id, sessionKeys: [key] }]
+  const r = mergeProgressItems(ledger, [s], cache, T + 1000, { tasks })
+  assert.equal(r.unlinked.length, 0, 'paused task with insightId must not be treated as frozen/unlinked')
+  const it = r.ledger.items.find((x) => x.id === 'wi:paused-merge')
+  assert.ok(it && it.sessionKeys.includes(key))
+  assert.notEqual(r.ledger.sessions[key]?.fp, 'old-fp')
+})
+
+await ok('opencode review regression: owner signal is preserved while transition is blocked by ambiguity or status pin, then replayed after unblock', () => {
+  const T = new Date(2026, 11, 31, 17, 10, 0).getTime()
+  const key = 'dsh:session-hold-sig'; const sid = 'session-hold-sig'
+  const item = { id: 'wi:hold-sig', title: '指纹保留', status: 'continue', samples: ['新进展'], nextSteps: ['继续新阶段'], recentAt: T + 2000, agents: ['dsh'], roles: [], sessionKeys: [key], sessionIds: [sid] }
+  const evidence = { [key]: { updatedAt: T + 2000, lastUserAt: T + 1500, lastUserText: '继续新要求', lastAssistantAt: T + 1900, lastAssistantText: '开始执行', userSig: 'new-sig', state: 'continue', doing: '按新要求推进', result: '', nextStep: '继续新阶段' } }
+  const pinnedTask = { id: 't-hold-pin', insightId: 'wi:hold-sig', title: '锁定任务', status: 'review', sessionId: sid, nextStep: '等你验收', observedUserSig: 'old-sig', liveUserSig: 'old-sig', pinnedFields: ['status'], updatedAt: T - 5000, statusChangedAt: T - 5000 }
+  const p1 = applyProgressToTasks([pinnedTask], [item], { touchedIds: ['wi:hold-sig'], now: T + 3000, taskBindings: { 'wi:hold-sig': 't-hold-pin' }, evidence }).tasks[0]
+  assert.equal(p1.status, 'review'); assert.equal(p1.syncConflict.fields.includes('status'), true)
+  assert.equal(p1.observedUserSig, 'old-sig', 'blocked by status pin: owner fingerprint must stay unconsumed')
+  assert.equal(p1.liveUserSig, 'old-sig')
+  const p2 = applyProgressToTasks([{ ...p1, pinnedFields: [] }], [item], { touchedIds: ['wi:hold-sig'], now: T + 4000, taskBindings: { 'wi:hold-sig': 't-hold-pin' }, evidence }).tasks[0]
+  assert.equal(p2.status, 'doing', 'same owner message reopens after pin is released')
+  assert.equal(p2.nextStep, '继续新阶段')
+  assert.equal(p2.observedUserSig, 'new-sig')
+  assert.ok(!p2.syncConflict)
+  // 歧义挡住：只广播实况并标待核实，指纹保留；解除歧义后同一证据可恢复。
+  const tasks2 = [
+    { id: 't-hold-a', insightId: 'wi:hold-sig', title: '任务A', status: 'review', sessionId: sid, sessionKeys: [key], nextStep: 'A等验收', observedUserSig: 'old-sig', liveUserSig: 'old-sig', updatedAt: T - 5000, statusChangedAt: T - 5000 },
+    { id: 't-hold-b', insightId: 'wi:other', title: '任务B', status: 'doing', sessionId: sid, sessionKeys: [key], updatedAt: T - 5000 },
+  ]
+  const a1 = applyProgressToTasks(tasks2, [item], { touchedIds: ['wi:hold-sig'], now: T + 3000, taskBindings: { 'wi:hold-sig': 't-hold-a' }, evidence, ambiguousSessions: new Set([key]) }).tasks.find((t) => t.id === 't-hold-a')
+  assert.equal(a1.status, 'review'); assert.equal(a1.syncConflict.ambiguous, true)
+  assert.equal(a1.observedUserSig, 'old-sig', 'blocked by ambiguity: owner fingerprint stays')
+  assert.equal(a1.liveUserSig, 'old-sig')
+  const a2 = applyProgressToTasks([{ ...a1, sessionKeys: [key] }], [item], { touchedIds: ['wi:hold-sig'], now: T + 4000, taskBindings: { 'wi:hold-sig': 't-hold-a' }, evidence, ambiguousSessions: new Set() }).tasks[0]
+  assert.equal(a2.status, 'doing', 'same message reopens once ambiguity clears')
+  assert.ok(!a2.syncConflict)
+})
+
+await ok('opencode review regression: live layer preserves fingerprint under pin/ambiguity and replays it after unblock; multi-linked sessions all checked for ambiguity', () => {
+  const T = new Date(2026, 11, 31, 17, 20, 0).getTime()
+  const s1 = sess('session-ms-1', T + 1000, { agent: 'dsh', key: 'dsh:session-ms-1', userCount: 2, userTexts: ['旧要求', '新的老板要求'], lastUserAt: T + 900, lastUserText: '新的老板要求', lastAssistantAt: T + 950, lastAssistantText: '收到新要求', outcome: '' })
+  const s2 = sess('session-ms-2', T, { agent: 'dsh', key: 'dsh:session-ms-2', userCount: 1, userTexts: ['另一条'], lastUserAt: T - 100, lastUserText: '另一条', outcome: 'aborted' })
+  const sig1 = sessionUserSignal(s1)
+  // liveTurnState 归一：DSH 任意非空终止（aborted/max-tokens/blocked）都归 ended，failed 保留 failed。
+  for (const outcome of ['aborted', 'max-tokens', 'blocked', 'cancelled']) assert.equal(liveTurnStateOfSession({ ...s2, outcome }), 'ended')
+  assert.equal(liveTurnStateOfSession({ ...s2, outcome: 'failed' }), 'failed')
+  assert.equal(liveTurnStateOfSession({ ...s2, outcome: '' }), 'running')
+  // A 同时关联 s1/s2，B 只关联 s2；最新会话是 s1（无歧义），但 s2 与 B 共享 → A 也必须标歧义并保留指纹。
+  const aTask = { id: 't-ms-a', title: '多会话A', status: 'review', sessionId: 'session-ms-1', sessionIds: ['session-ms-1', 'session-ms-2'], sessionKeys: ['dsh:session-ms-1', 'dsh:session-ms-2'], nextStep: '等老板验收', observedUserSig: 'old-sig', liveUserSig: 'old-sig', updatedAt: T - 5000, statusChangedAt: T - 5000 }
+  const bTask = { id: 't-ms-b', title: '共享B', status: 'doing', sessionId: 'session-ms-2', sessionIds: ['session-ms-2'], sessionKeys: ['dsh:session-ms-2'], updatedAt: T - 5000 }
+  const r1 = applyLiveEvidenceToTasks([aTask, bTask], [s1, s2], T + 2000)
+  const a1 = r1.tasks.find((t) => t.id === 't-ms-a'); const b1 = r1.tasks.find((t) => t.id === 't-ms-b')
+  assert.equal(a1.status, 'review', 'shared older session blocks reopening even when newest session is unshared')
+  assert.equal(a1.syncConflict?.ambiguous, true)
+  assert.equal(b1.syncConflict?.ambiguous, true)
+  assert.ok(a1.sessionKeys.includes('dsh:session-ms-1') && a1.sessionKeys.includes('dsh:session-ms-2'))
+  assert.equal(a1.latestUserText, '新的老板要求', 'facts still merge across matched sessions')
+  assert.equal(a1.liveUserSig, 'old-sig', 'ambiguous block keeps owner fingerprint')
+  assert.equal(a1.liveTurnState, 'running', 'liveTurnState follows the newest matched session')
+  // 解除共享（只剩 A 关联两会话）后重放同一份证据：A 恢复 doing 并消费指纹。
+  const r2 = applyLiveEvidenceToTasks([a1], [s1, s2], T + 3000)
+  const a2 = r2.tasks[0]
+  assert.equal(a2.status, 'doing', 'same owner message reopens after ambiguity clears')
+  assert.equal(a2.liveUserSig, sig1)
+  assert.ok(!a2.syncConflict)
+  // status 锁定挡住 realtime 恢复：冲突保留、指纹不消费；解锁后同一消息恢复。
+  const pinned = applyLiveEvidenceToTasks([{ ...aTask, pinnedFields: ['status'] }, { ...bTask, status: 'done' }], [s1, s2], T + 2000).tasks.find((t) => t.id === 't-ms-a')
+  assert.equal(pinned.status, 'review'); assert.ok(pinned.syncConflict.fields.includes('status'))
+  assert.equal(pinned.liveUserSig, 'old-sig')
+  const unpinned = applyLiveEvidenceToTasks([{ ...pinned, pinnedFields: [] }], [s1, s2], T + 3000).tasks[0]
+  assert.equal(unpinned.status, 'doing'); assert.equal(unpinned.liveUserSig, sig1); assert.ok(!unpinned.syncConflict)
+})
+
+await ok('opencode review regression: new progress card carries live fields; live owner fingerprint not consumed when blocked (summary path)', () => {
+  const T = new Date(2026, 11, 31, 17, 30, 0).getTime()
+  const key = 'dsh:session-new-card'
+  const items = [{ id: 'wi:new-card', title: '新卡实况', status: 'continue', groups: ['g-new'], summary: '在做', suggestion: '继续', samples: ['刚推进'], nextSteps: ['下一步'], recentAt: T, agents: ['dsh'], roles: [], sessionKeys: [key], sessionIds: ['session-new-card'] }]
+  const evidence = { [key]: { updatedAt: T + 500, lastUserAt: T + 200, lastUserText: '老板新要求', lastAssistantAt: T + 450, lastAssistantText: '已开始', userSig: 'sig-card', state: 'continue', doing: '刚推进', result: '', nextStep: '下一步' } }
+  const r = applyProgressToTasks([], items, { touchedIds: ['wi:new-card'], now: T + 600, evidence })
+  const t = r.tasks[0]
+  assert.equal(t.observedAt, T + 500); assert.equal(t.liveAt, T + 500)
+  assert.equal(t.observedUserSig, 'sig-card'); assert.equal(t.liveUserSig, 'sig-card')
+  assert.equal(t.latestUserAt, T + 200); assert.equal(t.latestUserText, '老板新要求')
+  assert.equal(t.latestAssistantAt, T + 450); assert.equal(t.latestAssistantText, '已开始')
+  assert.equal(t.latestActivityAt, T + 500)
 })
 
 await ok('live evidence sync: no LLM needed, saves live tasks/state and audit; assistant-only turn does not close a doing task', async () => {

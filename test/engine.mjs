@@ -13,8 +13,16 @@ import { dispatchMessageHash } from '../lib/dispatch-session-bind.js'
 import { buildPatrolBrief, taskRealLastActivity, isWaitingDigestWindow, classifyTaskAdvance, taskAdvancePolicy } from '../lib/heartbeat.js'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-engine-'))
-// 隔离真实 DSH 计划任务/会话文件，避免测试候选数随外部计划任务临近而漂移
+// 隔离真实 DSH / opencode / Hermes 的用户目录与计划任务，避免测试候选数随本机会话/外部计划任务漂移。
+// 必须在创建引擎前设置；测试目录位于本次 mkdtemp 创建的临时目录内，不触碰真实用户数据。
 process.env.DSH_HOME = path.join(dir, 'dsh-home')
+const fakeHome = path.join(dir, 'home')
+const fakeLocalAppData = path.join(dir, 'appdata-local')
+fs.mkdirSync(fakeHome, { recursive: true })
+fs.mkdirSync(fakeLocalAppData, { recursive: true })
+process.env.USERPROFILE = fakeHome
+process.env.HOME = fakeHome
+process.env.LOCALAPPDATA = fakeLocalAppData
 const store = createStore(dir)
 const calls = { prompt: [], create: [], fetch: [] }
 let created = 0
@@ -163,7 +171,7 @@ await ok('failed task-event delivery is retried next run (events are not lost)',
 
 await ok('task-board reminder marks only after successful delivery and retries', async () => {
   const day = localDateString(new Date())
-  store.upsertTask({ id: 'task-e9-test', title: 'E9 到期测试任务', status: 'doing', due: day, source: 'user' })
+  store.upsertTask({ id: 'task-e9-test', title: 'E9 到期测试任务', status: 'doing', due: day, source: 'user', advancePolicy: 'auto' })
   const t = { ...trigger, id: 'T-E9', title: 'E9 test', kind: 'task', schedule: { type: 'interval', minutes: 5 }, params: { watch: 'board' }, action: 'A1', level: 'L1' }
   failNextPrompt = true
   const before = calls.prompt.length
@@ -902,7 +910,7 @@ await ok('smart heartbeat: automatic E2 with no hard work asks small patrol work
         : mode === 'notify-task-b'
         ? '{"notify":true,"title":"换个说法提醒同一任务","message":"这项任务还没有新进展，建议现在核实一下","nextStep":"检查卡点后继续推进","priority":"normal","taskId":"task-smart-taskid","reasonType":"stalled"}'
         : mode === 'waiting-task'
-        ? '{"notify":true,"title":"等老板验收的任务汇总","message":"有一项交付等待老板验收，请查看","nextStep":"请老板有空时确认","priority":"normal","taskId":"task-waiting-verify","reasonType":"waiting_digest"}'
+        ? '{"notify":true,"title":"等老板验收的任务汇总","message":"有一项交付等待老板验收，请查看","nextStep":"请老板有空时确认","priority":"normal","taskId":"task-waiting-verify","reasonType":"stalled"}'
         : '{"notify":false,"reason":"没有具体需要推动的事项"}'
       yield { type: 'usage', usage: { inputTokens: 2000, outputTokens: 60, totalTokens: 2060 } }
       yield { type: 'text-delta', text }
@@ -994,6 +1002,13 @@ await ok('smart heartbeat: automatic E2 with no hard work asks small patrol work
     const failAudit = store.loadAudit(450).find((a) => a.type === 'heartbeat_worker')
     assert.equal(failAudit.fallback, true); assert.equal(failAudit.parseMode, 'empty'); assert.equal(failAudit.finishKind, 'max-tokens')
     assert.equal(failAudit.attempts.length, 2)
+    // fallback 兜底也受 4h 冷却：即使简报哈希变化，同一兜底提醒在冷却内不再唤醒。
+    const promptsAfterFallback = calls.prompt.length
+    const fbState = store.loadState(); fbState.heartbeat = { ...(fbState.heartbeat || {}), lastWorkerBriefHash: 'forced-different-brief-for-cooldown-check' }; store.saveState(fbState)
+    const suppressedBeforeFallback = store.loadAudit(500).filter((a) => a.type === 'heartbeat_notice_suppressed').length
+    await engine.runTrigger(tE2, { now: now + 8000 })
+    assert.equal(calls.prompt.length, promptsAfterFallback, 'fallback alert inside 4h cooldown must not wake owner again')
+    assert.ok(store.loadAudit(500).filter((a) => a.type === 'heartbeat_notice_suppressed').length > suppressedBeforeFallback, 'fallback suppression is audited')
     maxTokensAlwaysEmpty = false
     // 任务级冷却：同一 taskId+reasonType 换文案不再重复叫醒；证据时间前进后立刻允许。
     mode = 'notify-task'
@@ -1030,10 +1045,11 @@ await ok('smart heartbeat: automatic E2 with no hard work asks small patrol work
     await engine.runTrigger(tE2, { now: digestNow })
     assert.equal(calls.prompt.length, beforeWaitingDigest + 1, 'digest window allows a single summary reminder for waiting/review tasks')
     assert.ok(seenWorkerPrompts.at(-1).includes('等老板拍板/验收 · 早晚汇总') && seenWorkerPrompts.at(-1).includes('等老板验收的交付'))
-    assert.ok(store.loadAudit(260).some((a) => a.type === 'heartbeat_notice_sent' && a.taskId === 'task-waiting-verify' && a.reasonType === 'waiting_digest'))
+    // 工人把等待验收提醒误标成 reasonType=stalled 时，也按最终归属统一归入全局 waiting_digest 冷却/记录。
+    assert.ok(store.loadAudit(300).some((a) => a.type === 'heartbeat_notice_sent' && a.taskId === 'task-waiting-verify' && a.reasonType === 'waiting_digest'))
     await engine.runTrigger(tE2, { now: digestNow + 1500 })
     assert.equal(calls.prompt.length, beforeWaitingDigest + 1, 'second digest inside 8h cooldown stays silent even if wording/taskId changes')
-    assert.ok(store.loadAudit(280).some((a) => a.type === 'heartbeat_notice_suppressed' && a.alertKey === 'waiting_digest' && a.reason === 'task_reason_cooldown'))
+    assert.ok(store.loadAudit(300).some((a) => a.type === 'heartbeat_notice_suppressed' && a.alertKey === 'waiting_digest' && a.reason === 'task_reason_cooldown' && a.reasonType === 'waiting_digest'))
   } finally {
     fakeLlm = prevLlm
     store.saveSettings(prevSettings)
@@ -1960,7 +1976,9 @@ await ok('patrol brief & advance policy: only auto candidates shown with real ev
   assert.ok(b.includes('【看板待核实 · 同一会话关联多个活跃任务，不自动改卡】共 1 项') && b.includes('task-ambiguous'))
   assert.ok(!b.includes('task-ambiguous｜doing'), 'ambiguous task not offered as candidate')
   assert.ok(b.includes('【等老板拍板/验收】共 1 项') && !b.includes('等待老板把关的交付'), 'waiting task details hidden outside digest window')
-  const b9 = buildPatrolBrief({ tasks: [activeDoing, review, observe], ledger, now: new Date(2026, 11, 31, 9, 30, 0).getTime() })
+  // 简报时间早于 T：给 review 一个早于简报时间、超出助手宽限期的更新时间，避免被判成助手刚活动。
+  const digestNow = new Date(2026, 11, 31, 9, 30, 0).getTime()
+  const b9 = buildPatrolBrief({ tasks: [activeDoing, { ...review, updatedAt: digestNow - 5 * 3600000 }, observe], ledger, now: digestNow })
   assert.ok(b9.includes('等老板拍板/验收 · 早晚汇总') && b9.includes('等待老板把关的交付'))
   assert.ok(!b9.includes('只观察不改卡的任务'))
   // 只观察任务的新结果不进 [新结果] 全局投递；manual/auto 结果仍可投递
@@ -1978,6 +1996,160 @@ await ok('patrol brief & advance policy: only auto candidates shown with real ev
   const fr = filterObservedNewResults(obsTasks, items, results, { tasks: { defaultAdvancePolicy: 'manual' } })
   assert.deepEqual(fr.observed.map((x) => x.key), ['dsh:sid-obs'])
   assert.deepEqual(fr.visible.map((x) => x.key), ['dsh:sid-manual', 'dsh:sid-auto'])
+})
+
+await ok('opencode review regression: classifyTaskAdvance order (observe→ambiguous→paused→owner→agent→waiting→manual→auto)', () => {
+  const T = new Date(2026, 11, 31, 14, 0, 0).getTime()
+  const base = { status: 'doing', advancePolicy: 'auto', updatedAt: T - 4 * 3600000, createdAt: T - 5 * 3600000 }
+  const c = (t) => classifyTaskAdvance({ ...base, ...t }, {}, { now: T })
+  assert.equal(c({ status: 'todo', advancePolicy: 'manual', latestUserAt: T - 60000 }), 'owner_active', 'manual + fresh owner message is owner_active')
+  assert.equal(c({ status: 'review', latestUserAt: T - 60000 }), 'owner_active')
+  assert.equal(c({ status: 'waiting', latestUserAt: T - 60000 }), 'owner_active')
+  assert.equal(c({ status: 'review', latestAssistantAt: T - 60000 }), 'agent_active', 'review + fresh agent activity is agent_active')
+  assert.equal(c({ status: 'waiting', latestAssistantAt: T - 60000 }), 'agent_active')
+  assert.equal(c({ status: 'doing', advancePolicy: 'manual', latestAssistantAt: T - 60000 }), 'agent_active')
+  assert.equal(c({ status: 'paused', advancePolicy: 'manual', latestUserAt: T - 60000 }), 'paused')
+  assert.equal(c({ status: 'paused', advancePolicy: 'manual', syncConflict: { ambiguous: true } }), 'needs_review')
+  assert.equal(c({ status: 'doing', advancePolicy: 'observe', syncConflict: { ambiguous: true }, latestUserAt: T - 1000 }), 'observe')
+  assert.equal(c({ status: 'review', updatedAt: T - 4 * 3600000 }), 'waiting_owner')
+  assert.equal(c({ status: 'doing', updatedAt: T - 4 * 3600000 }), 'auto_candidate')
+  assert.equal(c({ status: 'todo', updatedAt: T - 4 * 3600000, advancePolicy: 'manual' }), 'manual_wait')
+})
+
+await ok('opencode review regression: filterObservedNewResults checks non-observe tasks/items first; shared keys/titles stay visible', () => {
+  const tasks = [
+    { id: 'obs-shared', title: '共享标题', advancePolicy: 'observe', sessionKeys: ['dsh:shared'], sessionId: 'shared', insightId: 'wi:obs-shared' },
+    { id: 'obs-only', title: '只观察任务', advancePolicy: 'observe', sessionKeys: ['dsh:obs-only'], insightId: 'wi:obs-only' },
+    { id: 'man-shared', title: '共享标题', advancePolicy: 'manual', sessionKeys: ['dsh:shared'], sessionId: 'shared' },
+    { id: 'man-other', title: '共享标题', advancePolicy: 'manual', sessionKeys: ['dsh:man-other'], insightId: 'wi:man-other' },
+    { id: 'auto-x', title: '自动任务', advancePolicy: 'auto', sessionKeys: ['dsh:auto-x'] },
+  ]
+  const items = [
+    { id: 'wi:obs-shared', title: '共享标题', sessionKeys: ['dsh:shared'], sessionIds: ['shared'] },
+    { id: 'wi:obs-only', title: '只观察任务', sessionKeys: ['dsh:obs-only'] },
+    { id: 'wi:man-other', title: '共享标题', sessionKeys: ['dsh:man-other'] },
+  ]
+  const results = [
+    { key: 'dsh:shared', task: '共享标题' }, // observe 与非 observe 共享会话 → visible
+    { key: 'dsh:obs-only', task: '只观察任务' }, // 仅命中 observe key → observed
+    { key: 'dsh:man-other', task: '共享标题' }, // 非 observe key
+    { key: 'opencode:unknown', task: '共享标题' }, // 标题同名，但非 observe 也同名 → 兜底 visible
+    { key: 'opencode:unknown2', task: '只观察任务' }, // 标题仅 observe 同名 → observed
+    { key: 'opencode:unknown3', task: '完全无关' }, // 无命中 → visible
+  ]
+  const r = filterObservedNewResults(tasks, items, results, { tasks: { defaultAdvancePolicy: 'manual' } })
+  assert.deepEqual(r.visible.map((x) => x.key), ['dsh:shared', 'dsh:man-other', 'opencode:unknown', 'opencode:unknown3'])
+  assert.deepEqual(r.observed.map((x) => x.key), ['dsh:obs-only', 'opencode:unknown2'])
+})
+
+await ok('opencode review regression: E9 board reminds only valid auto todo/doing; live activity prevents false stall', async () => {
+  const prevTasks = store.loadTasks(); const prevState = store.loadState()
+  const now = Date.now(); const day = localDateString(new Date(now)); const old = now - 10 * 86400000
+  const board = { ...trigger, id: 'T-E9-regression', title: 'E9 regression', kind: 'task', schedule: { type: 'interval', minutes: 5 }, params: { watch: 'board' }, action: 'A1', level: 'L1' }
+  try {
+    store.saveTasks([
+      { id: 'e9-manual-due', title: '手动到期', status: 'doing', due: day, updatedAt: now - 60000, createdAt: old, advancePolicy: 'manual' },
+      { id: 'e9-observe-due', title: '观察到期', status: 'doing', due: day, updatedAt: now - 60000, createdAt: old, advancePolicy: 'observe' },
+      { id: 'e9-review-due', title: '等待验收提醒', status: 'review', due: day, updatedAt: old, createdAt: old },
+      { id: 'e9-auto-due', title: '自动到期任务', status: 'doing', due: day, updatedAt: now - 60000, createdAt: old, advancePolicy: 'auto' },
+      { id: 'e9-manual-stall', title: '手动停滞', status: 'doing', updatedAt: old, createdAt: old, advancePolicy: 'manual' },
+      { id: 'e9-auto-stall', title: '自动真停滞', status: 'doing', updatedAt: old, createdAt: old, advancePolicy: 'auto' },
+      { id: 'e9-auto-live', title: '自动实况活跃', status: 'doing', updatedAt: old, createdAt: old, advancePolicy: 'auto', liveAt: now - 3600000, latestAssistantAt: now - 3600000 },
+    ])
+    const before = calls.prompt.length
+    const r = await engine.runTrigger(board, { manual: true, now })
+    assert.match(r.summary, /提醒 2 条（到期 1、卡住 1）/)
+    assert.equal(calls.prompt.length, before + 1)
+    const text = calls.prompt.at(-1).content[0].text
+    const startAt = text.indexOf('要提醒老板：'); const endAt = text.indexOf('\n\n', startAt)
+    const reminder = text.slice(startAt, endAt > startAt ? endAt : undefined)
+    assert.ok(reminder.includes('自动到期任务') && reminder.includes('自动真停滞'))
+    for (const hidden of ['手动到期', '观察到期', '等待验收提醒', '手动停滞', '自动实况活跃']) assert.ok(!reminder.includes(hidden), 'must not remind: ' + hidden)
+  } finally {
+    store.saveTasks(prevTasks); store.saveState(prevState)
+  }
+})
+
+await ok('opencode review regression: trackDispatchTasks respects observe/manual/pinned status; only auto changes board & notifies', async () => {
+  const prevTasks = store.loadTasks(); const prevState = store.loadState(); const prevFetch = globalThis.fetch
+  const now = Date.now() + 120 * 60000; const old = now - 100000
+  const mk = (id, meshId, extra) => ({ id, title: '跟踪-' + id, status: 'doing', source: 'dispatch', agent: 'opencode', meshTaskId: meshId, nextStep: '原下一步', trackedDone: false, notified: false, updatedAt: old, createdAt: old, ...extra })
+  try {
+    store.saveTasks([
+      mk('td-obs', 'mesh-td-obs', { advancePolicy: 'observe', title: '只观察派活结果' }),
+      mk('td-man', 'mesh-td-man', { advancePolicy: 'manual', title: '手动派活结果' }),
+      mk('td-pin', 'mesh-td-pin', { advancePolicy: 'auto', pinnedFields: ['status'], title: '锁定派活结果' }),
+      mk('td-auto', 'mesh-td-auto', { title: '自动派活结果' }),
+    ])
+    globalThis.fetch = async (url) => {
+      const u = String(url)
+      for (const id of ['td-obs', 'td-man', 'td-pin', 'td-auto']) {
+        if (u.includes('/tasks/mesh-' + id)) return new Response(JSON.stringify({ taskId: 'mesh-' + id, status: 'done', result: { text: '结果:' + id } }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      throw new Error('unexpected fetch ' + u)
+    }
+    const before = calls.prompt.length
+    const r = await engine.trackDispatchTasks(now)
+    assert.ok(r.checked >= 4)
+    const byId = new Map(store.loadTasks().map((t) => [t.id, t]))
+    for (const id of ['td-obs', 'td-man', 'td-pin']) {
+      const t = byId.get(id)
+      assert.equal(t.status, 'doing', id + ' must keep status'); assert.equal(t.nextStep, '原下一步', id + ' must keep nextStep')
+      assert.equal(t.resultSummary, '结果:' + id); assert.equal(t.meshStatus, 'done')
+      assert.equal(t.trackedDone, true); assert.equal(t.notified, true)
+      assert.equal(t.updatedAt, old, id + ' fact-only write must not touch updatedAt')
+    }
+    assert.deepEqual(byId.get('td-pin').syncConflict.fields, ['status'])
+    const auto = byId.get('td-auto')
+    assert.equal(auto.status, 'done'); assert.equal(auto.nextStep, ''); assert.equal(auto.statusChangedAt, now); assert.equal(auto.notified, true)
+    assert.equal(calls.prompt.length, before + 1, 'only auto dispatch terminal result notifies')
+    const notice = calls.prompt.at(-1).content[0].text
+    const noticeHead = notice.split('\n\n')[0]
+    assert.ok(noticeHead.includes('自动派活结果') && !noticeHead.includes('只观察派活结果') && !noticeHead.includes('手动派活结果') && !noticeHead.includes('锁定派活结果'))
+  } finally {
+    globalThis.fetch = prevFetch; store.saveTasks(prevTasks); store.saveState(prevState)
+  }
+})
+
+await ok('opencode review regression: automatic E2/runtime path filters review block to valid auto; manual E2 keeps all; empty-task runtime work is skipped', async () => {
+  const prevTasks = store.loadTasks(); const prevState = store.loadState(); const prevRuntime = store.loadRuntime(); const prevSettings = store.loadSettings()
+  const now = Date.now()
+  const tE2 = { id: 'T-E2-filter-test', name: 'E2过滤测试', kind: 'schedule', schedule: { type: 'interval', minutes: 60 }, params: {}, action: 'A1', level: 'L1', enabled: true }
+  try {
+    store.saveSettings({ ...prevSettings, llm: { ...prevSettings.llm, enabled: false }, channels: { ...prevSettings.channels, sessionId: 'session-bound', windowsToast: false }, tasks: { ...(prevSettings.tasks || {}), defaultAdvancePolicy: 'manual' } })
+    store.saveTasks([
+      { id: 'rev-manual', title: '人工暂停需复查', status: 'paused', advancePolicy: 'manual', resumeWhen: '等外部条件满足', updatedAt: now - 3600000, createdAt: now - 3600000 },
+      { id: 'rev-observe', title: '只观察暂停', status: 'paused', advancePolicy: 'observe', resumeWhen: '等外部条件满足', updatedAt: now - 3600000, createdAt: now - 3600000 },
+      { id: 'rev-auto', title: '自动暂停需复查', status: 'paused', advancePolicy: 'auto', resumeWhen: '等外部条件满足', updatedAt: now - 3600000, createdAt: now - 3600000 },
+      { id: 'rev-ambig', title: '歧义暂停不复查', status: 'paused', advancePolicy: 'auto', syncConflict: { ambiguous: true }, resumeWhen: '等外部条件满足', updatedAt: now - 3600000, createdAt: now - 3600000 },
+    ])
+    store.saveRuntime({ version: 1, updatedAt: now, items: [
+      { id: 'wk-no-task', dedupeKey: 'no-task', taskId: '', kind: 'resume', title: '无任务工单', agent: '', instruction: '无任务', status: 'queued', createdAt: now, lastDispatchedAt: 0, dispatchCount: 0, completedAt: 0, receiptSummary: '' },
+      { id: 'wk-auto-task', dedupeKey: 'auto-task', taskId: 'rev-auto', kind: 'resume', title: '自动任务工单', agent: 'opencode', instruction: '自动任务续跑', status: 'queued', createdAt: now, lastDispatchedAt: 0, dispatchCount: 0, completedAt: 0, receiptSummary: '' },
+    ] })
+    store.saveState({ ...prevState, stallRemindedAt: now, lastTaskReport: {}, lastTaskReportAt: 0, heartbeat: {} })
+    const beforeAuto = calls.prompt.length
+    await engine.runTrigger(tE2, { runtimeUrgent: true, now })
+    assert.equal(calls.prompt.length, beforeAuto + 1)
+    const autoText = calls.prompt.at(-1).content[0].text
+    const blockOf = (text, start, end) => { const i = text.indexOf(start); if (i < 0) return ''; const j = end ? text.indexOf(end, i + start.length) : -1; return text.slice(i, j > i ? j : undefined) }
+    const autoReview = blockOf(autoText, '【暂停任务复查 · 本轮必须执行', '【本轮回复要求】')
+    const autoWork = blockOf(autoText, '【任务运行时工作单')
+    assert.ok(autoReview.includes('自动暂停需复查'), 'automatic E2 review block keeps valid auto paused task')
+    assert.ok(autoWork.includes('wk-auto-task'), 'automatic E2 includes due valid auto runtime work')
+    for (const hidden of ['人工暂停需复查', '只观察暂停', '歧义暂停不复查']) assert.ok(!autoReview.includes(hidden), 'automatic E2 review block must not include: ' + hidden)
+    for (const hidden of ['wk-no-task', '无任务工单']) assert.ok(!autoText.includes(hidden), 'empty-task runtime work must never be dispatched')
+    // 老板手动触发保留全量复查；空 taskId 工作单依然不因手动触发而自动派发（dueRuntimeWork 始终要求有效 auto 任务）。
+    const beforeManual = calls.prompt.length
+    await engine.runTrigger(tE2, { manual: true, now: now + 1000 })
+    assert.equal(calls.prompt.length, beforeManual + 1)
+    const manualText = calls.prompt.at(-1).content[0].text
+    const manualReview = blockOf(manualText, '【暂停任务复查 · 本轮必须执行', '【本轮回复要求】')
+    for (const id of ['人工暂停需复查', '只观察暂停', '自动暂停需复查', '歧义暂停不复查']) assert.ok(manualReview.includes(id), 'manual E2 keeps full review block: ' + id)
+    assert.ok(!manualText.includes('wk-no-task') && !manualText.includes('无任务工单'))
+  } finally {
+    store.saveSettings(prevSettings); store.saveTasks(prevTasks); store.saveState(prevState); store.saveRuntime(prevRuntime)
+  }
 })
 
 globalThis.fetch = origFetch

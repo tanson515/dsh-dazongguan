@@ -190,6 +190,11 @@ await ok('syncTasksFromLedger upserts insight tasks (continue→doing, done→re
   assert.equal(a.nextStep, '下一步')
   assert.equal(a.source, 'insight')
   assert.equal(a.agent, 'opencode · game-build')
+  // 新建任务补齐元数据基线：状态变更时间、摘要实况与最近活动，避免新卡缺字段/被当作停滞。
+  assert.equal(a.statusChangedAt, 1000)
+  assert.equal(a.observedAt, 1000); assert.equal(a.observedState, 'continue'); assert.equal(a.observedResult, '摘要')
+  assert.equal(a.observedNextStep, '下一步'); assert.equal(a.progressNote, '摘要'); assert.equal(a.progressAt, 1000); assert.equal(a.latestActivityAt, 1000)
+  assert.equal(a.observedUserSig, '')
   assert.equal(r1.tasks.find((t) => t.insightId === 'wi:bbb').status, 'review')
   assert.equal(r1.tasks.find((t) => t.id === 'task-user').status, 'todo')
   // 状态/下一步归大总管·老板权威：已有任务不再被洞察 LLM 的 status/nextStep 覆盖（老板 2026-12-24）

@@ -31,6 +31,17 @@ export function clientLedgerView(lg) {
   return { generatedAt: x.generatedAt || 0, days: x.days || 7, items: x.items || [], sessionCount: x.sessionCount || 0, agents: x.agents || {}, roster: x.roster || null, errors: x.errors || {}, job: x.job || null }
 }
 
+// 面板/工具修改单任务推进策略：只改策略字段，不刷新 updatedAt（任务既没有新进展也没有新状态）。
+export function applyTaskPolicy(store, id, advancePolicy, via = 'panel') {
+  const task = store.loadTasks().find((t) => t.id === id)
+  if (!task) throw new Error('没有找到这个任务')
+  const ap = String(advancePolicy ?? '')
+  if (ap !== '' && !['auto', 'manual', 'observe'].includes(ap)) throw new Error('advancePolicy 只能是 auto / manual / observe，或空字符串跟随默认')
+  const updated = store.patchTask(id, { advancePolicy: ap }, { touch: false })
+  store.appendAudit({ type: 'task_policy_changed', taskId: id, title: task.title, from: task.advancePolicy || '', to: ap, via })
+  return { ok: true, id, effective: taskAdvancePolicy(updated || { ...task, advancePolicy: ap }, store.loadSettings()) }
+}
+
 export function apply(ctx, config = {}) {
   const dataDir = config?.dataDir || defaultDataDir()
   const store = createStore(dataDir)
@@ -157,14 +168,7 @@ export function apply(ctx, config = {}) {
         return { ok: true, id }
       }
       case 'tasks.policy': {
-        const id = String(payload.id || '')
-        const task = store.loadTasks().find((t) => t.id === id)
-        if (!task) throw new Error('没有找到这个任务')
-        const ap = String(payload.advancePolicy ?? '')
-        if (ap !== '' && !['auto', 'manual', 'observe'].includes(ap)) throw new Error('advancePolicy 只能是 auto / manual / observe，或空字符串跟随默认')
-        store.upsertTask({ id, advancePolicy: ap })
-        store.appendAudit({ type: 'task_policy_changed', taskId: id, title: task.title, from: task.advancePolicy || '', to: ap, via: 'panel' })
-        return { ok: true, id, effective: taskAdvancePolicy({ ...task, advancePolicy: ap }, store.loadSettings()) }
+        return applyTaskPolicy(store, String(payload.id || ''), payload.advancePolicy ?? '', 'panel')
       }
       case 'watches.save': {
         const w = payload.watch && typeof payload.watch === 'object' ? payload.watch : payload
@@ -869,7 +873,7 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_prefs',
-      description: "读取/修改大总管设置：LLM 预算、投递会话、分析范围、事件确认级别与「值得做」方式。老板说以后发现值得做先自己调研/直接做/先问我时用 discoveryMode（ask/research/do）。主动建议评审随「每晚维护」运行（设置页可改开关/时间），不再单独配置频率。",
+      description: "读取/修改大总管设置：LLM 预算、投递会话、分析范围、事件确认级别、「值得做」方式与新任务默认推进策略。老板说以后发现值得做先自己调研/直接做/先问我时用 discoveryMode（ask/research/do）。defaultAdvancePolicy 设置新任务默认推进策略（manual/auto/observe；默认 manual 等用户手动，显式单任务 advancePolicy 优先）。主动建议评审随「每晚维护」运行（设置页可改开关/时间），不再单独配置频率。",
       parameters: { type: 'object', properties: { analysisRange: { type: 'string', enum: ['all', '7d', '14d', '30d'] }, llmBudget: { type: 'number' }, sessionId: { type: 'string' }, levels: { type: 'object' }, enabled: { type: 'boolean' }, discoveryEnabled: { type: 'boolean', description: '是否主动找「值得做」的事（默认开，随每晚维护评审）' }, discoveryMode: { type: 'string', enum: ['ask', 'research', 'do'], description: '发现后怎么做：ask=先提一嘴（默认，不调研不动手）；research=主动调研（只读查清再汇报）；do=主动做（无需先等老板同意，直接调研/推进；外部副作用仍先问）' }, defaultAdvancePolicy: { type: 'string', enum: ['manual', 'auto', 'observe'], description: '新任务默认推进策略（默认 manual=等用户手动；dispatch 任务仍 auto；单任务可用 advancePolicy 覆盖）' } }, additionalProperties: false },
       output: textOut, timeoutMs: 5000, isConcurrencySafe: () => false,
       async execute(args = {}) {

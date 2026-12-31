@@ -274,4 +274,43 @@ await ok('advancePolicy manual/observe/ambiguous stops automatic resume & donePr
   assert.equal(byId.get('rt-done-manual').verification, undefined, 'manual doneProbe is not run by default')
 })
 
+await ok('opencode review regression: pinned status blocks runtime resume and doneProbe reopen; task is not even probed', async () => {
+  const now = Date.now()
+  const store = memStore([
+    { id: 'rt-pin-paused', title: '锁定暂停', status: 'paused', advancePolicy: 'auto', pinnedFields: ['status'], resumeProbe: { kind: 'file', path: path.resolve('package.json') }, resumeEveryMinutes: 60 },
+    { id: 'rt-pin-done', title: '锁定完成', status: 'done', advancePolicy: 'auto', pinnedFields: ['status'], doneProbe: { kind: 'file', path: path.resolve('package.json') } },
+  ])
+  let probed = 0
+  const r = await sweepTaskRuntime(store, now, { probe: async () => { probed += 1; return { state: 'met', summary: '满足' } } })
+  assert.equal(probed, 0, 'pinned status tasks must not run automatic probes')
+  assert.equal(r.resumed, 0); assert.equal(r.verified, 0); assert.equal(r.reopened, 0)
+  const byId = new Map(store.loadTasks().map((t) => [t.id, t]))
+  assert.equal(byId.get('rt-pin-paused').status, 'paused')
+  assert.equal(byId.get('rt-pin-done').status, 'done')
+  assert.equal(byId.get('rt-pin-done').verification, undefined)
+  assert.equal(store.loadRuntime().items.length, 0)
+})
+
+await ok('opencode review regression: probe result rechecks latest policy/pin after await; stale met/not_met cannot resume or reopen', async () => {
+  const now = Date.now()
+  // 1) 暂停任务探针运行期间默认策略被改成 manual（任务本身无显式策略）：回写前重读设置挡下。
+  const pausedStore = memStore([{ id: 'rt-race-policy', title: '异步改策略', status: 'paused', resumeProbe: { kind: 'file', path: path.resolve('package.json') }, resumeEveryMinutes: 60 }])
+  let defaultPolicy = 'auto'
+  pausedStore.loadSettings = () => ({ tasks: { defaultAdvancePolicy: defaultPolicy } })
+  const r1 = await sweepTaskRuntime(pausedStore, now, { probe: async () => { defaultPolicy = 'manual'; return { state: 'met', summary: '满足' } } })
+  assert.equal(r1.probed, 1); assert.equal(r1.resumed, 0)
+  assert.equal(pausedStore.loadTasks()[0].status, 'paused', 'policy changed during probe: must not resume')
+  assert.equal(pausedStore.loadTasks()[0].resumeCheckState, undefined, 'blocked recheck does not write probe back')
+  assert.equal(pausedStore.loadRuntime().items.length, 0, 'no resume work item for blocked task')
+  assert.ok(pausedStore.data.audit.some((a) => a.type === 'runtime_policy_recheck_blocked' && a.taskId === 'rt-race-policy' && a.stage === 'resume' && a.policy === 'manual'))
+  // 2) done 任务验收探针运行期间被锁定 status：probe not_met 不得重开/建工作单。
+  const doneStore = memStore([{ id: 'rt-race-pin', title: '异步加锁', status: 'done', advancePolicy: 'auto', doneProbe: { kind: 'file', path: path.resolve('package.json') } }])
+  const r2 = await sweepTaskRuntime(doneStore, now, { probe: async () => { doneStore.data.tasks[0].pinnedFields = ['status']; return { state: 'not_met', summary: '还没修好' } } })
+  assert.equal(r2.probed, 0); assert.equal(r2.reopened, 0); assert.equal(r2.verified, 0)
+  assert.equal(doneStore.loadTasks()[0].status, 'done')
+  assert.equal(doneStore.loadTasks()[0].verification, undefined)
+  assert.equal(doneStore.loadRuntime().items.length, 0)
+  assert.ok(doneStore.data.audit.some((a) => a.type === 'runtime_policy_recheck_blocked' && a.taskId === 'rt-race-pin' && a.stage === 'done' && a.pinnedStatus === true))
+})
+
 console.log(`\n${passed} task-runtime checks passed`)
