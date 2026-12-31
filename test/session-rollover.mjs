@@ -167,7 +167,7 @@ await ok('N17 explicit state machine + activation ledger: request terminal outco
     JSON.stringify({ type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '助手回复' }] } } }),
   ].join('\n')
   const parsed = parseDshSessionLog(log)
-  assert.deepEqual(parsed.meta, { id: 's-meta', title: '标题', cwd: 'D:\\x', createdAt: 123, preset: 'custom', depth: 2, lastEventAt: 0, eventCount: 5, assistantCount: 1, userCount: 1, lastTurnEndAt: 0, lastTurnEndKind: '', outcome: '' })
+  assert.deepEqual(parsed.meta, { id: 's-meta', title: '标题', cwd: 'D:\\x', createdAt: 123, preset: 'custom', depth: 2, lastEventAt: 0, eventCount: 5, assistantCount: 1, userCount: 1, lastTurnEndAt: 0, lastTurnEndKind: '', lastUserAt: 0, lastAssistantAt: 0, lastUserText: '老板真话', lastAssistantText: '助手回复', outcome: '' })
   assert.deepEqual(parsed.messages, [{ role: 'user', text: '老板真话' }, { role: 'assistant', text: '助手回复' }])
 })
 

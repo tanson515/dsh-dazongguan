@@ -20,6 +20,7 @@ import { recordSessionNoCard } from './lib/session-discovery.js'
 import { planDispatchRoute, recentAgentSessions, formatDispatchSessions, taskCancelPatch, visibleDshSessions } from './lib/dispatch-route.js'
 import { dispatchMessageHash } from './lib/dispatch-session-bind.js'
 import { compactToolSchemas } from './lib/tool-schema-compact.js'
+import { PROGRESS_PINNABLE_FIELDS } from './lib/progress.js'
 
 export const name = 'dazongguan'
 
@@ -346,14 +347,14 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_task',
-      description: "管理任务看板：action=add|list|update|archive|remove|no_card；状态 todo/doing/waiting/review/paused/done。paused 写 resumeWhen，暂停期不催不派活；心跳实测后用 update 带 resumeCheckNote，满足则改 doing 回原会话续跑；可设 resumeProbe/resumeEveryMinutes、doneProbe 自动处理。add/update 可带 sessionId/sessionIds 关联原会话（今日会话发现里逐项处置、立卡或并入已有任务时带上，进度同步才会持续更新这张卡）。no_card 用于今日会话发现里核实“不立卡”的会话：带 sessionId 和 reason，登记后不再每小时重复当未关联任务催，原因进审计。title/nextStep/notes 会直接显示给老板，必须说人话；完整字段/规则见 dazongguan_help topic=task。",
-      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['add', 'list', 'update', 'archive', 'remove', 'no_card'] }, id: { type: 'string' }, title: { type: 'string' }, status: { type: 'string', enum: ['todo', 'doing', 'waiting', 'review', 'paused', 'done'] }, nextStep: { type: 'string' }, due: { type: 'string', description: '截止/计划完成时间' }, nextAt: { type: 'string', description: '下一节点时间' }, nextNode: { type: 'string', description: '下一节点做什么' }, startedAt: { type: 'string', description: '开始时间' }, resumeWhen: { type: 'string', description: '暂停时的恢复条件（如：等朋友复测结果 / 等摄像头到货 / 等老板指示）' }, resumeCheckNote: { type: 'string', description: '心跳复查暂停任务后的实测事实（说人话，≤200字）：满足写已核实并恢复；未满足写还缺什么/等谁。update 传了会自动记复查时间；paused→doing 自动记恢复时间' }, resumeProbe: { type: 'object', description: '结构化恢复探针（可选）。{kind:"pythonModules",modules:[...]} 检查 Python 模块可导入；{kind:"http",url:"http://127.0.0.1:..."} 只允许本机；{kind:"tcp",host:"127.0.0.1",port:1234}；{kind:"file",path:"D:/..."}；{kind:"manual",question:"..."} 到点生成人工核查工作单。设 resumeEveryMinutes 周期（默认60）。运行时会自动判 met→doing，不靠模型猜；null 清除' }, resumeEveryMinutes: { type: 'number', description: '结构化探针检查周期（分钟，5–10080，默认60）' }, resumeNextStep: { type: 'string', description: '探针命中恢复为 doing 后写入的下一步（说清谁做什么）' }, doneProbe: { type: 'object', description: '结构化完成验收探针（可选，机器可判：pythonModules/http/tcp/file，不接受 manual；人工验收请用 status=review）。任务标 done 后运行时自动验收；不通过自动重开 doing 并派回原会话修复；null 清除' }, sessionId: { type: 'string', description: '关联的会话 id（今日会话发现里给的原会话 id；给新会话立卡或并入已有任务时带上，进度同步会持续更新这张卡）' }, sessionIds: { type: 'array', items: { type: 'string' }, description: '关联的多个会话 id（可选）' }, reason: { type: 'string', description: 'no_card 时必填：不立卡的原因（说人话，会进审计）' }, agent: { type: 'string' }, notes: { type: 'string' } }, required: ['action'], additionalProperties: false },
+      description: "管理任务看板：action=add|list|update|archive|remove|no_card；状态 todo/doing/waiting/review/paused/done。paused 写 resumeWhen，暂停期不催不派活；心跳实测后用 update 带 resumeCheckNote，满足则改 doing 回原会话续跑；可设 resumeProbe/resumeEveryMinutes、doneProbe 自动处理。add/update 可带 sessionId/sessionIds 关联原会话（今日会话发现里逐项处置、立卡或并入已有任务时带上，进度同步才会持续更新这张卡）。no_card 用于今日会话发现里核实“不立卡”的会话：带 sessionId 和 reason，登记后不再每小时重复当未关联任务催，原因进审计。title/nextStep/notes 会直接显示给老板，必须说人话；pinnedFields 可锁定 status/nextStep，不被自动实况回流覆盖（传 [] 解锁）；完整字段/规则见 dazongguan_help topic=task。",
+      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['add', 'list', 'update', 'archive', 'remove', 'no_card'] }, id: { type: 'string' }, title: { type: 'string' }, status: { type: 'string', enum: ['todo', 'doing', 'waiting', 'review', 'paused', 'done'] }, nextStep: { type: 'string' }, due: { type: 'string', description: '截止/计划完成时间' }, nextAt: { type: 'string', description: '下一节点时间' }, nextNode: { type: 'string', description: '下一节点做什么' }, startedAt: { type: 'string', description: '开始时间' }, resumeWhen: { type: 'string', description: '暂停时的恢复条件（如：等朋友复测结果 / 等摄像头到货 / 等老板指示）' }, resumeCheckNote: { type: 'string', description: '心跳复查暂停任务后的实测事实（说人话，≤200字）：满足写已核实并恢复；未满足写还缺什么/等谁。update 传了会自动记复查时间；paused→doing 自动记恢复时间' }, resumeProbe: { type: 'object', description: '结构化恢复探针（可选）。{kind:"pythonModules",modules:[...]} 检查 Python 模块可导入；{kind:"http",url:"http://127.0.0.1:..."} 只允许本机；{kind:"tcp",host:"127.0.0.1",port:1234}；{kind:"file",path:"D:/..."}；{kind:"manual",question:"..."} 到点生成人工核查工作单。设 resumeEveryMinutes 周期（默认60）。运行时会自动判 met→doing，不靠模型猜；null 清除' }, resumeEveryMinutes: { type: 'number', description: '结构化探针检查周期（分钟，5–10080，默认60）' }, resumeNextStep: { type: 'string', description: '探针命中恢复为 doing 后写入的下一步（说清谁做什么）' }, doneProbe: { type: 'object', description: '结构化完成验收探针（可选，机器可判：pythonModules/http/tcp/file，不接受 manual；人工验收请用 status=review）。任务标 done 后运行时自动验收；不通过自动重开 doing 并派回原会话修复；null 清除' }, sessionId: { type: 'string', description: '关联的会话 id（今日会话发现里给的原会话 id；给新会话立卡或并入已有任务时带上，进度同步会持续更新这张卡）' }, sessionIds: { type: 'array', items: { type: 'string' }, description: '关联的多个会话 id（可选）' }, reason: { type: 'string', description: 'no_card 时必填：不立卡的原因（说人话，会进审计）' }, pinnedFields: { type: 'array', items: { type: 'string', enum: ['status', 'nextStep'] }, description: '人工锁定字段（可选）：数组元素 status/nextStep，自动回流不覆盖；传 [] 解锁' }, agent: { type: 'string' }, notes: { type: 'string' } }, required: ['action'], additionalProperties: false },
       output: textOut, timeoutMs: 5000, isConcurrencySafe: () => false,
       async execute(args = {}) {
         if (args.action === 'list') {
           const list = store.loadTasks().filter((t) => !t.archived)
           if (!list.length) return { text: '任务看板是空的。' }
-          return { text: list.map((t) => `${t.id} [${t.status}] ${t.title}${t.agent ? ` [${t.agent}]` : ''}${t.nextStep ? ` → ${t.nextStep}` : ''}${t.startedAt ? ` · 起 ${t.startedAt}` : ''}${t.nextAt ? ` · 节点 ${t.nextAt} ${t.nextNode || ''}` : ''}${t.due ? ` · 截止 ${t.due}` : ''}${t.resumeWhen ? ` · 恢复条件 ${t.resumeWhen}` : ''}${t.resumeCheckedAt ? ` · 上次复查 ${new Date(Number(t.resumeCheckedAt)).toLocaleString('zh-CN', { hour12: false })}${t.resumeCheckNote ? `（${t.resumeCheckNote}）` : ''}` : ''}${t.resumeProbe ? ` · 自动探针：${probeLabel(t.resumeProbe)}（每 ${Number(t.resumeEveryMinutes) || 60} 分钟，上次 ${t.resumeCheckState || '未查'}）` : ''}${t.doneProbe ? ` · 完成验收探针：${probeLabel(t.doneProbe)}` : ''}${t.reviewNeeded ? ` · 【待老板核对：${t.reviewNote || '盘点疑点'}】` : ''}${t.sessionId ? ` · 会话 ${t.sessionId}` : ''}`).join('\n') }
+          return { text: list.map((t) => `${t.id} [${t.status}] ${t.title}${t.agent ? ` [${t.agent}]` : ''}${t.nextStep ? ` → ${t.nextStep}` : ''}${t.observedResult ? ` · 实况：${t.observedResult}${t.observedAt ? `（${new Date(Number(t.observedAt)).toLocaleString('zh-CN', { hour12: false })}）` : ''}` : ''}${t.observedNextStep && t.observedNextStep !== t.nextStep ? ` · 实况建议下一步：${t.observedNextStep}` : ''}${Array.isArray(t.pinnedFields) && t.pinnedFields.length ? ` · 锁定字段：${t.pinnedFields.join(',')}` : ''}${t.syncConflict ? ` · 锁定冲突待确认：${(t.syncConflict.fields || []).join(',')}` : ''}${t.startedAt ? ` · 起 ${t.startedAt}` : ''}${t.nextAt ? ` · 节点 ${t.nextAt} ${t.nextNode || ''}` : ''}${t.due ? ` · 截止 ${t.due}` : ''}${t.resumeWhen ? ` · 恢复条件 ${t.resumeWhen}` : ''}${t.resumeCheckedAt ? ` · 上次复查 ${new Date(Number(t.resumeCheckedAt)).toLocaleString('zh-CN', { hour12: false })}${t.resumeCheckNote ? `（${t.resumeCheckNote}）` : ''}` : ''}${t.resumeProbe ? ` · 自动探针：${probeLabel(t.resumeProbe)}（每 ${Number(t.resumeEveryMinutes) || 60} 分钟，上次 ${t.resumeCheckState || '未查'}）` : ''}${t.doneProbe ? ` · 完成验收探针：${probeLabel(t.doneProbe)}` : ''}${t.reviewNeeded ? ` · 【待老板核对：${t.reviewNote || '盘点疑点'}】` : ''}${t.sessionId ? ` · 会话 ${t.sessionId}` : ''}`).join('\n') }
         }
         if (args.action === 'no_card') {
           const r = recordSessionNoCard(store, { sessionId: args.sessionId || '', sessionIds: args.sessionIds || [], reason: args.reason || '', now: Date.now() })
@@ -362,9 +363,12 @@ export function apply(ctx, config = {}) {
         }
         const OK_ST = ['todo', 'doing', 'waiting', 'review', 'paused', 'done']
         if (args.status !== undefined && !OK_ST.includes(args.status)) return { text: 'status 只能是 ' + OK_ST.join(' / ') }
+        const cleanPinned = (v) => Array.isArray(v) ? [...new Set(v.map(String).filter((x) => PROGRESS_PINNABLE_FIELDS.includes(x)))] : []
         if (args.action === 'add') {
           if (!args.title) return { text: 'add 需要 title' }
           const add = { id: `task-${Date.now()}-${Math.floor(Math.random() * 1e4)}`, title: args.title, status: args.status || 'todo', source: 'agent', nextStep: args.nextStep || '', due: args.due || '', nextAt: args.nextAt || '', nextNode: args.nextNode || '', startedAt: args.startedAt || '', resumeWhen: args.resumeWhen || '', agent: args.agent || '', notes: args.notes || '', sessionId: String(args.sessionId || '').trim(), ...(Array.isArray(args.sessionIds) ? { sessionIds: args.sessionIds.map(String).filter(Boolean).slice(0, 30) } : {}) }
+          add.statusChangedAt = Date.now()
+          if (args.pinnedFields !== undefined) add.pinnedFields = cleanPinned(args.pinnedFields)
           if (args.resumeProbe !== undefined && args.resumeProbe !== null) {
             const p = sanitizeProbe(args.resumeProbe)
             if (!p) return { text: 'resumeProbe 不合法：只支持 pythonModules/http/tcp/file/manual（http/tcp 限本机只读探针）。' }
@@ -392,6 +396,7 @@ export function apply(ctx, config = {}) {
           const patch = {}
           for (const k of ['title', 'status', 'nextStep', 'due', 'nextAt', 'nextNode', 'startedAt', 'resumeWhen', 'agent', 'notes', 'sessionId']) if (args[k] !== undefined) patch[k] = args[k]
           if (args.sessionIds !== undefined) patch.sessionIds = Array.isArray(args.sessionIds) ? args.sessionIds.map(String).filter(Boolean).slice(0, 30) : []
+          if (args.pinnedFields !== undefined) patch.pinnedFields = cleanPinned(args.pinnedFields)
           if (cur.reviewNeeded) Object.assign(patch, { reviewNeeded: false, reviewNote: '', reviewFlaggedAt: 0, reviewClearedAt: Date.now() })
           let probeChanged = false
           if (args.resumeProbe !== undefined) {
@@ -421,6 +426,8 @@ export function apply(ctx, config = {}) {
           if (args.resumeNextStep !== undefined) patch.resumeNextStep = String(args.resumeNextStep).slice(0, 300)
           const rr = buildTaskUpdate(cur, args, Date.now())
           Object.assign(patch, rr.patch)
+          const nextStatus = patch.status !== undefined ? patch.status : (rr.patch && rr.patch.status !== undefined ? rr.patch.status : cur.status)
+          if (nextStatus !== cur.status) patch.statusChangedAt = Date.now()
           const updated = store.upsertTask({ ...cur, ...patch })
           if (rr.audit) store.appendAudit(rr.audit)
           if (cur.reviewNeeded) store.appendAudit({ type: 'task_review_cleared', taskId: cur.id, via: 'task_update' })

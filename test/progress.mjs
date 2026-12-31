@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createStore } from '../lib/store.js'
 import { sessionFingerprint, latestItemActivity, summarizeSessions, parseJsonObjects, summarySemanticFingerprint, sessionUserSignal } from '../lib/insight.js'
-import { mergeProgressItems, applyProgressToTasks, mapItemStatusToTaskStatus, runProgressSync, shouldDeferProgressSummary, PROGRESS_RUNNING_DEBOUNCE_MS, isDshSessionRunning } from '../lib/progress.js'
+import { mergeProgressItems, applyProgressToTasks, mapItemStatusToTaskStatus, runProgressSync, shouldDeferProgressSummary, PROGRESS_RUNNING_DEBOUNCE_MS, isDshSessionRunning, inheritSessionLinksOnRollover } from '../lib/progress.js'
 
 let passed = 0
 async function ok(name, fn) {
@@ -78,7 +78,7 @@ await ok('progress merge aggregates multi-session item: any continue keeps it do
   assert.equal(r.ledger.items[0].recentAt, s2.updatedAt, 'uses latest known session activity')
 })
 
-await ok('task sync: done→review, preserves paused/review/human-modified/done tasks; nextStep only when baseline matches', () => {
+await ok('task sync: 实况回流按证据更新状态/下一步；paused无新消息保持下一步；done不改写', () => {
   const s = sess('s1', T0 + 3600000)
   const ledger = {
     items: [
@@ -107,10 +107,11 @@ await ok('task sync: done→review, preserves paused/review/human-modified/done 
   assert.equal(by.get('t-p').status, 'paused')
   assert.equal(by.get('t-p').nextStep, '等老板说继续')
   assert.equal(by.get('t-r').status, 'review')
-  assert.equal(by.get('t-r').nextStep, '等你试听')
+  assert.equal(by.get('t-r').nextStep, '不应覆盖 review 下一步', 'review task updates nextStep from fresh evidence')
   assert.equal(by.get('t-r').progressNote, 'R 完成', 'review task still gets progress note')
-  assert.equal(by.get('t-h').status, 'doing', 'human-changed status (≠ baseline) is not auto overwritten')
-  assert.equal(by.get('t-h').nextStep, '人工下一步')
+  assert.equal(by.get('t-h').status, 'review', 'manual/agent task follows fresh done evidence → review, never done')
+  assert.equal(by.get('t-h').nextStep, '不应覆盖人工')
+  assert.equal(by.get('t-h').observedState, 'done')
   assert.equal(by.get('t-d').status, 'done')
   assert.equal(r.tasks.some((t) => t.insightId === 'wi:p' && t.status === 'done'), false)
 })
@@ -339,7 +340,7 @@ await ok('REGRESSION 2026-12-29: new session in a workspace of an old DONE task 
   assert.equal(ap.tasks.find((t) => t.id === 'task-insight-old').status, 'done')
 })
 
-await ok('SELF-REVIEW 2026-12-29: title fallback ignores done/paused tasks; manual/agent tasks keep human status & nextStep, only progressNote is synced', () => {
+await ok('SELF-REVIEW 2026-12-29: title fallback ignores done/paused tasks; source=agent task now syncs evidence status/nextStep (never auto done)', () => {
   const T = new Date(2026, 11, 29, 19, 0, 0).getTime()
   // 非 DSH 源（opencode/Hermes）只有 stateHint：它从 running→done/failed 必须改变指纹，否则完成/失败状态变化会被漏同步
   const baseHint = { key: 'hermes:h1', agent: 'hermes', id: 'h1', title: 'T', updatedAt: T, userCount: 1, stateHint: '' }
@@ -360,10 +361,11 @@ await ok('SELF-REVIEW 2026-12-29: title fallback ignores done/paused tasks; manu
   assert.equal(r2.unlinked.length, 0); assert.equal(r2.ledger.items.length, 1)
   const ap = applyProgressToTasks([active], r2.ledger.items, { touchedIds: r2.touchedIds, now: T + 1000 })
   const card = ap.tasks.find((t) => t.id === 'task-agent')
-  assert.equal(card.status, 'waiting', 'automatic done must not override manual task status')
-  assert.equal(card.nextStep, '等老板决定')
+  assert.equal(card.status, 'review', 'fresh done evidence moves manual task to review for acceptance, never auto done')
+  assert.equal(card.nextStep, '等确认')
   assert.equal(card.progressNote, '本轮又推进了一步')
-  assert.equal(card.autoProgress, undefined, 'manual task is not converted into auto-managed task')
+  assert.equal(card.source, 'agent')
+  assert.equal(card.autoProgress?.status, 'review')
   assert.equal(card.sessionId, s.id)
 })
 
@@ -476,6 +478,88 @@ await ok('progress running-session debounce: assistant tool churn waits up to de
     const cacheCur = store.loadLedger().sessions?.[base.key] || {}
     assert.equal(shouldDeferProgressSummary({ ...runningChanged, outcome: 'done' }, cacheCur, T0 + 12 * 60000), false)
   } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
+await ok('task evidence sync: old done task sharing a session cannot shadow the active task; active review→doing on fresh owner message and links are saved', () => {
+  const T = T0 + 48 * 3600000
+  const s = sess('shared-session', T + 2000, {
+    userCount: 3, lastUserAt: T + 1500, lastUserText: '继续推进新功能', lastAssistantAt: T + 1900,
+    lastAssistantText: '已开始推进', outcome: 'done', userTexts: ['开始', '继续推进新功能'],
+  })
+  const oldItem = { id: 'wi:old', title: '旧任务', status: 'done', groups: [], summary: '', samples: ['old'], nextSteps: ['old'], agents: [], roles: [], sessionKeys: [s.key], sessionIds: [s.id], recentAt: T - 1000, legacy: false, frozen: true }
+  const oldTask = { id: 'task-old-done', title: '旧任务', status: 'done', source: 'insight', insightId: 'wi:old', sessionKeys: [s.key], updatedAt: T - 100000 }
+  const activeTask = { id: 'task-active-review', title: '当前任务', status: 'review', source: 'agent', sessionId: s.id, nextStep: '旧下一步：等验收', updatedAt: T - 5000, statusChangedAt: T - 5000 }
+  const ledger = { items: [oldItem], sessionMeta: { [s.key]: { key: s.key, agent: s.agent, id: s.id, cwd: s.cwd, updatedAt: T } }, sessions: {}, sessionOwner: { [s.key]: 'wi:old' } }
+  const cache = { [s.key]: { fp: fp(s), state: 'continue', doing: '老板已让继续推进新功能', result: '正在按新要求推进', nextStep: '继续验证新功能', updatedAt: T + 2000 } }
+  const merged = mergeProgressItems(ledger, [s], cache, T + 3000, { tasks: [oldTask, activeTask] })
+  assert.equal(merged.unlinked.length, 0)
+  const newItem = merged.ledger.items.find((x) => x.id !== 'wi:old')
+  assert.ok(newItem, 'new active item created for the shared session')
+  assert.equal(merged.boundTaskIds[newItem.id], activeTask.id, 'new item binds to active task, not old done task')
+  const evidence = {
+    [s.key]: { updatedAt: T + 2000, lastUserAt: T + 1500, lastUserText: '继续推进新功能', lastAssistantAt: T + 1900, lastAssistantText: '已开始推进', userSig: sessionUserSignal(s), state: 'continue', doing: '老板已让继续推进新功能', result: '正在按新要求推进', nextStep: '继续验证新功能' },
+  }
+  const ap = applyProgressToTasks([oldTask, activeTask], merged.ledger.items, { touchedIds: merged.touchedIds, now: T + 3000, taskBindings: merged.boundTaskIds, evidence })
+  const active = ap.tasks.find((t) => t.id === activeTask.id)
+  const old = ap.tasks.find((t) => t.id === oldTask.id)
+  assert.equal(active.status, 'doing', 'owner new message reopens a review task to doing')
+  assert.equal(active.nextStep, '继续验证新功能')
+  assert.equal(active.progressNote, '正在按新要求推进')
+  assert.equal(active.observedState, 'continue')
+  assert.equal(active.latestUserText, '继续推进新功能')
+  assert.equal(active.latestUserAt, T + 1500)
+  assert.equal(active.observedAt, T + 2000)
+  assert.ok(active.sessionKeys.includes(s.key), 'task keeps the session binding')
+  assert.ok(active.updatedAt > T, 'board layer updatedAt advances only for a real board change')
+  assert.equal(old.status, 'done'); assert.equal(old.nextStep, undefined, 'old done task is untouched')
+  assert.ok(ap.linksChanged >= 1)
+  assert.ok(ap.autoLog.some((x) => x.taskId === activeTask.id && x.fromStatus === 'review' && x.toStatus === 'doing' && x.ownerNew))
+})
+
+await ok('task evidence sync: owner-new resumes paused; pinned status/nextStep are protected and conflict is surfaced', () => {
+  const T = new Date(2026, 11, 31, 12, 0, 0).getTime()
+  const key = 'dsh:session-owner-push'
+  const items = [
+    { id: 'wi:rev', title: '待验收任务', status: 'continue', summary: '', samples: ['正在推进'], nextSteps: ['继续验证新功能'], recentAt: T + 2000, agents: ['dsh'], roles: [], sessionKeys: [key], sessionIds: ['session-owner-push'] },
+    { id: 'wi:pause', title: '暂停任务', status: 'continue', summary: '', samples: ['老板让继续'], nextSteps: ['继续原计划'], recentAt: T + 2000, agents: ['dsh'], roles: [], sessionKeys: [key], sessionIds: ['session-owner-push'] },
+    { id: 'wi:pin', title: '锁定任务', status: 'continue', summary: '', samples: ['老板让继续'], nextSteps: ['建议继续但字段已锁'], recentAt: T + 2000, agents: ['dsh'], roles: [], sessionKeys: [key], sessionIds: ['session-owner-push'] },
+  ]
+  const tasks = [
+    { id: 't-review', insightId: 'wi:rev', title: '待验收任务', status: 'review', source: 'agent', nextStep: '等老板验收', observedUserSig: 'oldSig', statusChangedAt: T - 5000, updatedAt: T - 5000 },
+    { id: 't-paused', insightId: 'wi:pause', title: '暂停任务', status: 'paused', source: 'agent', nextStep: '等老板说继续', observedUserSig: 'oldSig', statusChangedAt: T - 5000, updatedAt: T - 5000 },
+    { id: 't-pinned', insightId: 'wi:pin', title: '锁定任务', status: 'review', source: 'agent', nextStep: '锁定，不覆盖', observedUserSig: 'oldSig', pinnedFields: ['status', 'nextStep'], statusChangedAt: T - 5000, updatedAt: T - 5000 },
+  ]
+  const evidence = {
+    [key]: { updatedAt: T + 2000, lastUserAt: T + 1500, lastUserText: '继续做，有新要求', lastAssistantAt: T + 1900, lastAssistantText: '开始执行新要求', userSig: 'newSig', state: 'continue', doing: '按老板新要求推进', result: '已开始按新要求推进', nextStep: '继续验证新功能' },
+  }
+  const ap = applyProgressToTasks(tasks, items, { touchedIds: items.map((x) => x.id), now: T + 3000, evidence })
+  const by = new Map(ap.tasks.map((t) => [t.id, t]))
+  assert.equal(by.get('t-review').status, 'doing'); assert.equal(by.get('t-review').nextStep, '继续验证新功能')
+  assert.equal(by.get('t-paused').status, 'doing'); assert.equal(by.get('t-paused').nextStep, '继续验证新功能')
+  assert.equal(by.get('t-pinned').status, 'review'); assert.equal(by.get('t-pinned').nextStep, '锁定，不覆盖')
+  assert.deepEqual(by.get('t-pinned').syncConflict.fields, ['status', 'nextStep'])
+  assert.equal(by.get('t-pinned').observedResult, '已开始按新要求推进', 'observed layer still updates when board fields are pinned')
+  // 没有新老板消息的待验收任务保持 review（即使同批另一个 item 有 ownerNew）
+  const stale = applyProgressToTasks([{ id: 't-review-only', insightId: 'wi:oldnews', title: '旧消息', status: 'review', nextStep: '等验收', observedUserSig: 'newSig', statusChangedAt: T - 1000, updatedAt: T + 5000 }], [{ id: 'wi:oldnews', title: '旧消息', status: 'continue', samples: ['x'], nextSteps: ['等验收'], sessionKeys: [key], sessionIds: ['session-owner-push'], recentAt: T + 2000 }], { touchedIds: ['wi:oldnews'], now: T + 3000, evidence })
+  assert.equal(stale.tasks[0].status, 'review', 'review stays review without a new owner message')
+})
+
+await ok('owner rollover: active task links inherit new session id/key; done task is untouched', () => {
+  const T = Date.now()
+  const tasks = [
+    { id: 't-live', title: '活跃任务', status: 'review', sessionId: 'session-old-owner', sessionIds: ['session-old-owner'], sessionKeys: ['dsh:session-old-owner'], updatedAt: T - 5000 },
+    { id: 't-done', title: '旧已完成', status: 'done', sessionId: 'session-old-owner', sessionIds: ['session-old-owner'], sessionKeys: ['dsh:session-old-owner'], updatedAt: T - 5000 },
+    { id: 't-other', title: '别的会话', status: 'doing', sessionId: 'session-other', updatedAt: T - 5000 },
+  ]
+  const r = inheritSessionLinksOnRollover(tasks, 'session-old-owner', 'session-new-owner', T)
+  assert.equal(r.changed, 1)
+  const live = r.tasks.find((t) => t.id === 't-live')
+  assert.equal(live.sessionId, 'session-new-owner')
+  assert.ok(live.sessionIds.includes('session-old-owner') && live.sessionIds.includes('session-new-owner'))
+  assert.ok(live.sessionKeys.includes('dsh:session-new-owner') && live.sessionKeys.includes('dsh:session-old-owner'))
+  assert.equal(live.updatedAt, T - 5000, 'link inheritance alone does not fake progress time')
+  assert.equal(r.tasks.find((t) => t.id === 't-done').sessionId, 'session-old-owner')
+  assert.equal(r.tasks.find((t) => t.id === 't-other').sessionId, 'session-other')
 })
 
 console.log(`\n${passed} progress checks passed`)

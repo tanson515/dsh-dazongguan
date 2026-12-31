@@ -10,6 +10,7 @@ import { createLlm } from '../lib/llm.js'
 import { finishNightlyReconcile, requestNightlyReconcile, writeRestoreReconcileMarker, peekRestoreReconcileMarker } from '../lib/nightly-reconcile.js'
 import { requestOwnerSessionRollover } from '../lib/owner-lifecycle-state.js'
 import { dispatchMessageHash } from '../lib/dispatch-session-bind.js'
+import { buildPatrolBrief, taskRealLastActivity, isWaitingDigestWindow } from '../lib/heartbeat.js'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dazongguan-engine-'))
 // 隔离真实 DSH 计划任务/会话文件，避免测试候选数随外部计划任务临近而漂移
@@ -879,11 +880,13 @@ await ok('smart heartbeat: automatic E2 with no hard work asks small patrol work
   let maxTokensEmptyLeft = 0
   let maxTokensAlwaysEmpty = false
   const seenWorkerOpts = []
+  const seenWorkerPrompts = []
   fakeLlm = {
     async resolveModelInfo() { return { reasoning: { efforts: [{ id: 'low', name: 'low' }, { id: 'high', name: 'high' }] } } },
     async *stream(opts) {
       llmCalls += 1
       seenWorkerOpts.push({ maxTokens: opts.maxTokens, reasoningEffort: opts.reasoningEffort || '' })
+      seenWorkerPrompts.push(String(opts.messages?.[0]?.content?.[0]?.text || ''))
       if (maxTokensAlwaysEmpty || maxTokensEmptyLeft > 0) {
         if (maxTokensEmptyLeft > 0) maxTokensEmptyLeft -= 1
         yield { type: 'usage', usage: { inputTokens: 2393, outputTokens: opts.maxTokens, totalTokens: 2393 + opts.maxTokens } }
@@ -892,6 +895,12 @@ await ok('smart heartbeat: automatic E2 with no hard work asks small patrol work
       }
       const text = mode === 'notify'
         ? '{"notify":true,"title":"跟进测试任务","message":"等待任务已停滞，需要核实是否继续推进","nextStep":"先看任务与会话，再决定是否提醒用户或派活","priority":"normal"}'
+        : mode === 'notify-task'
+        ? '{"notify":true,"title":"任务停滞需要推进","message":"任务两小时无活动，请核实并推进","nextStep":"先核对任务与会话再推进","priority":"normal","taskId":"task-smart-taskid","reasonType":"stalled"}'
+        : mode === 'notify-task-b'
+        ? '{"notify":true,"title":"换个说法提醒同一任务","message":"这项任务还没有新进展，建议现在核实一下","nextStep":"检查卡点后继续推进","priority":"normal","taskId":"task-smart-taskid","reasonType":"stalled"}'
+        : mode === 'waiting-task'
+        ? '{"notify":true,"title":"等老板验收的任务汇总","message":"有一项交付等待老板验收，请查看","nextStep":"请老板有空时确认","priority":"normal","taskId":"task-waiting-verify","reasonType":"waiting_digest"}'
         : '{"notify":false,"reason":"没有具体需要推动的事项"}'
       yield { type: 'usage', usage: { inputTokens: 2000, outputTokens: 60, totalTokens: 2060 } }
       yield { type: 'text-delta', text }
@@ -917,7 +926,7 @@ await ok('smart heartbeat: automatic E2 with no hard work asks small patrol work
     assert.match(String(r2.summary || ''), /静默/)
     // 有具体可推进事项时，轻量工人唤醒主会话；同一提醒 4 小时冷却内不重复打扰，但主动推动能力保留。
     mode = 'notify'
-    store.saveTasks([{ id: 'task-smart-follow', title: '测试等待跟进', status: 'waiting', source: 'agent', agent: 'dsh', nextStep: '等确认后继续推进', updatedAt: now - 3 * 3600000, createdAt: now - 3 * 3600000 }])
+    store.saveTasks([{ id: 'task-smart-follow', title: '测试推进跟进', status: 'doing', source: 'agent', agent: 'dsh', nextStep: '继续推进测试', updatedAt: now - 3 * 3600000, createdAt: now - 3 * 3600000 }])
     store.saveState({ ...store.loadState(), heartbeat: {}, stallRemindedAt: now, lastTaskReport: {}, lastTaskReportAt: 0 })
     const beforeNotify = calls.prompt.length
     await engine.runTrigger(tE2, { now: now + 2000 })
@@ -984,6 +993,45 @@ await ok('smart heartbeat: automatic E2 with no hard work asks small patrol work
     assert.equal(failAudit.fallback, true); assert.equal(failAudit.parseMode, 'empty'); assert.equal(failAudit.finishKind, 'max-tokens')
     assert.equal(failAudit.attempts.length, 2)
     maxTokensAlwaysEmpty = false
+    // 任务级冷却：同一 taskId+reasonType 换文案不再重复叫醒；证据时间前进后立刻允许。
+    mode = 'notify-task'
+    const taskNow = new Date(2026, 11, 31, 14, 0, 0).getTime()
+    store.saveState({ ...store.loadState(), heartbeat: {}, stallRemindedAt: taskNow, lastTaskReport: {}, lastTaskReportAt: 0 })
+    store.saveTasks([{ id: 'task-smart-taskid', title: '任务级冷却测试', status: 'doing', source: 'agent', agent: 'dsh', nextStep: '继续', updatedAt: taskNow - 2 * 3600000, createdAt: taskNow - 3 * 3600000 }])
+    const beforeTaskId = calls.prompt.length
+    await engine.runTrigger(tE2, { now: taskNow })
+    assert.equal(calls.prompt.length, beforeTaskId + 1, 'first task-specific notice wakes owner')
+    assert.ok(store.loadAudit(200).some((a) => a.type === 'heartbeat_notice_sent' && a.taskId === 'task-smart-taskid' && a.reasonType === 'stalled'))
+    mode = 'notify-task-b'
+    const promptsAfterFirst = calls.prompt.length
+    await engine.runTrigger(tE2, { now: taskNow + 2000 })
+    assert.equal(calls.prompt.length, promptsAfterFirst, 'same task+reason with changed wording is suppressed inside cooldown')
+    assert.ok(store.loadAudit(220).some((a) => a.type === 'heartbeat_notice_suppressed' && a.reason === 'task_reason_cooldown' && a.taskId === 'task-smart-taskid'))
+    const tasksForEvidence = store.loadTasks().map((t) => t.id === 'task-smart-taskid' ? { ...t, observedAt: taskNow + 3000, latestUserText: '有新证据', latestUserAt: taskNow + 3000 } : t)
+    store.saveTasks(tasksForEvidence)
+    await engine.runTrigger(tE2, { now: taskNow + 5000 })
+    assert.equal(calls.prompt.length, promptsAfterFirst + 1, 'new evidence releases the task-level cooldown')
+    // 等老板拍板/验收：非早晚汇总时段确定性静默；早晚汇总窗口才允许提醒一次。
+    mode = 'waiting-task'
+    store.saveTasks([{ id: 'task-waiting-verify', title: '等老板验收的交付', status: 'review', source: 'agent', agent: 'dsh', nextStep: '待老板验收', updatedAt: taskNow - 3 * 3600000 }])
+    store.saveState({ ...store.loadState(), heartbeat: {}, stallRemindedAt: taskNow, lastTaskReport: {}, lastTaskReportAt: 0 })
+    const beforeWaitingSilent = calls.prompt.length
+    await engine.runTrigger(tE2, { now: taskNow })
+    assert.equal(calls.prompt.length, beforeWaitingSilent, 'waiting/review task does not wake owner outside digest window even if worker asks')
+    assert.ok(store.loadAudit(240).some((a) => a.type === 'heartbeat_notice_skipped' && a.reason === 'waiting_outside_digest_window'))
+    const waitingPrompt = seenWorkerPrompts.at(-1)
+    assert.ok(waitingPrompt.includes('【等老板拍板/验收】共 1 项'))
+    assert.ok(!waitingPrompt.includes('等老板验收的交付'), 'outside digest window the worker brief hides waiting task details')
+    const digestNow = new Date(2026, 11, 31, 9, 30, 0).getTime()
+    store.saveState({ ...store.loadState(), heartbeat: {}, stallRemindedAt: digestNow, lastTaskReport: {}, lastTaskReportAt: 0 })
+    const beforeWaitingDigest = calls.prompt.length
+    await engine.runTrigger(tE2, { now: digestNow })
+    assert.equal(calls.prompt.length, beforeWaitingDigest + 1, 'digest window allows a single summary reminder for waiting/review tasks')
+    assert.ok(seenWorkerPrompts.at(-1).includes('等老板拍板/验收 · 早晚汇总') && seenWorkerPrompts.at(-1).includes('等老板验收的交付'))
+    assert.ok(store.loadAudit(260).some((a) => a.type === 'heartbeat_notice_sent' && a.taskId === 'task-waiting-verify' && a.reasonType === 'waiting_digest'))
+    await engine.runTrigger(tE2, { now: digestNow + 1500 })
+    assert.equal(calls.prompt.length, beforeWaitingDigest + 1, 'second digest inside 8h cooldown stays silent even if wording/taskId changes')
+    assert.ok(store.loadAudit(280).some((a) => a.type === 'heartbeat_notice_suppressed' && a.alertKey === 'waiting_digest' && a.reason === 'task_reason_cooldown'))
   } finally {
     fakeLlm = prevLlm
     store.saveSettings(prevSettings)
@@ -1861,6 +1909,29 @@ await ok('N17 recovery tolerates malformed/unknown activation without crashing, 
     Date.now = origNow
     store.saveSettings(prevSettings); store.saveState(prevState); store.saveTriggers(prevTriggers); store.saveEvents(prevEvents)
   }
+})
+
+await ok('patrol brief: real latest activity/observed/user evidence shown; waiting task hidden outside digest window and included during digest', () => {
+  const T = new Date(2026, 11, 31, 14, 0, 0).getTime()
+  const doing = {
+    id: 'task-doing', title: '正在推进的任务', status: 'doing', agent: 'dsh', nextStep: '旧看板下一步',
+    updatedAt: T - 2 * 3600000, observedAt: T - 10 * 60000, observedResult: '已修复并验证', observedNextStep: '等待老板验收',
+    latestUserAt: T - 5 * 60000, latestUserText: '继续测试新功能', progressNote: '已修复并验证', sessionId: 'sess-x', sessionKeys: [],
+  }
+  const review = { id: 'task-review', title: '等待老板把关的交付', status: 'review', agent: 'dsh', nextStep: '请老板验收', updatedAt: T - 3 * 3600000 }
+  const ledger = { sessionMeta: { 'dsh:sess-x': { id: 'sess-x', updatedAt: T - 15 * 60000 } } }
+  assert.equal(taskRealLastActivity(doing, ledger), T - 5 * 60000, 'latest activity uses the freshest evidence time, not old updatedAt')
+  assert.equal(isWaitingDigestWindow(new Date(2026, 11, 31, 9, 30, 0).getTime()), true)
+  assert.equal(isWaitingDigestWindow(T), false)
+  assert.equal(isWaitingDigestWindow(new Date(2026, 11, 31, 20, 30, 0).getTime()), true)
+  const b = buildPatrolBrief({ tasks: [doing, review], ledger, now: T })
+  assert.ok(b.includes('task-doing') && b.includes('最近活动 不到1小时'))
+  assert.ok(b.includes('最新实况（不到1小时前）：已修复并验证'))
+  assert.ok(b.includes('老板最新说（不到1小时前）：继续测试新功能'))
+  assert.ok(b.includes('实况建议下一步：等待老板验收') && b.includes('看板待回流'))
+  assert.ok(b.includes('【等老板拍板/验收】共 1 项') && !b.includes('等待老板把关的交付'), 'waiting task details hidden outside digest window')
+  const b9 = buildPatrolBrief({ tasks: [doing, review], ledger, now: new Date(2026, 11, 31, 9, 30, 0).getTime() })
+  assert.ok(b9.includes('等老板拍板/验收 · 早晚汇总') && b9.includes('等待老板把关的交付'))
 })
 
 globalThis.fetch = origFetch
