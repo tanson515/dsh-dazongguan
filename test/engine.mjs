@@ -1929,6 +1929,8 @@ await ok('patrol brief: real latest activity/observed/user evidence shown; waiti
   assert.ok(b.includes('最新实况（不到1小时前）：已修复并验证'))
   assert.ok(b.includes('老板最新说（不到1小时前）：继续测试新功能'))
   assert.ok(b.includes('实况建议下一步：等待老板验收') && b.includes('看板待回流'))
+  const ambiguous = { ...doing, id: 'task-ambiguous', title: '共享会话的另一个任务', syncConflict: { ambiguous: true, fields: ['status', 'nextStep'] } }
+  assert.ok(buildPatrolBrief({ tasks: [ambiguous], ledger, now: T }).includes('看板待核实：同一会话关联多个活跃任务'))
   assert.ok(b.includes('【等老板拍板/验收】共 1 项') && !b.includes('等待老板把关的交付'), 'waiting task details hidden outside digest window')
   const b9 = buildPatrolBrief({ tasks: [doing, review], ledger, now: new Date(2026, 11, 31, 9, 30, 0).getTime() })
   assert.ok(b9.includes('等老板拍板/验收 · 早晚汇总') && b9.includes('等待老板把关的交付'))

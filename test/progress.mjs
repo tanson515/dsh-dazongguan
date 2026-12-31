@@ -504,7 +504,7 @@ await ok('task evidence sync: old done task sharing a session cannot shadow the 
   const old = ap.tasks.find((t) => t.id === oldTask.id)
   assert.equal(active.status, 'doing', 'owner new message reopens a review task to doing')
   assert.equal(active.nextStep, '继续验证新功能')
-  assert.equal(active.progressNote, '正在按新要求推进')
+  assert.equal(active.progressNote, '老板已让继续推进新功能', 'ongoing doing takes priority over a previous result')
   assert.equal(active.observedState, 'continue')
   assert.equal(active.latestUserText, '继续推进新功能')
   assert.equal(active.latestUserAt, T + 1500)
@@ -538,7 +538,7 @@ await ok('task evidence sync: owner-new resumes paused; pinned status/nextStep a
   assert.equal(by.get('t-paused').status, 'doing'); assert.equal(by.get('t-paused').nextStep, '继续验证新功能')
   assert.equal(by.get('t-pinned').status, 'review'); assert.equal(by.get('t-pinned').nextStep, '锁定，不覆盖')
   assert.deepEqual(by.get('t-pinned').syncConflict.fields, ['status', 'nextStep'])
-  assert.equal(by.get('t-pinned').observedResult, '已开始按新要求推进', 'observed layer still updates when board fields are pinned')
+  assert.equal(by.get('t-pinned').observedResult, '按老板新要求推进', 'observed layer still updates when board fields are pinned')
   // 没有新老板消息的待验收任务保持 review（即使同批另一个 item 有 ownerNew）
   const stale = applyProgressToTasks([{ id: 't-review-only', insightId: 'wi:oldnews', title: '旧消息', status: 'review', nextStep: '等验收', observedUserSig: 'newSig', statusChangedAt: T - 1000, updatedAt: T + 5000 }], [{ id: 'wi:oldnews', title: '旧消息', status: 'continue', samples: ['x'], nextSteps: ['等验收'], sessionKeys: [key], sessionIds: ['session-owner-push'], recentAt: T + 2000 }], { touchedIds: ['wi:oldnews'], now: T + 3000, evidence })
   assert.equal(stale.tasks[0].status, 'review', 'review stays review without a new owner message')
@@ -560,6 +560,37 @@ await ok('owner rollover: active task links inherit new session id/key; done tas
   assert.equal(live.updatedAt, T - 5000, 'link inheritance alone does not fake progress time')
   assert.equal(r.tasks.find((t) => t.id === 't-done').sessionId, 'session-old-owner')
   assert.equal(r.tasks.find((t) => t.id === 't-other').sessionId, 'session-other')
+})
+
+await ok('multi-task shared session: live evidence is broadcast to all active linked tasks, but board status/nextStep are not guessed; current doing beats stale result', () => {
+  const T = new Date(2026, 11, 31, 15, 0, 0).getTime()
+  const key = 'dsh:session-shared-active'; const sid = 'session-shared-active'
+  const item = { id: 'wi:shared-active', title: '共享进展', status: 'continue', samples: ['正在推进新阶段'], nextSteps: ['建议下一步'], recentAt: T + 2000, agents: ['dsh'], roles: [], sessionKeys: [key], sessionIds: [sid] }
+  const evidence = { [key]: { updatedAt: T + 2000, lastUserAt: T + 1500, lastUserText: '老板推进了新阶段', lastAssistantAt: T + 1900, lastAssistantText: '新阶段已开始', userSig: 'sig-new', state: 'continue', doing: '正在推进新阶段', result: '旧阶段已完成结果', nextStep: '继续新阶段验证' } }
+  const tasks = [
+    { id: 't-a', insightId: 'wi:shared-active', title: '任务A', status: 'review', source: 'agent', sessionId: sid, nextStep: 'A等验收', observedUserSig: 'sig-old', statusChangedAt: T - 1000, updatedAt: T - 1000 },
+    { id: 't-b', insightId: 'wi:other', title: '任务B', status: 'doing', source: 'agent', sessionId: sid, nextStep: 'B继续', observedUserSig: 'sig-old', statusChangedAt: T - 1000, updatedAt: T - 1000 },
+  ]
+  const ap = applyProgressToTasks(tasks, [item], { touchedIds: ['wi:shared-active'], now: T + 3000, taskBindings: { 'wi:shared-active': 't-a' }, evidence, ambiguousSessions: new Set([key]) })
+  const a = ap.tasks.find((t) => t.id === 't-a'); const b = ap.tasks.find((t) => t.id === 't-b')
+  assert.equal(a.status, 'review', 'ambiguous session must not auto-reopen task A'); assert.equal(a.nextStep, 'A等验收')
+  assert.equal(b.status, 'doing'); assert.equal(b.nextStep, 'B继续')
+  assert.equal(a.observedResult, '正在推进新阶段', 'current doing must beat stale result while state=continue')
+  assert.equal(b.observedResult, '正在推进新阶段', 'other active task also gets live evidence')
+  assert.equal(b.latestUserText, '老板推进了新阶段')
+  assert.equal(a.latestUserAt, T + 1500); assert.equal(b.latestUserAt, T + 1500)
+  assert.ok(a.sessionKeys.includes(key) && b.sessionKeys.includes(key), 'both tasks get the shared session link')
+  assert.equal(a.syncConflict?.ambiguous, true); assert.equal(b.syncConflict?.ambiguous, true)
+  assert.ok(ap.autoLog.some((x) => x.taskId === 't-b' && x.ambiguous))
+  // 歧义解除后（该会话只剩一张活跃任务）：老板新消息可自动恢复 waiting/review→doing；完成态优先 result
+  const single = applyProgressToTasks([{ id: 't-single', insightId: 'wi:shared-active', title: '单任务', status: 'waiting', source: 'agent', sessionId: sid, nextStep: '等老板', observedUserSig: 'sig-old', statusChangedAt: T - 1000, updatedAt: T - 1000 }], [item], { touchedIds: ['wi:shared-active'], now: T + 3000, taskBindings: { 'wi:shared-active': 't-single' }, evidence, ambiguousSessions: new Set() })
+  assert.equal(single.tasks[0].status, 'doing', 'waiting task reopens to doing on a fresh owner message when attribution is unambiguous')
+  assert.equal(single.tasks[0].nextStep, '继续新阶段验证')
+  assert.ok(!single.tasks[0].syncConflict)
+  const doneEvidence = { [key]: { ...evidence[key], state: 'done', doing: '旧进行中描述', result: '本阶段完成结果', nextStep: '请老板验收' } }
+  const done = applyProgressToTasks([{ id: 't-doneev', insightId: 'wi:shared-active', title: '待验收', status: 'doing', source: 'agent', sessionId: sid, nextStep: '推进中', observedUserSig: 'sig-new', statusChangedAt: T - 1000, updatedAt: T - 1000 }], [item], { touchedIds: ['wi:shared-active'], now: T + 3000, taskBindings: { 'wi:shared-active': 't-doneev' }, evidence: doneEvidence, ambiguousSessions: new Set() })
+  assert.equal(done.tasks[0].status, 'review'); assert.equal(done.tasks[0].observedResult, '本阶段完成结果')
+  assert.equal(done.tasks[0].nextStep, '请老板验收')
 })
 
 console.log(`\n${passed} progress checks passed`)

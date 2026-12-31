@@ -354,7 +354,7 @@ export function apply(ctx, config = {}) {
         if (args.action === 'list') {
           const list = store.loadTasks().filter((t) => !t.archived)
           if (!list.length) return { text: '任务看板是空的。' }
-          return { text: list.map((t) => `${t.id} [${t.status}] ${t.title}${t.agent ? ` [${t.agent}]` : ''}${t.nextStep ? ` → ${t.nextStep}` : ''}${t.observedResult ? ` · 实况：${t.observedResult}${t.observedAt ? `（${new Date(Number(t.observedAt)).toLocaleString('zh-CN', { hour12: false })}）` : ''}` : ''}${t.observedNextStep && t.observedNextStep !== t.nextStep ? ` · 实况建议下一步：${t.observedNextStep}` : ''}${Array.isArray(t.pinnedFields) && t.pinnedFields.length ? ` · 锁定字段：${t.pinnedFields.join(',')}` : ''}${t.syncConflict ? ` · 锁定冲突待确认：${(t.syncConflict.fields || []).join(',')}` : ''}${t.startedAt ? ` · 起 ${t.startedAt}` : ''}${t.nextAt ? ` · 节点 ${t.nextAt} ${t.nextNode || ''}` : ''}${t.due ? ` · 截止 ${t.due}` : ''}${t.resumeWhen ? ` · 恢复条件 ${t.resumeWhen}` : ''}${t.resumeCheckedAt ? ` · 上次复查 ${new Date(Number(t.resumeCheckedAt)).toLocaleString('zh-CN', { hour12: false })}${t.resumeCheckNote ? `（${t.resumeCheckNote}）` : ''}` : ''}${t.resumeProbe ? ` · 自动探针：${probeLabel(t.resumeProbe)}（每 ${Number(t.resumeEveryMinutes) || 60} 分钟，上次 ${t.resumeCheckState || '未查'}）` : ''}${t.doneProbe ? ` · 完成验收探针：${probeLabel(t.doneProbe)}` : ''}${t.reviewNeeded ? ` · 【待老板核对：${t.reviewNote || '盘点疑点'}】` : ''}${t.sessionId ? ` · 会话 ${t.sessionId}` : ''}`).join('\n') }
+          return { text: list.map((t) => `${t.id} [${t.status}] ${t.title}${t.agent ? ` [${t.agent}]` : ''}${t.nextStep ? ` → ${t.nextStep}` : ''}${t.observedResult ? ` · 实况：${t.observedResult}${t.observedAt ? `（${new Date(Number(t.observedAt)).toLocaleString('zh-CN', { hour12: false })}）` : ''}` : ''}${t.observedNextStep && t.observedNextStep !== t.nextStep ? ` · 实况建议下一步：${t.observedNextStep}` : ''}${Array.isArray(t.pinnedFields) && t.pinnedFields.length ? ` · 锁定字段：${t.pinnedFields.join(',')}` : ''}${t.syncConflict ? (t.syncConflict.ambiguous ? ' · 看板待核实：同一会话关联多个活跃任务' : ` · 锁定冲突待确认：${(t.syncConflict.fields || []).join(',')}`) : ''}${t.startedAt ? ` · 起 ${t.startedAt}` : ''}${t.nextAt ? ` · 节点 ${t.nextAt} ${t.nextNode || ''}` : ''}${t.due ? ` · 截止 ${t.due}` : ''}${t.resumeWhen ? ` · 恢复条件 ${t.resumeWhen}` : ''}${t.resumeCheckedAt ? ` · 上次复查 ${new Date(Number(t.resumeCheckedAt)).toLocaleString('zh-CN', { hour12: false })}${t.resumeCheckNote ? `（${t.resumeCheckNote}）` : ''}` : ''}${t.resumeProbe ? ` · 自动探针：${probeLabel(t.resumeProbe)}（每 ${Number(t.resumeEveryMinutes) || 60} 分钟，上次 ${t.resumeCheckState || '未查'}）` : ''}${t.doneProbe ? ` · 完成验收探针：${probeLabel(t.doneProbe)}` : ''}${t.reviewNeeded ? ` · 【待老板核对：${t.reviewNote || '盘点疑点'}】` : ''}${t.sessionId ? ` · 会话 ${t.sessionId}` : ''}`).join('\n') }
         }
         if (args.action === 'no_card') {
           const r = recordSessionNoCard(store, { sessionId: args.sessionId || '', sessionIds: args.sessionIds || [], reason: args.reason || '', now: Date.now() })
@@ -396,7 +396,7 @@ export function apply(ctx, config = {}) {
           const patch = {}
           for (const k of ['title', 'status', 'nextStep', 'due', 'nextAt', 'nextNode', 'startedAt', 'resumeWhen', 'agent', 'notes', 'sessionId']) if (args[k] !== undefined) patch[k] = args[k]
           if (args.sessionIds !== undefined) patch.sessionIds = Array.isArray(args.sessionIds) ? args.sessionIds.map(String).filter(Boolean).slice(0, 30) : []
-          if (args.pinnedFields !== undefined) patch.pinnedFields = cleanPinned(args.pinnedFields)
+          if (args.pinnedFields !== undefined) { patch.pinnedFields = cleanPinned(args.pinnedFields); patch.syncConflict = '' }
           if (cur.reviewNeeded) Object.assign(patch, { reviewNeeded: false, reviewNote: '', reviewFlaggedAt: 0, reviewClearedAt: Date.now() })
           let probeChanged = false
           if (args.resumeProbe !== undefined) {
@@ -582,7 +582,7 @@ export function apply(ctx, config = {}) {
           try {
             const r = syncTasksFromLedger(store.loadTasks(), lg)
             const tk = r.tasks.find((x) => x.insightId === it.id)
-            if (tk) { const mapSt = args.status === 'done' ? 'done' : args.status === 'waiting' ? 'waiting' : 'doing'; if (tk.status !== mapSt) { tk.status = mapSt; tk.updatedAt = Date.now(); r.changed += 1 } }
+            if (tk) { const mapSt = args.status === 'done' ? 'done' : args.status === 'waiting' ? 'waiting' : 'doing'; if (tk.status !== mapSt) { tk.status = mapSt; tk.updatedAt = Date.now(); tk.statusChangedAt = tk.updatedAt; r.changed += 1 } }
             if (r.changed) store.saveTasks(r.tasks)
           } catch { /* ignore */ }
           store.appendAudit({ type: 'insight_status_manual', id: it.id, status: it.status, via: 'tool' })

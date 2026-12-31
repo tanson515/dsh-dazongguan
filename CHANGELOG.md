@@ -2,11 +2,12 @@
 
 ## 未发版（2026-12-31）
 
+- 自检修复（2026-12-31，未发版）：① 同一会话显式关联多个未完成任务（例如两条活跃任务共享同一维护会话）时，无法可靠判定老板这一轮消息/进展属于哪张卡：现在把最新实况广播给所有关联任务，写 `syncConflict.ambiguous` 并在任务列表/简报显示“看板待核实：同一会话关联多个活跃任务”，**不自动改任何任务状态/下一步**；等只剩一张活跃任务、归属无歧义后再按证据回流。② 进行中（`continue`）实况优先取当前 `doing`，完成/验收（`done`）再取 `result`，避免旧 result 冒充当前进展。③ `waiting` 状态收到关联会话的老板新消息也可自动回 `doing`（仅在归属无歧义且字段未锁定时）；`dazongguan_insight setStatus` 改任务状态同步 `statusChangedAt`；重设 `pinnedFields` 时清除旧冲突提示。测试：progress 22 项、engine 58 项，全量 23 套通过（`.tmp/npm-test-task-evidence.log`）。
 - 任务实况回流（未发版）：每轮进展同步先为匹配任务写入实况层（`observedAt`、`observedState`、`observedResult`、`observedNextStep`、最近真实用户/助手消息与时间、`observedUserSig`、`latestActivityAt`）；同步成功但只补会话关联时也会保存绑定，不再丢失 `sessionKeys`。修复同一会话被多个任务共享时旧已完成任务先命中导致活跃任务收不到更新的问题：显式绑定/活跃任务优先，旧 `done` 不再吞进展。
 - 看板自动推进（未发版）：老板在任务关联会话里发新消息/让继续 → `review`/`paused` 自动回 `doing`，并同步实况下一步；证据明确时自动同步 `todo/doing/waiting/review` 的状态与 `nextStep`；`source=agent` 等手工任务不再冻结（实况与正式下一步可更新）；完成只转 `review`、绝不自动 `done`。`dazongguan_task` 新增 `pinnedFields`（`status`/`nextStep`）：自动回流不覆盖锁定字段，只写 `syncConflict` 并在任务列表显示实况与冲突。
 - 巡检门控与简报（未发版）：巡检简报候选只保留 `todo/doing`；等待老板拍板/验收（`review/waiting`）默认不出现于候选、不参与每小时提醒，仅在本地早晚汇总窗口（08:00–10:00、20:00–22:00）汇总一次，新结果仍由系统即时投递。每个候选显示真实最近活动、最新实况、老板最新消息、看板待回流/锁定冲突；最近活动取任务时间+实况时间+关联会话最新事件；工人不得按旧 `nextStep` 判停滞。提醒冷却按 `taskId + reasonType` 与证据时间：同任务同原因未过期内换文案不重复叫醒，新证据立即解除；汇总类 8 小时一次；无 `taskId` 保留原 hash 冷却兜底。
 - 会话换新继承（未发版）：owner 上下文换会话完成后，把未完成任务的会话关联继承到新会话（旧 id 保留在 `sessionIds`），后续进展可回流到原任务；已 done/归档任务不改写。
-- 测试（未发版）：全量 23 套通过（`progress` 21 项、`engine` 58 项、`session-rollover` 6 项等）；新增旧 done 任务共享会话不抢占、老板新消息自动 `review/paused→doing`、锁定与冲突、等待验收门控/早晚汇总/任务级冷却/新证据解除、换会话关联继承回归。
+- 测试（未发版）：全量 23 套通过（`progress` 22 项、`engine` 58 项、`session-rollover` 6 项等）；新增旧 done 任务共享会话不抢占、老板新消息自动 `review/paused→doing`、锁定与冲突、等待验收门控/早晚汇总/任务级冷却/新证据解除、换会话关联继承回归。
 
 ## 0.5.0（2026-12-31）
 
