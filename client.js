@@ -102,16 +102,24 @@ window.__ModuleLoader__.load({
       pending: ['待通知', 'Pending'], offered: ['等您决定', 'Needs you'], accepted: ['已采纳', 'Accepted'], rejected: ['已拒绝', 'Rejected'], expired: ['已过期', 'Expired'],
     }
     const TRIGGER_INFO = {
-      E2: ['心跳巡检', '唤醒大总管；自动运行只复查有效 auto 且非歧义的暂停/工作单并遵守推进策略，手动触发保留全量复查', 'Heartbeat — automatic runs only review effective-auto, non-ambiguous paused/runtime work under advance policy; manual runs keep the full review'],
+      E2: ['心跳巡检', '唤醒大总管并运行智能心跳/巡检；自动运行的暂停/工作单复查块只带有效 auto 且非歧义的暂停任务与到期工作单，手动触发保留全量复查', 'Heartbeat — wakes the butler and runs smart patrols; automatic paused/runtime-work review blocks only include effective-auto, non-ambiguous tasks and due work, while manual runs keep the full review'],
       E5: ['了解你', '看 DSH / opencode / Hermes 的会话 → 工作项 / 习惯 / 助手一览；新任务交大总管深入调研写任务档案', 'Getting to know you — scan sessions and hand new tasks to 大总管 for dossiers'],
       E6: ['任务与会话巡检', '合并检查：会话发现、会话卡住/未收尾、任务结果、看板到期/卡住、白天新会话进展同步（原 E6/E7/E9 + 新增进展核对）；看板提醒只针对有效 auto 且非歧义的待办/进行中任务', 'Merged task & session patrol (discovery / pending / job results / board) + daytime progress sync; board reminders apply only to effective-auto, non-ambiguous todo/doing tasks'],
       E7: ['任务完成 / 失败', '跟踪的会话与 DSH 定时任务结果', 'Job results check'],
       E9: ['任务看板巡检（已并入 E6）', '历史名称；现由 E6 看板子检查处理到期 / 卡住提醒，仅针对有效 auto 且非歧义的待办/进行中任务', 'Legacy name; merged into E6 board check for effective-auto, non-ambiguous todo/doing tasks'],
     }
 
+    function finiteMs(ms) {
+      const n = Number(ms)
+      if (!Number.isFinite(n) || n <= 0) return 0
+      const v = n < 1e11 ? n * 1000 : n // 兼容秒级遗留数据；正常字段均为毫秒
+      return v <= 8640000000000000 ? v : 0
+    }
     function fmtTime(ms) {
-      if (!ms) return '—'
-      const d = new Date(ms); const p = (n) => String(n).padStart(2, '0')
+      const n = finiteMs(ms)
+      if (!n) return '—'
+      const d = new Date(n); if (!Number.isFinite(d.getTime())) return '—'
+      const p = (n) => String(n).padStart(2, '0')
       return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
     }
     function fmtBytes(n) {
@@ -458,11 +466,16 @@ window.__ModuleLoader__.load({
       for (const k of TASK_ORDER) tasksBy[k].sort((x, y) => (Number(y.updatedAt) || 0) - (Number(x.updatedAt) || 0))
       const taskOpen = (k) => (Object.prototype.hasOwnProperty.call(taskFold, k) ? !!taskFold[k] : !!TASK_DEFAULT_OPEN[k])
       const setAllTasks = (open) => { const m = {}; for (const k of TASK_ORDER) m[k] = open; setTaskFold(m) }
+      const hasTaskConflict = (tk) => {
+        const sync = tk && tk.syncConflict
+        if (!sync || typeof sync !== 'object' || Array.isArray(sync)) return false
+        return !!sync.ambiguous || (Array.isArray(sync.fields) && sync.fields.length > 0) || !!sync.observedNextStep
+      }
       const taskPreview = (stt, list, max = 3) => {
         if (!list.length) return '无'
         const part = list.slice(0, max).map((tk) => {
           const title = String(tk.title || '').slice(0, 20)
-          const flag = (tk.syncConflict ? (tk.syncConflict.ambiguous ? '⚠ ' : '🔒 ') : '') + (tk.pendingOwnerSig ? '⏳ ' : '')
+          const flag = (hasTaskConflict(tk) ? (tk.syncConflict.ambiguous ? '⚠ ' : '🔒 ') : '') + (tk.pendingOwnerSig ? '⏳ ' : '')
           if (stt === 'paused') return flag + title + (tk.resumeWhen ? '（' + String(tk.resumeWhen).slice(0, 22) + '）' : '')
           if (stt === 'done') return flag + title
           return flag + title + (tk.nextStep ? ' — ' + String(tk.nextStep).slice(0, 24) : '')
@@ -472,9 +485,10 @@ window.__ModuleLoader__.load({
       const tdStyle = { padding: '11px 10px', borderTop: '1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2))', verticalAlign: 'top', fontSize: 12.5, lineHeight: 1.65 }
       const thStyle = { padding: '8px 10px', textAlign: 'left', fontWeight: 600, fontSize: 11, color: 'var(--dsw-alias-label-tertiary)', whiteSpace: 'nowrap', letterSpacing: '.02em' }
       const agoText = (ms) => {
-        const n = Number(ms) || 0
+        const n = finiteMs(ms)
         if (!n) return ''
         const diff = Date.now() - n
+        if (diff < -60000) return T('时间异常', 'time anomaly')
         if (diff < 60000) return T('刚刚', 'just now')
         const mins = Math.floor(diff / 60000)
         if (mins < 60) return T(`${mins} 分钟前`, `${mins}m ago`)
@@ -482,7 +496,8 @@ window.__ModuleLoader__.load({
         if (hrs < 24) return T(`${hrs} 小时前`, `${hrs}h ago`)
         return T(`${Math.floor(hrs / 24)} 天前`, `${Math.floor(hrs / 24)}d ago`)
       }
-      const lastActivityOf = (tk) => Math.max(Number(tk.latestActivityAt) || 0, Number(tk.liveAt) || 0, Number(tk.observedAt) || 0, Number(tk.latestUserAt) || 0, Number(tk.latestAssistantAt) || 0, Number(tk.progressAt) || 0)
+      const lastActivityOf = (tk) => Math.max(finiteMs(tk.latestActivityAt), finiteMs(tk.liveAt), finiteMs(tk.observedAt), finiteMs(tk.latestUserAt), finiteMs(tk.latestAssistantAt), finiteMs(tk.progressAt))
+      const clipUi = (s, n) => { const t = String(s || ''); return t.length > n ? t.slice(0, n) + '…' : t }
       const liveStateLabel = (tk) => {
         const live = { running: T('进行中', 'running'), ended: T('已结束', 'ended'), failed: T('失败', 'failed') }[tk.liveTurnState]
         if (live) return live
@@ -490,7 +505,7 @@ window.__ModuleLoader__.load({
       }
       const taskFlags = (tk) => {
         const out = []
-        const sync = tk.syncConflict && typeof tk.syncConflict === 'object' ? tk.syncConflict : null
+        const sync = hasTaskConflict(tk) ? tk.syncConflict : null
         if (sync) {
           if (sync.ambiguous) {
             const sk = sync.sessionKey ? ` · ${String(sync.sessionKey).replace(/^[^:]+:/, '').slice(0, 28)}` : ''
@@ -500,26 +515,26 @@ window.__ModuleLoader__.load({
             out.push(h('div', { key: 'pin', style: { ...S.meta, color: '#B45309', fontWeight: 600, marginBottom: 3 } }, `🔒 ${T('锁定冲突待确认', 'Pinned-field conflict')}：${fields || T('已锁定字段', 'pinned fields')}${sync.observedNextStep ? ` · ${T('实况建议下一步', 'observed next step')}：${String(sync.observedNextStep).slice(0, 120)}` : ''}`))
           }
         }
-        if (tk.pendingOwnerSig) out.push(h('div', { key: 'pending', style: { ...S.meta, color: '#6b4fa0', marginBottom: 3 } }, `⏳ ${T('待重放老板消息', 'Pending owner message')}${tk.pendingOwnerText ? `：${String(tk.pendingOwnerText).slice(0, 140)}` : ''}${tk.pendingOwnerAt ? ` · ${fmtTime(tk.pendingOwnerAt)}` : ''}`))
+        if (tk.pendingOwnerSig) out.push(h('div', { key: 'pending', title: String(tk.pendingOwnerText || ''), style: { ...S.meta, color: '#6b4fa0', marginBottom: 3 } }, `⏳ ${T('待重放老板消息', 'Pending owner message')}${tk.pendingOwnerText ? `：${clipUi(tk.pendingOwnerText, 140)}` : ''}${tk.pendingOwnerAt ? ` · ${fmtTime(tk.pendingOwnerAt)}` : ''}`))
         if (Array.isArray(tk.pinnedFields) && tk.pinnedFields.length) out.push(h('div', { key: 'locks', style: S.meta }, `🔒 ${T('已锁定字段', 'Pinned fields')}：${tk.pinnedFields.join(' / ')}`))
-        return out.length ? h('div', { style: { marginBottom: 3 } }, out) : null
+        return out.length ? h('div', { style: { marginBottom: 3, wordBreak: 'break-word', overflowWrap: 'anywhere' } }, out) : null
       }
       const evidenceView = (tk) => {
-        const observedResult = String(tk.observedResult || tk.progressNote || '').trim()
+        const observedResult = String(tk.observedResult || '').trim() || String(tk.progressNote || '').trim()
         const observedNextStep = String(tk.observedNextStep || '').trim()
         const latestUserText = String(tk.latestUserText || '').trim()
         const latestAssistantText = String(tk.latestAssistantText || '').trim()
         const updatedAt = lastActivityOf(tk)
-        const state = liveStateLabel(tk)
+        const state = tk.status === 'done' ? '' : liveStateLabel(tk)
         const showNext = observedNextStep && observedNextStep !== String(tk.nextStep || '').trim()
         if (!observedResult && !showNext && !latestUserText && !latestAssistantText && !updatedAt && !state) return null
         const blocks = []
         blocks.push(h('div', { key: 'head', style: { ...S.meta, fontWeight: 600 } }, `📡 ${T('实况', 'Live')}${updatedAt ? ` · ${T('更新', 'updated')} ${fmtTime(updatedAt)}（${agoText(updatedAt)}）` : ''}${state ? ` · ${state}` : ''}`))
-        if (observedResult) blocks.push(h('div', { key: 'obs', style: S.meta }, `${T('最新实况', 'Latest evidence')}：${observedResult.slice(0, 240)}`))
-        if (showNext) blocks.push(h('div', { key: 'obsNext', style: S.meta }, `${T('实况建议下一步', 'Observed next step')}：${observedNextStep.slice(0, 180)}`))
-        if (latestUserText) blocks.push(h('div', { key: 'user', style: S.meta }, `👤 ${T('老板最新说', 'Owner latest')}${tk.latestUserAt ? `（${fmtTime(tk.latestUserAt)}）` : ''}：${latestUserText.slice(0, 180)}`))
-        if (latestAssistantText) blocks.push(h('div', { key: 'assistant', style: S.meta }, `🤖 ${T('助手最新', 'Assistant latest')}${tk.latestAssistantAt ? `（${fmtTime(tk.latestAssistantAt)}）` : ''}：${latestAssistantText.slice(0, 220)}`))
-        return h('div', { style: { marginTop: 5, padding: '5px 8px', borderRadius: 7, background: 'var(--dsw-alias-bg-layer-2)', borderLeft: '2px solid var(--dsw-alias-border-l2)' } }, blocks)
+        if (observedResult) blocks.push(h('div', { key: 'obs', title: observedResult, style: S.meta }, `${T('最新实况', 'Latest evidence')}：${clipUi(observedResult, 240)}`))
+        if (showNext) blocks.push(h('div', { key: 'obsNext', title: observedNextStep, style: S.meta }, `${T('实况建议下一步', 'Observed next step')}：${clipUi(observedNextStep, 180)}`))
+        if (latestUserText) blocks.push(h('div', { key: 'user', title: latestUserText, style: S.meta }, `👤 ${T('老板最新说', 'Owner latest')}${tk.latestUserAt ? `（${fmtTime(tk.latestUserAt)}）` : ''}：${clipUi(latestUserText, 180)}`))
+        if (latestAssistantText) blocks.push(h('div', { key: 'assistant', title: latestAssistantText, style: S.meta }, `🤖 ${T('助手最新', 'Assistant latest')}${tk.latestAssistantAt ? `（${fmtTime(tk.latestAssistantAt)}）` : ''}：${clipUi(latestAssistantText, 220)}`))
+        return h('div', { style: { marginTop: 5, padding: '5px 8px', borderRadius: 7, background: 'var(--dsw-alias-bg-layer-2)', borderLeft: '2px solid var(--dsw-alias-border-l2)', wordBreak: 'break-word', overflowWrap: 'anywhere' } }, blocks)
       }
       const goCell = (tk) => {
         const review = tk.reviewNeeded ? h('div', { style: { ...S.meta, color: '#B45309', fontWeight: 600, marginBottom: 3 } }, `⚠ ${T('待老板核对', 'Needs review')}：${String(tk.reviewNote || '').slice(0, 180) || T('昨晚盘点发现疑点', 'Nightly inventory doubt')}`) : null

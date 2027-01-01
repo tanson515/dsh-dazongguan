@@ -61,11 +61,19 @@ function overview(onboardingDone = false, onboardingStage) {
         id: 'task-amb-1', title: '共享会话歧义任务', status: 'waiting', nextStep: '等老板拍板', source: 'insight', agent: 'dsh', insightId: 'wi:amb-1',
         syncConflict: { fields: ['status', 'nextStep'], ambiguous: true, sessionKey: 'dsh:session-shared', observedNextStep: '等老板拍板', at: Date.now() - 10000 },
       },
+      {
+        id: 'task-edge-1', title: '边界任务', status: 'doing', nextStep: '边界下一步', source: 'insight', agent: 'dsh', insightId: 'wi:edge-1',
+        syncConflict: { fields: [], observedNextStep: '' }, pendingOwnerText: '残留文本但无 sig', observedResult: '   ', progressNote: '真实进展', latestActivityAt: Infinity, latestUserAt: 1234567890,
+      },
+      {
+        id: 'task-edge-2', title: '未来时间任务', status: 'doing', nextStep: '未来下一步', source: 'insight', agent: 'dsh', insightId: 'wi:edge-2',
+        observedResult: '未来实况', latestActivityAt: Date.now() + 365 * 86400000,
+      },
       { id: 'task-mesh-t_x', title: '派活任务', status: 'waiting', nextStep: '正在执行（opencode）', source: 'dispatch', agent: 'opencode', meshTaskId: 't_x', resultSummary: '派活结果摘要' },
       { id: 'task-2', title: '待验收任务', status: 'review', nextStep: '', source: 'insight', agent: 'hermes', insightId: 'wi:2' },
       { id: 'task-3', title: '暂停任务', status: 'paused', resumeWhen: '等摄像头到货', nextStep: '到货前不推进', source: 'insight', agent: 'opencode', insightId: 'wi:3' },
       { id: 'task-watch-check-1', title: '查看：测试关注', status: 'done', archived: true, source: 'watch-check', agent: '大总管', resultSummary: '无新变化' },
-      { id: 'task-proactive-1', title: '主动建议任务', status: 'done', source: 'proactive', agent: '大总管', notes: '来自主动建议：补一份验证说明', resultSummary: '已采纳处理' },
+      { id: 'task-proactive-1', title: '主动建议任务', status: 'done', source: 'proactive', agent: '大总管', notes: '来自主动建议：补一份验证说明', resultSummary: '已采纳处理', observedResult: '主动建议已完成', liveTurnState: 'running', latestActivityAt: Date.now() - 60000 },
     ] : [],
     dossiers: onboardingDone ? {
       'task-1': {
@@ -148,6 +156,15 @@ assert.ok(text.includes('活动 ') && /\d{2}-\d{2} \d{2}:\d{2}/.test(text), 'lat
 assert.ok(text.includes('锁定冲突待确认') && text.includes('已锁定字段：status'), 'pinned conflict and locked fields rendered')
 assert.ok(text.includes('待重放老板消息') && text.includes('待重放的老板消息'), 'pending owner replay rendered')
 assert.ok(text.includes('看板待核实：同一会话关联多个未完成任务'), 'ambiguous shared-session banner rendered')
+const edgeRow = [...document.querySelectorAll('.dzg-task-row')].find((r) => r.textContent.includes('边界任务'))
+assert.ok(edgeRow, 'edge task row rendered')
+assert.ok(edgeRow.textContent.includes('真实进展'), 'whitespace observedResult falls back to progressNote')
+assert.ok(!edgeRow.textContent.includes('NaN-NaN'), 'non-finite timestamp does not render NaN')
+assert.ok(!edgeRow.textContent.includes('20798 天前'), 'seconds timestamp is normalised instead of rendered as 1970/20798 days')
+assert.ok(!edgeRow.textContent.includes('锁定冲突待确认') && !edgeRow.textContent.includes('已锁定字段'), 'empty syncConflict object is not rendered as pinned conflict')
+assert.ok(!edgeRow.textContent.includes('待重放老板消息'), 'stale pendingOwnerText without pendingOwnerSig is not rendered')
+const futureRow = [...document.querySelectorAll('.dzg-task-row')].find((r) => r.textContent.includes('未来时间任务'))
+assert.ok(futureRow && futureRow.textContent.includes('时间异常') && !futureRow.textContent.includes('刚刚'), 'far-future timestamp shows time anomaly instead of just now')
 assert.ok(text.includes('了解你'), 'insight badge rendered')
 assert.ok(text.includes('派活'), 'dispatch badge rendered')
 assert.ok(text.includes('派活结果摘要'), 'dispatch result rendered')
@@ -176,6 +193,8 @@ await new Promise((r) => setTimeout(r, 30))
 text = document.getElementById('root').textContent
 assert.ok(text.includes('进度 / 说明'), 'tables shown after expand all')
 assert.ok(text.includes('主动建议任务') && text.includes('主动建议'), 'proactive-source task badge rendered')
+const doneLiveRow = [...document.querySelectorAll('.dzg-task-row')].find((r) => r.textContent.includes('主动建议任务'))
+assert.ok(doneLiveRow && doneLiveRow.textContent.includes('主动建议已完成') && !doneLiveRow.textContent.includes('进行中'), 'done task does not show stale running turn state')
 assert.ok([...document.querySelectorAll('button')].some((b) => b.textContent.trim() === '归档'), 'done task has an archive button')
 assert.ok([...document.querySelectorAll('button')].some((b) => b.textContent.includes('归档全部已完成')), 'bulk archive control for completed tasks rendered')
 console.log('render ok (tasks):', text.slice(0, 90).replace(/\s+/g, ' '))
@@ -233,7 +252,7 @@ await act(async () => { trigBtn.click() })
 await new Promise((r) => setTimeout(r, 40))
 text = document.getElementById('root').textContent
 assert.ok(text.includes('心跳巡检'), 'E2 heartbeat rendered')
-assert.ok(text.includes('自动运行只复查有效 auto 且非歧义的暂停/工作单'), 'E2 trigger description matches effective-auto gating')
+assert.ok(text.includes('自动运行的暂停/工作单复查块只带有效 auto 且非歧义的暂停任务与到期工作单'), 'E2 trigger description matches effective-auto gating')
 assert.ok([...document.querySelectorAll('input[type="number"]')].some((i) => i.value === '60'), 'trigger cadence editable and rendered')
 assert.ok(!text.includes('添加自定义事件'), 'legacy custom watch/social form removed')
 console.log('render ok (triggers):', text.slice(0, 90).replace(/\s+/g, ' '))
