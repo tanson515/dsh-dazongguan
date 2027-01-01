@@ -163,9 +163,9 @@ await ok('SELF-REVIEW 2026-12-29: formatDispatchSessions/taskCancelPatch 支持 
   assert.deepEqual(visible.map((x) => x.id), ['session-real'])
   const meshTask = { id: 't_cancel', status: 'cancelled', cancelledAt: '2026-12-30T00:01:00.000Z', cancelReason: 'user' }
   const active = taskCancelPatch({ id: 'task-1', status: 'doing', meshTaskId: 't_cancel', nextStep: '正在执行' }, meshTask, 1798559000000)
-  assert.equal(active.status, 'waiting'); assert.equal(active.meshStatus, 'cancelled'); assert.equal(active.trackedDone, true); assert.equal(active.notified, true); assert.ok(active.nextStep.includes('已取消'))
+  assert.equal(active.status, 'waiting'); assert.equal(active.meshStatus, 'cancelled'); assert.equal(active.trackedDone, true); assert.equal(active.notified, true); assert.equal(active.pendingSessionBind, false); assert.ok(active.nextStep.includes('已取消'))
   const review = taskCancelPatch({ id: 'task-2', status: 'review', meshTaskId: 't_cancel', nextStep: '等确认' }, meshTask, 1798559000000)
-  assert.equal(review.status, undefined, 'non-active task status preserved'); assert.equal(review.nextStep, undefined); assert.equal(review.meshStatus, 'cancelled')
+  assert.equal(review.status, undefined, 'non-active task status preserved'); assert.equal(review.nextStep, undefined); assert.equal(review.meshStatus, 'cancelled'); assert.equal(review.pendingSessionBind, false)
   assert.equal(taskCancelPatch({ id: 'task-3', status: 'doing', meshTaskId: 'other' }, meshTask, 1), null)
 })
 

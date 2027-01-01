@@ -201,6 +201,14 @@ await ok('override 生命周期：只豁免重开当时的会话快照，新会�
   assert.equal(archiveOverrideApplies({ ...old, ...prep.patch }), true)
   assert.equal(archiveOverrideApplies({ ...old, ...prep.patch, sessionKeys: ['dsh:old', 'dsh:new'] }), false, 'new bound session invalidates the old override snapshot')
   assert.equal(archiveOverrideApplies({ ...old, sessionKeys: ['dsh:old'], archivedSessionClosedAt: T, archivedSessionManualOverrideAt: T }), true, 'legacy override without snapshot keeps shielding')
+  const reopened = { id: 't-reopened', status: 'waiting', sessionKeys: ['dsh:old'], archivedSessionClosedAt: T + 10, archivedSessionManualOverrideAt: T + 20, archivedSessionOverrideKeys: ['dsh:old'] }
+  assert.equal(isTaskClosedByArchivedSession(reopened), false, 'already reopened task is open')
+  assert.equal(isTaskClosedByArchivedSession({ ...reopened, sessionKeys: ['dsh:old', 'dsh:new'] }), false, 'status edits on an already reopened task must not see it as closed and refresh the snapshot')
+  const invalidated = { ...reopened, status: 'doing', sessionKeys: ['dsh:old', 'dsh:new'] }
+  const blockInvalidated = prepareDispatchExistingTask(invalidated, new Set(['dsh:old', 'dsh:new']), T + 30)
+  assert.equal(blockInvalidated.blocked, true, 'snapshot invalidated with all linked sessions archived must be blocked until reconcile')
+  const stillActive = prepareDispatchExistingTask({ ...invalidated, sessionKeys: ['dsh:old', 'dsh:new'] }, new Set(['dsh:old']), T + 30)
+  assert.equal(stillActive.blocked, false); assert.equal(stillActive.patch, null, 'new active session means normal active task, no extra override')
   const s = mkStore('override-lifecycle')
   s.saveTasks([{ ...old, ...prep.patch }])
   assert.equal(reconcileArchivedSessionTasks(s, new Set(['dsh:old']), T + 10).changed, 0, 'override still covers old archived key')
@@ -221,6 +229,7 @@ await ok('override 生命周期：只豁免重开当时的会话快照，新会�
   // 发送锁短时有效；过期后不再阻塞收尾（崩溃/失败回滚兜底）
   const guarded = { id: 't-guard', status: 'doing', dispatchPendingAt: T, sessionKeys: ['dsh:g'] }
   assert.equal(taskHasInFlightDispatch(guarded, T + 1000), true)
+  assert.equal(taskHasInFlightDispatch(guarded, T - 1), true, 'tiny clock rollback still respects lock')
   assert.equal(taskHasInFlightDispatch(guarded, T + 6 * 60 * 1000), false)
   const s3 = mkStore('dispatch-pending-ttl')
   s3.saveTasks([guarded])
