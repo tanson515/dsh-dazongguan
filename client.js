@@ -516,6 +516,7 @@ window.__ModuleLoader__.load({
           }
         }
         if (tk.pendingOwnerSig) out.push(h('div', { key: 'pending', title: String(tk.pendingOwnerText || ''), style: { ...S.meta, color: '#6b4fa0', marginBottom: 3 } }, `⏳ ${T('待重放老板消息', 'Pending owner message')}${tk.pendingOwnerText ? `：${clipUi(tk.pendingOwnerText, 140)}` : ''}${tk.pendingOwnerAt ? ` · ${fmtTime(tk.pendingOwnerAt)}` : ''}`))
+        if (tk.archivedSessionPendingConfirm) out.push(h('div', { key: 'archived-pending', style: { ...S.meta, color: '#B45309', fontWeight: 600, marginBottom: 3 } }, `📦 ${T('关联会话已归档，待确认是否完成（状态被锁定，未自动改动）', 'Linked sessions archived; pending confirmation (status pinned, not auto-changed)')}`))
         if (Array.isArray(tk.pinnedFields) && tk.pinnedFields.length) out.push(h('div', { key: 'locks', style: S.meta }, `🔒 ${T('已锁定字段', 'Pinned fields')}：${tk.pinnedFields.join(' / ')}`))
         return out.length ? h('div', { style: { marginBottom: 3, wordBreak: 'break-word', overflowWrap: 'anywhere' } }, out) : null
       }

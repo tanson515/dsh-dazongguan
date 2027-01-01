@@ -6,7 +6,7 @@ import { meshFetch } from './lib/mesh.js'
 import { createToolDependencyManager } from './lib/tool-deps.js'
 import { createStore, defaultDataDir, sanitizeTrigger, localDateString, onboardingStageOf } from './lib/store.js'
 import { createEngine } from './lib/engine.js'
-import { syncTasksFromLedger, buildAgentDirectory, readDshArchivedIds } from './lib/insight.js'
+import { syncTasksFromLedger, buildAgentDirectory, readDshArchivedIds, readArchivedSessionKeys } from './lib/insight.js'
 import { hashId } from './lib/sources.js'
 import { watchFrequencyLabel } from './lib/watch.js'
 import { dispatchBoardCopy } from './lib/plain.js'
@@ -22,6 +22,7 @@ import { dispatchMessageHash } from './lib/dispatch-session-bind.js'
 import { compactToolSchemas } from './lib/tool-schema-compact.js'
 import { PROGRESS_PINNABLE_FIELDS, consumePendingOwner, PENDING_OWNER_FIELDS, pendingOwnerClearPatch } from './lib/progress.js'
 import { taskAdvancePolicy } from './lib/heartbeat.js'
+import { prepareDispatchExistingTask } from './lib/archived-sessions.js'
 
 export const name = 'dazongguan'
 
@@ -475,10 +476,12 @@ export function apply(ctx, config = {}) {
           if (manualBoardEdit) consumePendingOwner(cur)
           const nextStatus = patch.status !== undefined ? patch.status : (rr.patch && rr.patch.status !== undefined ? rr.patch.status : cur.status)
           if (nextStatus !== cur.status) patch.statusChangedAt = Date.now()
-          // 老板显式把归档会话自动结案/待确认任务改成非 done 状态：视为人工重开，之后不再被同一归档标记反复关闭。
-          if (cur.archivedSessionClosedAt && nextStatus !== cur.status && nextStatus !== 'done') {
-            patch.archivedSessionManualOverrideAt = Date.now()
-            patch.archivedSessionPendingConfirm = false
+          // 老板显式改状态：非 done 视为人工重开（不再被归档标记反复关闭）；改成 done 清除待确认标记。
+          if (cur.archivedSessionClosedAt && nextStatus !== cur.status) {
+            if (nextStatus !== 'done') {
+              patch.archivedSessionManualOverrideAt = Date.now()
+              patch.archivedSessionPendingConfirm = false
+            } else patch.archivedSessionPendingConfirm = undefined
           }
           const updated = persistTaskUpdate(store, cur, patch, { clearPending: manualBoardEdit })
           if (rr.audit) store.appendAudit(rr.audit)
@@ -638,9 +641,11 @@ export function apply(ctx, config = {}) {
               const beforeTk = JSON.stringify(tk)
               consumePendingOwner(tk)
               const mapSt = args.status === 'done' ? 'done' : args.status === 'waiting' ? 'waiting' : 'doing'
-              if (tk.archivedSessionClosedAt && tk.status !== mapSt && mapSt !== 'done') {
-                tk.archivedSessionManualOverrideAt = Date.now()
-                tk.archivedSessionPendingConfirm = false
+              if (tk.archivedSessionClosedAt && tk.status !== mapSt) {
+                if (mapSt !== 'done') {
+                  tk.archivedSessionManualOverrideAt = Date.now()
+                  tk.archivedSessionPendingConfirm = false
+                } else delete tk.archivedSessionPendingConfirm
               }
               if (tk.status !== mapSt) { tk.status = mapSt; tk.updatedAt = Date.now(); tk.statusChangedAt = tk.updatedAt }
               if (JSON.stringify(tk) !== beforeTk) r.changed += 1
@@ -763,6 +768,14 @@ export function apply(ctx, config = {}) {
             existingTask = store.loadTasks().find((t) => t.id === existingId && !t.archived)
             if (!existingTask) return { text: `existingTaskId 找不到未归档任务 ${existingId}；未发出派活。请先 dazongguan_task action=list 核对 id。` }
             if (existingTask.status === 'paused') return { text: `任务 ${existingId} 还是 paused；未发出派活。必须先实测恢复条件，并用 dazongguan_task action=update 写 status=doing + resumeCheckNote 记下结果，再带 existingTaskId 续派。` }
+            const archivedKeysForDispatch = await readArchivedSessionKeys().catch(() => new Set())
+            const dispatchPrep = prepareDispatchExistingTask(existingTask, archivedKeysForDispatch, Date.now())
+            if (dispatchPrep.blocked) return { text: `任务 ${existingId} 已因关联会话归档自动结案；未发出派活。若要继续，请先用 dazongguan_task action=update 把 status 改为非 done 状态（如 doing）显式重开，再带 existingTaskId 续派。` }
+            if (dispatchPrep.patch) {
+              store.patchTask(existingTask.id, dispatchPrep.patch, { touch: false })
+              existingTask = store.loadTasks().find((t) => t.id === existingId) || { ...existingTask, ...dispatchPrep.patch }
+              store.appendAudit({ type: 'task_archive_reopened_by_dispatch', taskId: existingTask.id })
+            }
           }
           const route = planDispatchRoute({ existingTask, agent: args.agent, session: args.session || '', newSession: args.newSession === true, cwd: args.cwd || '' })
           if (!route.ok) return { text: '未发出派活：' + route.error }

@@ -58,7 +58,7 @@ function overview(onboardingDone = false, onboardingStage) {
         liveAt: Date.now() - 60000, liveTurnState: 'running', latestActivityAt: Date.now() - 60000, progressNote: '实况最新进展', progressAt: Date.now() - 60000,
       },
       {
-        id: 'task-amb-1', title: '共享会话歧义任务', status: 'waiting', nextStep: '等老板拍板', source: 'insight', agent: 'dsh', insightId: 'wi:amb-1',
+        id: 'task-amb-1', title: '共享会话歧义任务', status: 'waiting', nextStep: '等老板拍板', source: 'insight', agent: 'dsh', insightId: 'wi:amb-1', archivedSessionPendingConfirm: true,
         syncConflict: { fields: ['status', 'nextStep'], ambiguous: true, sessionKey: 'dsh:session-shared', observedNextStep: '等老板拍板', at: Date.now() - 10000 },
       },
       {
@@ -156,6 +156,7 @@ assert.ok(text.includes('活动 ') && /\d{2}-\d{2} \d{2}:\d{2}/.test(text), 'lat
 assert.ok(text.includes('锁定冲突待确认') && text.includes('已锁定字段：status'), 'pinned conflict and locked fields rendered')
 assert.ok(text.includes('待重放老板消息') && text.includes('待重放的老板消息'), 'pending owner replay rendered')
 assert.ok(text.includes('看板待核实：同一会话关联多个未完成任务'), 'ambiguous shared-session banner rendered')
+assert.ok(text.includes('关联会话已归档，待确认是否完成（状态被锁定，未自动改动）'), 'archived-session pending confirmation badge rendered')
 const edgeRow = [...document.querySelectorAll('.dzg-task-row')].find((r) => r.textContent.includes('边界任务'))
 assert.ok(edgeRow, 'edge task row rendered')
 assert.ok(edgeRow.textContent.includes('真实进展'), 'whitespace observedResult falls back to progressNote')
