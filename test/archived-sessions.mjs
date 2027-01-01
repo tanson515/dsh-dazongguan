@@ -150,7 +150,7 @@ await ok('边界：部分归档/无关联/任务自身归档不动；rollover �
     { id: 't-roll', title: 'rollover 继承会话', status: 'doing', sessionId: 'new', sessionIds: ['old', 'new'], sessionKeys: ['dsh:old', 'dsh:new'], updatedAt: old },
     { id: 't-override', title: '人工重开', status: 'doing', sessionKeys: ['dsh:o'], archivedSessionClosedAt: T - 5000, archivedSessionClosedReason: 'linked_sessions_archived', archivedSessionManualOverrideAt: T - 4000, updatedAt: old },
     { id: 't-done-pin', title: '已 done 且锁状态', status: 'done', pinnedFields: ['status'], doneProbe: { kind: 'file', path: 'D:/x' }, sessionKeys: ['dsh:dp'], updatedAt: old },
-    { id: 't-pinned-done-cleanup', title: '待确认标记残留清理', status: 'done', pinnedFields: ['status'], archivedSessionClosedAt: T - 5000, archivedSessionClosedReason: 'linked_sessions_archived', archivedSessionPendingConfirm: true, sessionKeys: ['dsh:pdc'], updatedAt: old },
+    { id: 't-pinned-done-cleanup', title: '待确认标记残留清理', status: 'done', pinnedFields: ['status'], archivedSessionClosedAt: T - 5000, archivedSessionClosedReason: 'linked_sessions_archived', archivedSessionPendingConfirm: true, nextStep: ARCHIVED_CLOSED_PENDING_NOTICE, resultSummary: ARCHIVED_CLOSED_PENDING_NOTICE, sessionKeys: ['dsh:pdc'], updatedAt: old },
     { id: 't-legacy-override', title: '旧版人工重开摘要清理', status: 'waiting', archivedSessionClosedAt: T - 5000, archivedSessionManualOverrideAt: T - 4000, resultSummary: ARCHIVED_CLOSED_SUMMARY, nextStep: ARCHIVED_CLOSED_PENDING_NOTICE, sessionKeys: ['dsh:lo'], updatedAt: old },
   ])
   const keys = new Set(['dsh:a', 'dsh:c', 'dsh:d', 'dsh:old', 'dsh:o', 'dsh:dp', 'dsh:pdc', 'dsh:lo'])
@@ -163,7 +163,7 @@ await ok('边界：部分归档/无关联/任务自身归档不动；rollover �
   assert.equal(by('t-roll').status, 'doing'); assert.ok(!('archivedSessionClosedAt' in by('t-roll')), 'old archived + new active rollover must stay open')
   assert.equal(by('t-done').status, 'done'); assert.ok(isTaskClosedByArchivedSession(by('t-done'))); assert.ok(!('doneProbe' in by('t-done'))); assert.equal(by('t-done').updatedAt, old, 'already-done marking must not refresh updatedAt')
   const donePin = by('t-done-pin'); assert.equal(donePin.status, 'done'); assert.ok(isTaskClosedByArchivedSession(donePin)); assert.ok(!('doneProbe' in donePin)); assert.ok(!('archivedSessionPendingConfirm' in donePin), 'done task with pinned status is not marked pending confirmation')
-  const cleaned = by('t-pinned-done-cleanup'); assert.ok(!('archivedSessionPendingConfirm' in cleaned), 'stale pending confirmation on a done task is cleaned'); assert.equal(cleaned.updatedAt, old)
+  const cleaned = by('t-pinned-done-cleanup'); assert.ok(!('archivedSessionPendingConfirm' in cleaned), 'stale pending confirmation on a done task is cleaned'); assert.equal(cleaned.nextStep, '', 'stale pending-confirmation nextStep is cleared'); assert.equal(cleaned.resultSummary, ARCHIVED_CLOSED_SUMMARY, 'stale pending-confirmation summary becomes closed summary'); assert.equal(cleaned.updatedAt, old)
   const legacy = by('t-legacy-override'); assert.equal(legacy.status, 'waiting'); assert.equal(legacy.resultSummary, ''); assert.equal(legacy.nextStep, ''); assert.equal(legacy.updatedAt, old, 'legacy override cleanup must not touch updatedAt')
   const ov = by('t-override'); assert.equal(ov.status, 'doing'); assert.equal(isTaskClosedByArchivedSession(ov), false); assert.ok(!('archivedSessionClosedAt' in ov) || ov.archivedSessionClosedAt === T - 5000)
   // 新会话也归档后才关 rollover 任务

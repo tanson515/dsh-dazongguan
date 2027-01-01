@@ -486,7 +486,12 @@ export function apply(ctx, config = {}) {
               patch.archivedSessionPendingConfirm = false
               if (cur.resultSummary === ARCHIVED_CLOSED_SUMMARY || cur.resultSummary === ARCHIVED_CLOSED_PENDING_NOTICE) patch.resultSummary = ''
               reopenAudit = { type: 'task_archive_reopened_manually', taskId: cur.id, via: 'task_update', fromStatus: cur.status, toStatus: nextStatus }
-            } else if (nextStatus === 'done') patch.archivedSessionPendingConfirm = undefined
+            } else if (nextStatus === 'done') {
+              patch.archivedSessionPendingConfirm = undefined
+              const pinnedNext = Array.isArray(cur.pinnedFields) && cur.pinnedFields.includes('nextStep')
+              if (!pinnedNext && cur.nextStep === ARCHIVED_CLOSED_PENDING_NOTICE && patch.nextStep === undefined) patch.nextStep = ''
+              if (cur.resultSummary === ARCHIVED_CLOSED_PENDING_NOTICE && patch.resultSummary === undefined) patch.resultSummary = ARCHIVED_CLOSED_SUMMARY
+            }
           }
           const updated = persistTaskUpdate(store, cur, patch, { clearPending: manualBoardEdit })
           if (rr.audit) store.appendAudit(rr.audit)
@@ -655,7 +660,12 @@ export function apply(ctx, config = {}) {
                 if (tk.resultSummary === ARCHIVED_CLOSED_SUMMARY || tk.resultSummary === ARCHIVED_CLOSED_PENDING_NOTICE) tk.resultSummary = ''
                 reopenAudit = { type: 'task_archive_reopened_manually', taskId: tk.id || ('task-insight-' + String(it.id || '').replace(/^wi:/, '')), via: 'insight_setStatus', fromStatus: tk.status, toStatus: mapSt }
               }
-              if (mapSt === 'done') delete tk.archivedSessionPendingConfirm
+              if (mapSt === 'done') {
+                delete tk.archivedSessionPendingConfirm
+                const pinnedNext = Array.isArray(tk.pinnedFields) && tk.pinnedFields.includes('nextStep')
+                if (!pinnedNext && tk.nextStep === ARCHIVED_CLOSED_PENDING_NOTICE) tk.nextStep = ''
+                if (tk.resultSummary === ARCHIVED_CLOSED_PENDING_NOTICE) tk.resultSummary = ARCHIVED_CLOSED_SUMMARY
+              }
               if (tk.status !== mapSt) { tk.status = mapSt; tk.updatedAt = Date.now(); tk.statusChangedAt = tk.updatedAt }
               if (JSON.stringify(tk) !== beforeTk) r.changed += 1
             }
