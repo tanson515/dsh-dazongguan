@@ -2,7 +2,7 @@
 
 **简体中文** | [English](README.en.md)
 
-> 最新发布：**v0.5.1**（2027-01-01）· [GitHub Release](https://github.com/tanson515/dsh-dazongguan/releases/tag/v0.5.1) · [npm dsh-dazongguan@0.5.1](https://www.npmjs.com/package/dsh-dazongguan/v/0.5.1)
+> 最新发布：**v0.5.2**（2027-01-01）· [GitHub Release](https://github.com/tanson515/dsh-dazongguan/releases/tag/v0.5.2) · [npm dsh-dazongguan@0.5.2](https://www.npmjs.com/package/dsh-dazongguan/v/0.5.2)
 
 > **DSH Butler** turns DSH into a Jarvis-style autonomous agent that manages other agents and their work. [Read the English README →](README.en.md)
 
@@ -83,6 +83,7 @@ DSH 插件管理 → 大总管：
 
 ## 版本记录
 
+- **0.5.2（2027-01-01）**：任务页与最新功能对齐（实况层、锁定/冲突/歧义、待重放老板消息、最近活动时间与边界修复）；会话归档后自动收尾关联任务并全链路停止跟进（显式关联的全部会话归档→自动完成；pinned 状态只标待确认；人工重开/重新派活带重开快照与在途终态保护）；「值得做」恢复发现（最低推理档、4800→6400 有界重试、schema 校验与截断保留有效候选、失败不写成功缓存、旧假成功缓存失效、审计诊断）。全量 24 套 298 项测试通过；同一 opencode 会话 16 轮复审最终未发现 P0/P1/P2/P3。
 - **0.5.1（2027-01-01）**：默认推进策略改为 `manual`（等用户手动；仅显式 `auto` 或已派活跟踪任务自动推进，`observe` 只采集实况）；新增近实时实况同步（60 秒 tick）、按会话指纹的老板新消息恢复与阻塞期间待重放消息、`pinnedFields`/歧义/并发人工改卡保护；E6 看板、E2 复查/探针/工作单与等待验收冷却统一守策略并只对有效 auto，fallback 也受 4 小时冷却；全量测试统一临时目录隔离真实用户数据；同一 opencode 会话七轮独立复审修复全部 P1/P2 后未发现阻塞问题（全量 23 套 277 项通过）。
 - **0.5.0（2026-12-31）**：省 token 智能心跳（确定性硬门控 + 小上下文巡检工人；无事静默、状态未变跳过重复调用、4 小时提醒冷却、硬待办直唤醒）；巡检工人最低推理强度、3,200/4,800 有界输出重试与解析容错；心跳/工具 schema/常驻规则瘦身与 50% 上下文预算；摘要语义去重+增量更新+运行中 10 分钟去抖；经验复盘证据指纹；一次性定时任务完成后不再误报过期。实机自然心跳验证正常通知与静默路径、无兜底；优化后 7 次自然心跳 E2 相关原始 token 约 −48.8%。全量 23 套测试通过。
 - **0.4.0（2026-12-30）**：派活防错派（自动沿用原会话、错误会话/跨 agent 改派拒绝、显式新开会话 id 自动回写）；支持 agent-mesh 0.3.0 原生 DSH 会话列表（过滤 mnemon 内部运行会话、本地索引补足）与 `action=cancel` 取消运行中本地 headless 派活任务；了解你会话级归并 v2（默认 shadow）；今日会话发现、跨系统对账与真实执行健康；DSH 0.4.0-rc.2 实机验证通过。全量测试 23 套。
@@ -95,6 +96,7 @@ DSH 插件管理 → 大总管：
 
 ## 文档变更记录
 
+- 2027-01-01 发布 0.5.2（升版依据：0.5.1 已在 npm/GitHub/商城发布，0.5.1 之后的页面实况对齐、归档会话收尾与「值得做」修复需要新版本承载）：package.json/package-lock 升到 0.5.2，更新最新发布链接与 0.5.2 版本亮点，CHANGELOG 将未发版条目归入 0.5.2；全量 24 套 298 项通过。
 - 2027-01-01 归档重开快照边界修正（opencode 第十三轮 P2，未发版）：只有任务当前确实处于归档关闭/待确认状态时才写 override/快照；已重开任务后续工作期间改状态不再刷新/扩大快照；快照失效且全归档窗口拦截重新派活；取消终态清 `pendingSessionBind`；派活短锁容忍时钟回拨；发送成功但本地写回失败清短锁并明确提示。归档回归 21 项。依据：`opencode第十三轮复核-20270101.md`。
 - 2027-01-01 归档收尾与发现修复再补齐（opencode 第十二轮 3 个 P2 + P3，未发版）：override 增加重开会话快照生命周期（新会话绑定并归档后重新收尾）；派活路由校验前置、发送短锁 5 分钟且成功后才写 override/审计、失败清锁；pendingSessionBind 终态清理；同状态人工重开/审计/summary 清理；discovery 保留截断有效候选对抗次轮空/非法输出，evidence 空容器无效。归档回归现 21 项。依据：`opencode第十二轮复核-20270101.md`。
 - 2027-01-01 归档会话收尾与发现修复补齐（opencode 第十一轮 P2/P3，未发版）：`existingTaskId` 派活守卫（已结案拒绝先显式重开、开放全归档任务派活即重开、在途派活不被对账关闭）；discovery 增加 schema 校验，截断部分候选也升档重试并记录 `truncated:true`；pinned 已 done/解锁摘要/pendingConfirm 清理与任务页待确认徽标；夜间盘点与关注查重过滤关闭任务。新增回归共 18 项。依据：`opencode第十一轮复核-20270101.md`。
