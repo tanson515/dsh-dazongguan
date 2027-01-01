@@ -475,6 +475,11 @@ export function apply(ctx, config = {}) {
           if (manualBoardEdit) consumePendingOwner(cur)
           const nextStatus = patch.status !== undefined ? patch.status : (rr.patch && rr.patch.status !== undefined ? rr.patch.status : cur.status)
           if (nextStatus !== cur.status) patch.statusChangedAt = Date.now()
+          // 老板显式把归档会话自动结案/待确认任务改成非 done 状态：视为人工重开，之后不再被同一归档标记反复关闭。
+          if (cur.archivedSessionClosedAt && nextStatus !== cur.status && nextStatus !== 'done') {
+            patch.archivedSessionManualOverrideAt = Date.now()
+            patch.archivedSessionPendingConfirm = false
+          }
           const updated = persistTaskUpdate(store, cur, patch, { clearPending: manualBoardEdit })
           if (rr.audit) store.appendAudit(rr.audit)
           if (cur.reviewNeeded) store.appendAudit({ type: 'task_review_cleared', taskId: cur.id, via: 'task_update' })
@@ -633,6 +638,10 @@ export function apply(ctx, config = {}) {
               const beforeTk = JSON.stringify(tk)
               consumePendingOwner(tk)
               const mapSt = args.status === 'done' ? 'done' : args.status === 'waiting' ? 'waiting' : 'doing'
+              if (tk.archivedSessionClosedAt && tk.status !== mapSt && mapSt !== 'done') {
+                tk.archivedSessionManualOverrideAt = Date.now()
+                tk.archivedSessionPendingConfirm = false
+              }
               if (tk.status !== mapSt) { tk.status = mapSt; tk.updatedAt = Date.now(); tk.statusChangedAt = tk.updatedAt }
               if (JSON.stringify(tk) !== beforeTk) r.changed += 1
             }
