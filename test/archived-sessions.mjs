@@ -7,7 +7,7 @@ import path from 'node:path'
 import { createStore } from '../lib/store.js'
 import {
   linkedSessionKeys, allLinkedSessionsArchived, isTaskClosedByArchivedSession, reconcileArchivedSessionTasks,
-  taskHasInFlightDispatch, prepareDispatchExistingTask, ARCHIVED_CLOSED_SUMMARY, ARCHIVED_CLOSED_PENDING_NOTICE,
+  taskHasInFlightDispatch, prepareDispatchExistingTask, archiveOverrideApplies, ARCHIVED_CLOSED_SUMMARY, ARCHIVED_CLOSED_PENDING_NOTICE,
 } from '../lib/archived-sessions.js'
 import { readArchivedSessionKeys, insightSummaryLists } from '../lib/insight.js'
 import { createProactive, DISCOVERY_VERSION } from '../lib/proactive.js'
@@ -182,14 +182,49 @@ await ok('派活守卫：已归档结案任务拒绝 existingTaskId；开放全�
   const open = { id: 't-open', status: 'doing', sessionKeys: ['dsh:open'] }
   const reopen = prepareDispatchExistingTask(open, keys, T)
   assert.equal(reopen.blocked, false); assert.equal(reopen.reason, 'reopened_by_dispatch'); assert.equal(reopen.patch.archivedSessionManualOverrideAt, T)
+  assert.deepEqual(reopen.patch.archivedSessionOverrideKeys, ['dsh:open'])
   const s = mkStore('dispatch-guard')
-  s.saveTasks([{ ...open, ...reopen.patch }, { id: 't-race', status: 'doing', pendingSessionBind: true, sessionKeys: ['dsh:race'] }, { id: 't-mesh', status: 'doing', meshTaskId: 'mesh-live', trackedDone: false, meshMissing: false, sessionKeys: ['dsh:mesh'] }])
+  s.saveTasks([{ ...open, ...reopen.patch }, { id: 't-race', status: 'doing', meshTaskId: 'mesh-race', pendingSessionBind: true, trackedDone: false, sessionKeys: ['dsh:race'] }, { id: 't-mesh', status: 'doing', meshTaskId: 'mesh-live', trackedDone: false, meshMissing: false, sessionKeys: ['dsh:mesh'] }])
   const r = reconcileArchivedSessionTasks(s, keys, T)
   assert.equal(r.closed, 0); assert.equal(r.changed, 0)
   for (const x of s.loadTasks()) { assert.equal(x.status, 'doing'); assert.ok(!isTaskClosedByArchivedSession(x)); assert.ok(!('archivedSessionClosedAt' in x)) }
   assert.equal(taskHasInFlightDispatch(s.loadTasks().find((x) => x.id === 't-race')), true)
   assert.equal(taskHasInFlightDispatch(s.loadTasks().find((x) => x.id === 't-mesh')), true)
   assert.equal(taskHasInFlightDispatch(s.loadTasks().find((x) => x.id === 't-open')), false)
+})
+
+await ok('override 生命周期：只豁免重开当时的会话快照，新会话绑定并归档后自动收尾；发送锁过期/派活终态不再永久阻塞', () => {
+  const old = { id: 't-life', status: 'doing', sessionKeys: ['dsh:old'] }
+  const prep = prepareDispatchExistingTask(old, new Set(['dsh:old']), T)
+  assert.equal(archiveOverrideApplies({ ...old, ...prep.patch }), true)
+  assert.equal(archiveOverrideApplies({ ...old, ...prep.patch, sessionKeys: ['dsh:old', 'dsh:new'] }), false, 'new bound session invalidates the old override snapshot')
+  assert.equal(archiveOverrideApplies({ ...old, sessionKeys: ['dsh:old'], archivedSessionClosedAt: T, archivedSessionManualOverrideAt: T }), true, 'legacy override without snapshot keeps shielding')
+  const s = mkStore('override-lifecycle')
+  s.saveTasks([{ ...old, ...prep.patch }])
+  assert.equal(reconcileArchivedSessionTasks(s, new Set(['dsh:old']), T + 10).changed, 0, 'override still covers old archived key')
+  const list = s.loadTasks(); list[0].sessionId = 'new'; list[0].sessionIds = ['old', 'new']; list[0].sessionKeys = ['dsh:old', 'dsh:new']; s.saveTasks(list)
+  assert.equal(reconcileArchivedSessionTasks(s, new Set(['dsh:old']), T + 15).changed, 0, 'new active session prevents close while not archived')
+  const r = reconcileArchivedSessionTasks(s, new Set(['dsh:old', 'dsh:new']), T + 20)
+  assert.equal(r.closed, 1); assert.equal(r.changed, 1)
+  const closed = s.loadTasks().find((x) => x.id === 't-life')
+  assert.equal(closed.status, 'done'); assert.equal(closed.archivedSessionClosedAt, T + 20); assert.ok(isTaskClosedByArchivedSession(closed))
+  // 派活终态 + pendingSessionBind 残留不再算在途；旧 done 任务可正常收尾
+  const s2 = mkStore('dispatch-terminal')
+  const terminal = { id: 't-term', status: 'done', pendingSessionBind: true, trackedDone: true, meshTaskId: 'mesh-done', meshStatus: 'done', sessionKeys: ['dsh:term'] }
+  assert.equal(taskHasInFlightDispatch(terminal, T), false)
+  assert.equal(taskHasInFlightDispatch({ pendingSessionBind: true, trackedDone: false, sessionKeys: ['dsh:x'] }, T), false, 'stray pendingSessionBind without meshTaskId must not block')
+  s2.saveTasks([terminal])
+  const r2 = reconcileArchivedSessionTasks(s2, new Set(['dsh:term']), T)
+  assert.equal(r2.markedDone, 1); assert.equal(r2.changed, 1); assert.ok(isTaskClosedByArchivedSession(s2.loadTasks()[0]))
+  // 发送锁短时有效；过期后不再阻塞收尾（崩溃/失败回滚兜底）
+  const guarded = { id: 't-guard', status: 'doing', dispatchPendingAt: T, sessionKeys: ['dsh:g'] }
+  assert.equal(taskHasInFlightDispatch(guarded, T + 1000), true)
+  assert.equal(taskHasInFlightDispatch(guarded, T + 6 * 60 * 1000), false)
+  const s3 = mkStore('dispatch-pending-ttl')
+  s3.saveTasks([guarded])
+  assert.equal(reconcileArchivedSessionTasks(s3, new Set(['dsh:g']), T + 1000).changed, 0)
+  const r3 = reconcileArchivedSessionTasks(s3, new Set(['dsh:g']), T + 6 * 60 * 1000)
+  assert.equal(r3.closed, 1)
 })
 
 await ok('全链路过滤：心跳简报/复查块/夜间盘点/摘要/会话发现/运行时探针和工单都跳过归档关闭任务', async () => {
@@ -404,6 +439,39 @@ await ok('值得做：LLM 抛错/429 立即失败不重试且不写成功 hash�
   sg = s2.loadSuggestions(); assert.ok(sg.lastRunStatus.startsWith('error:')); assert.equal(sg.lastPromptHash, ''); assert.equal(sg.discoveryVersion, undefined)
   const e2 = s2.loadAudit(20).find((a) => a.type === 'discovery_error')
   assert.ok(e2); assert.equal(e2.attempts, 2); assert.equal(e2.finishKind, ''); assert.equal(e2.rawLen, 0); assert.ok(e2.diagnostics.every((d) => d.parsed === 0 && d.valid === 0))
+})
+
+await ok('值得做：首轮截断已有有效候选时，次轮 stop 空文本或全非法 schema 不覆盖首轮有效候选，保留并标 truncated:true', async () => {
+  const s1 = discoveryStore('disc-d5')
+  const f1 = fakeProactive(s1, (n) => n === 1
+    ? { text: validCandidate + '\n{"title":"首轮被截断', finishKind: 'max-tokens', tokens: 4800 }
+    : { text: '', finishKind: 'stop', tokens: 10 })
+  const r1 = await f1.proactive.maybeRunDiscovery(T, { force: true })
+  assert.equal(r1.ok, true); assert.equal(r1.candidates, 1); assert.equal(r1.truncated, true); assert.equal(r1.finishKind, 'max-tokens'); assert.equal(f1.calls.length, 2)
+  let run = s1.loadAudit(20).find((a) => a.type === 'discovery_run')
+  assert.equal(run.truncated, true); assert.equal(run.acceptedAttempt, 1); assert.equal(run.valid, 1); assert.equal(s1.loadSuggestions().items.length, 1)
+  const s2 = discoveryStore('disc-d6')
+  const f2 = fakeProactive(s2, (n) => n === 1
+    ? { text: validCandidate + '\n{"title":"首轮被截断', finishKind: 'max-tokens', tokens: 4800 }
+    : { text: '{"note":"nothing"}', finishKind: 'stop', tokens: 50 })
+  const r2 = await f2.proactive.maybeRunDiscovery(T, { force: true })
+  assert.equal(r2.ok, true); assert.equal(r2.candidates, 1); assert.equal(r2.truncated, true); assert.equal(f2.calls.length, 2)
+  run = s2.loadAudit(20).find((a) => a.type === 'discovery_run')
+  assert.equal(run.truncated, true); assert.equal(run.acceptedAttempt, 1); assert.equal(run.valid, 1); assert.equal(run.diagnostics[1].valid, 0); assert.equal(s2.loadSuggestions().items.length, 1)
+})
+
+await ok('值得做：evidence 空对象/空数组不算有效，有限数字与非空字符串/对象可用', async () => {
+  const s = discoveryStore('disc-evidence')
+  const base = { why: '有真实依据的建议', nextStep: '继续验证', agent: 'dsh', relatedTaskIds: [], type: 'followup', confidence: 'medium' }
+  const emptyObj = JSON.stringify({ ...base, title: '空对象证据不应入库', evidence: {} })
+  const emptyArr = JSON.stringify({ ...base, title: '空数组证据不应入库', evidence: [] })
+  const numOk = JSON.stringify({ ...base, title: '数字证据有效候选', evidence: 42 })
+  const { proactive, calls } = fakeProactive(s, () => ({ text: [emptyObj, emptyArr, numOk].join('\n'), finishKind: 'stop', tokens: 90 }))
+  const r = await proactive.maybeRunDiscovery(T, { force: true })
+  assert.equal(r.ok, true); assert.equal(r.candidates, 1); assert.equal(calls.length, 1)
+  const sg = s.loadSuggestions(); assert.equal(sg.items.length, 1); assert.equal(sg.items[0].title, '数字证据有效候选'); assert.equal(sg.items[0].evidence, '42')
+  const run = s.loadAudit(20).find((a) => a.type === 'discovery_run')
+  assert.equal(run.parsed, 3); assert.equal(run.valid, 1); assert.equal(run.diagnostics[0].valid, 1)
 })
 
 await ok('值得做：归档会话关闭/待确认任务不出现在发现输入与关联任务里', async () => {

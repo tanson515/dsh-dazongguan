@@ -22,7 +22,7 @@ import { dispatchMessageHash } from './lib/dispatch-session-bind.js'
 import { compactToolSchemas } from './lib/tool-schema-compact.js'
 import { PROGRESS_PINNABLE_FIELDS, consumePendingOwner, PENDING_OWNER_FIELDS, pendingOwnerClearPatch } from './lib/progress.js'
 import { taskAdvancePolicy } from './lib/heartbeat.js'
-import { prepareDispatchExistingTask } from './lib/archived-sessions.js'
+import { prepareDispatchExistingTask, linkedSessionKeys, isTaskClosedByArchivedSession, ARCHIVED_CLOSED_SUMMARY, ARCHIVED_CLOSED_PENDING_NOTICE } from './lib/archived-sessions.js'
 
 export const name = 'dazongguan'
 
@@ -476,15 +476,20 @@ export function apply(ctx, config = {}) {
           if (manualBoardEdit) consumePendingOwner(cur)
           const nextStatus = patch.status !== undefined ? patch.status : (rr.patch && rr.patch.status !== undefined ? rr.patch.status : cur.status)
           if (nextStatus !== cur.status) patch.statusChangedAt = Date.now()
-          // 老板显式改状态：非 done 视为人工重开（不再被归档标记反复关闭）；改成 done 清除待确认标记。
-          if (cur.archivedSessionClosedAt && nextStatus !== cur.status) {
-            if (nextStatus !== 'done') {
+          // 老板显式改状态：非 done 视为人工重开（记录当时关联会话快照，后续新会话归档仍可再次收尾）；改成 done 清除待确认标记。
+          let reopenAudit = null
+          if (cur.archivedSessionClosedAt && args.status !== undefined) {
+            if (nextStatus !== 'done' && (isTaskClosedByArchivedSession(cur) || nextStatus !== cur.status)) {
               patch.archivedSessionManualOverrideAt = Date.now()
+              patch.archivedSessionOverrideKeys = linkedSessionKeys(cur)
               patch.archivedSessionPendingConfirm = false
+              if (cur.resultSummary === ARCHIVED_CLOSED_SUMMARY || cur.resultSummary === ARCHIVED_CLOSED_PENDING_NOTICE) patch.resultSummary = ''
+              reopenAudit = { type: 'task_archive_reopened_manually', taskId: cur.id, via: 'task_update', fromStatus: cur.status, toStatus: nextStatus }
             } else patch.archivedSessionPendingConfirm = undefined
           }
           const updated = persistTaskUpdate(store, cur, patch, { clearPending: manualBoardEdit })
           if (rr.audit) store.appendAudit(rr.audit)
+          if (reopenAudit) store.appendAudit(reopenAudit)
           if (cur.reviewNeeded) store.appendAudit({ type: 'task_review_cleared', taskId: cur.id, via: 'task_update' })
           if (probeChanged) store.appendAudit({ type: 'task_probe_set', taskId: cur.id, hasResumeProbe: !!updated.resumeProbe, hasDoneProbe: !!updated.doneProbe })
           if (cur.status === 'paused' && updated.status === 'doing') {
@@ -634,6 +639,7 @@ export function apply(ctx, config = {}) {
           it.archiveReady = args.status === 'done'
           lg.overrides = {} // 不再把洞察状态永久钉死；任务状态由任务看板权威维护
           store.saveLedger(lg)
+          let reopenAudit = null
           try {
             const r = syncTasksFromLedger(store.loadTasks(), lg)
             const tk = r.tasks.find((x) => x.insightId === it.id)
@@ -641,16 +647,20 @@ export function apply(ctx, config = {}) {
               const beforeTk = JSON.stringify(tk)
               consumePendingOwner(tk)
               const mapSt = args.status === 'done' ? 'done' : args.status === 'waiting' ? 'waiting' : 'doing'
-              if (tk.archivedSessionClosedAt && tk.status !== mapSt) {
-                if (mapSt !== 'done') {
+              if (tk.archivedSessionClosedAt) {
+                if (mapSt !== 'done' && (isTaskClosedByArchivedSession(tk) || tk.status !== mapSt)) {
                   tk.archivedSessionManualOverrideAt = Date.now()
+                  tk.archivedSessionOverrideKeys = linkedSessionKeys(tk)
                   tk.archivedSessionPendingConfirm = false
-                } else delete tk.archivedSessionPendingConfirm
+                  if (tk.resultSummary === ARCHIVED_CLOSED_SUMMARY || tk.resultSummary === ARCHIVED_CLOSED_PENDING_NOTICE) tk.resultSummary = ''
+                  reopenAudit = { type: 'task_archive_reopened_manually', taskId: tk.id || ('task-insight-' + String(it.id || '').replace(/^wi:/, '')), via: 'insight_setStatus', fromStatus: tk.status, toStatus: mapSt }
+                } else if (mapSt === 'done') delete tk.archivedSessionPendingConfirm
               }
               if (tk.status !== mapSt) { tk.status = mapSt; tk.updatedAt = Date.now(); tk.statusChangedAt = tk.updatedAt }
               if (JSON.stringify(tk) !== beforeTk) r.changed += 1
             }
             if (r.changed) store.saveTasks(r.tasks)
+            if (reopenAudit) store.appendAudit(reopenAudit)
           } catch { /* ignore */ }
           store.appendAudit({ type: 'insight_status_manual', id: it.id, status: it.status, via: 'tool' })
           return { text: `已把「${it.title}」标为 ${args.status}（任务看板已同步）` }
@@ -770,12 +780,8 @@ export function apply(ctx, config = {}) {
             if (existingTask.status === 'paused') return { text: `任务 ${existingId} 还是 paused；未发出派活。必须先实测恢复条件，并用 dazongguan_task action=update 写 status=doing + resumeCheckNote 记下结果，再带 existingTaskId 续派。` }
             const archivedKeysForDispatch = await readArchivedSessionKeys().catch(() => new Set())
             const dispatchPrep = prepareDispatchExistingTask(existingTask, archivedKeysForDispatch, Date.now())
-            if (dispatchPrep.blocked) return { text: `任务 ${existingId} 已因关联会话归档自动结案；未发出派活。若要继续，请先用 dazongguan_task action=update 把 status 改为非 done 状态（如 doing）显式重开，再带 existingTaskId 续派。` }
-            if (dispatchPrep.patch) {
-              store.patchTask(existingTask.id, dispatchPrep.patch, { touch: false })
-              existingTask = store.loadTasks().find((t) => t.id === existingId) || { ...existingTask, ...dispatchPrep.patch }
-              store.appendAudit({ type: 'task_archive_reopened_by_dispatch', taskId: existingTask.id })
-            }
+            if (dispatchPrep.blocked) return { text: `任务 ${existingId} 已因关联会话归档自动结案；未发出派活。若要继续，请先用 dazongguan_task action=update 显式传 status 为非 done 状态（如 doing 或保持当前非 done 状态）重开，再带 existingTaskId 续派。` }
+            if (dispatchPrep.patch) { existingTask.__archiveReopenKeys = dispatchPrep.patch.archivedSessionOverrideKeys }
           }
           const route = planDispatchRoute({ existingTask, agent: args.agent, session: args.session || '', newSession: args.newSession === true, cwd: args.cwd || '' })
           if (!route.ok) return { text: '未发出派活：' + route.error }
@@ -795,14 +801,37 @@ export function apply(ctx, config = {}) {
           const dispatchAt = Date.now()
           const dispatchHash = dispatchMessageHash(dispatchMessage)
           const pendingSessionBind = !resolvedSession && !!route.isNewSession
-          const d = await meshFetch('/send', { method: 'POST', body })
+          const needsArchiveReopen = !!(existingTask && Array.isArray(existingTask.__archiveReopenKeys))
+          const dispatchOverrideKeys = needsArchiveReopen ? existingTask.__archiveReopenKeys : null
+          if (existingTask) {
+            store.patchTask(existingTask.id, { dispatchPendingAt: dispatchAt }, { touch: false })
+            existingTask = store.loadTasks().find((t) => t.id === existingTask.id) || { ...existingTask, dispatchPendingAt: dispatchAt }
+          }
+          let d
+          try { d = await meshFetch('/send', { method: 'POST', body }) } catch (e) {
+            if (existingTask) {
+              const latest = store.loadTasks().find((t) => t.id === existingTask.id)
+              if (latest && Number(latest.dispatchPendingAt) === dispatchAt) store.patchTask(existingTask.id, { dispatchPendingAt: undefined }, { touch: false })
+              store.appendAudit({ type: 'dispatch_send_failed', existingTaskId: existingTask.id, agent: args.agent, error: String(e?.message || e).slice(0, 160) })
+            }
+            throw e
+          }
           store.appendAudit({ type: 'dispatch', agent: args.agent, taskId: d.taskId, by: 'dazongguan', session: resolvedSession, autoSession: !!route.autoSession, newSession: !!route.isNewSession, existingTaskId: existingTask ? existingTask.id : '' })
           let taskNote = ''
           try {
             const now = Date.now()
             if (existingTask) {
               const link = buildDispatchLink(existingTask, { agent: args.agent, meshTaskId: d.taskId, session: resolvedSession, nextStep: '', now, autoSession: !!route.autoSession, explicitNewSession: !!route.explicitNewSession, cwd: args.cwd || '', messageHash: dispatchHash, startedAt: dispatchAt, pendingSessionBind })
-              store.upsertTask({ ...existingTask, ...link })
+              const merged = { ...existingTask, ...link, dispatchPendingAt: undefined }
+              delete merged.__archiveReopenKeys
+              if (needsArchiveReopen) {
+                merged.archivedSessionManualOverrideAt = now
+                merged.archivedSessionOverrideKeys = dispatchOverrideKeys
+                merged.archivedSessionPendingConfirm = false
+                if (merged.resultSummary === ARCHIVED_CLOSED_SUMMARY || merged.resultSummary === ARCHIVED_CLOSED_PENDING_NOTICE) merged.resultSummary = ''
+              }
+              store.upsertTask(merged)
+              if (needsArchiveReopen) store.appendAudit({ type: 'task_archive_reopened_by_dispatch', taskId: existingTask.id, via: 'dispatch', fromStatus: existingTask.status })
               store.appendAudit({ type: 'dispatch_resumed', taskId: existingTask.id, agent: args.agent, meshTaskId: d.taskId, session: resolvedSession ? 'yes' : 'no', sessionId: resolvedSession, autoSession: !!route.autoSession, newSession: !!route.isNewSession })
               const routeText = resolvedSession
                 ? (route.autoSession ? `已自动续接任务记录的原会话 ${resolvedSession}。` : `已续接会话 ${resolvedSession}。`)
