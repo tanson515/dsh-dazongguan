@@ -486,7 +486,7 @@ export function apply(ctx, config = {}) {
               patch.archivedSessionPendingConfirm = false
               if (cur.resultSummary === ARCHIVED_CLOSED_SUMMARY || cur.resultSummary === ARCHIVED_CLOSED_PENDING_NOTICE) patch.resultSummary = ''
               reopenAudit = { type: 'task_archive_reopened_manually', taskId: cur.id, via: 'task_update', fromStatus: cur.status, toStatus: nextStatus }
-            } else if (nextStatus === 'done' && nextStatus !== cur.status) patch.archivedSessionPendingConfirm = undefined
+            } else if (nextStatus === 'done') patch.archivedSessionPendingConfirm = undefined
           }
           const updated = persistTaskUpdate(store, cur, patch, { clearPending: manualBoardEdit })
           if (rr.audit) store.appendAudit(rr.audit)
@@ -648,15 +648,14 @@ export function apply(ctx, config = {}) {
               const beforeTk = JSON.stringify(tk)
               consumePendingOwner(tk)
               const mapSt = args.status === 'done' ? 'done' : args.status === 'waiting' ? 'waiting' : 'doing'
-              if (tk.archivedSessionClosedAt) {
-                if (mapSt !== 'done' && isTaskClosedByArchivedSession(tk)) {
-                  tk.archivedSessionManualOverrideAt = Date.now()
-                  tk.archivedSessionOverrideKeys = linkedSessionKeys(tk)
-                  tk.archivedSessionPendingConfirm = false
-                  if (tk.resultSummary === ARCHIVED_CLOSED_SUMMARY || tk.resultSummary === ARCHIVED_CLOSED_PENDING_NOTICE) tk.resultSummary = ''
-                  reopenAudit = { type: 'task_archive_reopened_manually', taskId: tk.id || ('task-insight-' + String(it.id || '').replace(/^wi:/, '')), via: 'insight_setStatus', fromStatus: tk.status, toStatus: mapSt }
-              } else if (mapSt === 'done') delete tk.archivedSessionPendingConfirm
+              if (tk.archivedSessionClosedAt && mapSt !== 'done' && isTaskClosedByArchivedSession(tk)) {
+                tk.archivedSessionManualOverrideAt = Date.now()
+                tk.archivedSessionOverrideKeys = linkedSessionKeys(tk)
+                tk.archivedSessionPendingConfirm = false
+                if (tk.resultSummary === ARCHIVED_CLOSED_SUMMARY || tk.resultSummary === ARCHIVED_CLOSED_PENDING_NOTICE) tk.resultSummary = ''
+                reopenAudit = { type: 'task_archive_reopened_manually', taskId: tk.id || ('task-insight-' + String(it.id || '').replace(/^wi:/, '')), via: 'insight_setStatus', fromStatus: tk.status, toStatus: mapSt }
               }
+              if (mapSt === 'done') delete tk.archivedSessionPendingConfirm
               if (tk.status !== mapSt) { tk.status = mapSt; tk.updatedAt = Date.now(); tk.statusChangedAt = tk.updatedAt }
               if (JSON.stringify(tk) !== beforeTk) r.changed += 1
             }
