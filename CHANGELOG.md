@@ -1,5 +1,9 @@
 # 变更记录
 
+## 未发版（2027-01-01）
+
+- 页面与最新功能对齐（2027-01-01，未发版）：任务看板现在直接展示实况层（最新实况/实况建议下一步/老板与助手最新消息/最近活动时间/回合状态）；展示 `syncConflict`（看板待核实：共享会话多活跃任务歧义；锁定冲突待确认：pinnedFields 冲突及实况建议下一步）、`pinnedFields` 锁定字段与 `pendingOwner*` 待重放老板消息；时间列增加最近活动相对时间。任务页说明改为「状态与下一步由大总管/老板维护；默认等用户手动推进，只有有效 auto 任务自动推进；展开可看实况、锁定与待核实信息」，策略下拉提示补充 dispatch 来源仅未显式指定时默认 auto；触发页 E2 描述同步“自动运行只复查有效 auto 且非歧义暂停/工作单，手动触发保留全量”。理由/依据：老板 2027-01-01 检查发现后端已返回实况/冲突/pending 字段但前端未消费、旧文案仍称状态由大总管维护；render 回归补实况/冲突/pending/E2 文案断言。未发版，不改版本号。
+
 ## 0.5.1（2027-01-01）
 
 - 发布验证（2027-01-01 01:09 +08）：npm 官方 `dsh-dazongguan@0.5.1` 已发布为 `latest`（发布时间 `2026-12-31T17:09:00.840Z` = 2027-01-01 01:09:00 +08；shasum `791b141f60d2e349f733218209e791316c24f8e6`，integrity `sha512-uhmlVwK2v49gQM+enwnbC+UyHyST1gVauzObeD2/5r0rOurZBkIHxrlRtwEeBrNBW7U7HqlezToM+3B4D9Tyow==`，50 files / 485,565 bytes；下载 tarball 已核验版本/README/CHANGELOG/不含 tests，sha256 `65e99037e3fb4a12dd982d37637e61d79c156b2f59cddf4cba26c3232c4e733d`）；GitHub Release `v0.5.1` 双语已发布（tag `v0.5.1`）；商城 `awesome-dsh-plugin` PR #28690 已提交（仅改 en/zh 条目描述），`Submission gate` 与 `check` 全绿、mergeable/clean，上游仓库当前账号仅 pull 权限，待维护者合并；同步升级本地仓库版本到 0.5.1（link 模式，热重载生效）、全量 23 套 277 项通过。

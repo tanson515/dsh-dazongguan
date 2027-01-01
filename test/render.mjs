@@ -48,6 +48,19 @@ function overview(onboardingDone = false, onboardingStage) {
     ],
     tasks: onboardingDone ? [
       { id: 'task-1', title: '测试任务', status: 'doing', nextStep: '下一步', notes: '大总管备注：测试备注内容' + '；历史记录'.repeat(60) + '；尾部最新采纳参考', source: 'insight', agent: 'opencode', insightId: 'wi:1' },
+      {
+        id: 'task-live-1', title: '实况任务', status: 'doing', nextStep: '看板下一步', source: 'insight', agent: 'dsh', insightId: 'wi:live-1',
+        advancePolicy: 'auto', effectiveAdvancePolicy: 'auto', pinnedFields: ['status'],
+        syncConflict: { fields: ['status'], observedNextStep: '实况建议下一步', at: Date.now() - 30000 },
+        pendingOwnerSig: 'pending-sig', pendingOwnerText: '待重放的老板消息', pendingOwnerAt: Date.now() - 20000,
+        observedState: 'continue', observedResult: '实况最新进展', observedNextStep: '实况建议下一步', observedAt: Date.now() - 60000,
+        latestUserAt: Date.now() - 120000, latestUserText: '老板新要求', latestAssistantAt: Date.now() - 60000, latestAssistantText: '助手已开始处理',
+        liveAt: Date.now() - 60000, liveTurnState: 'running', latestActivityAt: Date.now() - 60000, progressNote: '实况最新进展', progressAt: Date.now() - 60000,
+      },
+      {
+        id: 'task-amb-1', title: '共享会话歧义任务', status: 'waiting', nextStep: '等老板拍板', source: 'insight', agent: 'dsh', insightId: 'wi:amb-1',
+        syncConflict: { fields: ['status', 'nextStep'], ambiguous: true, sessionKey: 'dsh:session-shared', observedNextStep: '等老板拍板', at: Date.now() - 10000 },
+      },
       { id: 'task-mesh-t_x', title: '派活任务', status: 'waiting', nextStep: '正在执行（opencode）', source: 'dispatch', agent: 'opencode', meshTaskId: 't_x', resultSummary: '派活结果摘要' },
       { id: 'task-2', title: '待验收任务', status: 'review', nextStep: '', source: 'insight', agent: 'hermes', insightId: 'wi:2' },
       { id: 'task-3', title: '暂停任务', status: 'paused', resumeWhen: '等摄像头到货', nextStep: '到货前不推进', source: 'insight', agent: 'opencode', insightId: 'wi:3' },
@@ -126,6 +139,15 @@ assert.ok(text.includes('进度 / 说明'), 'expanded progress table rendered by
 assert.ok(text.includes('已暂停'), 'paused category rendered')
 assert.ok(text.includes('等摄像头到货'), 'paused resumeWhen rendered')
 assert.ok(text.includes('测试任务'), 'insight task rendered')
+assert.ok(text.includes('默认等用户手动推进，只有有效 auto 任务自动推进'), 'task page hint matches default manual policy')
+assert.ok(text.includes('最新实况：实况最新进展') && text.includes('实况建议下一步：实况建议下一步'), 'live evidence fields rendered on task board')
+assert.ok(text.includes('老板最新说') && text.includes('老板新要求'), 'latest owner message rendered on task board')
+assert.ok(text.includes('助手最新') && text.includes('助手已开始处理'), 'latest assistant message rendered on task board')
+assert.ok(text.includes('📡 实况') && text.includes('进行中'), 'live evidence header and live turn state rendered')
+assert.ok(text.includes('活动 ') && /\d{2}-\d{2} \d{2}:\d{2}/.test(text), 'latest activity time rendered in timeline column')
+assert.ok(text.includes('锁定冲突待确认') && text.includes('已锁定字段：status'), 'pinned conflict and locked fields rendered')
+assert.ok(text.includes('待重放老板消息') && text.includes('待重放的老板消息'), 'pending owner replay rendered')
+assert.ok(text.includes('看板待核实：同一会话关联多个未完成任务'), 'ambiguous shared-session banner rendered')
 assert.ok(text.includes('了解你'), 'insight badge rendered')
 assert.ok(text.includes('派活'), 'dispatch badge rendered')
 assert.ok(text.includes('派活结果摘要'), 'dispatch result rendered')
@@ -211,6 +233,7 @@ await act(async () => { trigBtn.click() })
 await new Promise((r) => setTimeout(r, 40))
 text = document.getElementById('root').textContent
 assert.ok(text.includes('心跳巡检'), 'E2 heartbeat rendered')
+assert.ok(text.includes('自动运行只复查有效 auto 且非歧义的暂停/工作单'), 'E2 trigger description matches effective-auto gating')
 assert.ok([...document.querySelectorAll('input[type="number"]')].some((i) => i.value === '60'), 'trigger cadence editable and rendered')
 assert.ok(!text.includes('添加自定义事件'), 'legacy custom watch/social form removed')
 console.log('render ok (triggers):', text.slice(0, 90).replace(/\s+/g, ' '))

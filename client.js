@@ -102,7 +102,7 @@ window.__ModuleLoader__.load({
       pending: ['待通知', 'Pending'], offered: ['等您决定', 'Needs you'], accepted: ['已采纳', 'Accepted'], rejected: ['已拒绝', 'Rejected'], expired: ['已过期', 'Expired'],
     }
     const TRIGGER_INFO = {
-      E2: ['心跳巡检', '唤醒大总管：自己判断这一轮推进什么（派活 / 核实 / 跟进 / 收尾）', 'Heartbeat — wake 大总管 to pick and do the next useful thing'],
+      E2: ['心跳巡检', '唤醒大总管；自动运行只复查有效 auto 且非歧义的暂停/工作单并遵守推进策略，手动触发保留全量复查', 'Heartbeat — automatic runs only review effective-auto, non-ambiguous paused/runtime work under advance policy; manual runs keep the full review'],
       E5: ['了解你', '看 DSH / opencode / Hermes 的会话 → 工作项 / 习惯 / 助手一览；新任务交大总管深入调研写任务档案', 'Getting to know you — scan sessions and hand new tasks to 大总管 for dossiers'],
       E6: ['任务与会话巡检', '合并检查：会话发现、会话卡住/未收尾、任务结果、看板到期/卡住、白天新会话进展同步（原 E6/E7/E9 + 新增进展核对）；看板提醒只针对有效 auto 且非歧义的待办/进行中任务', 'Merged task & session patrol (discovery / pending / job results / board) + daytime progress sync; board reminders apply only to effective-auto, non-ambiguous todo/doing tasks'],
       E7: ['任务完成 / 失败', '跟踪的会话与 DSH 定时任务结果', 'Job results check'],
@@ -445,7 +445,7 @@ window.__ModuleLoader__.load({
       const notesView = (t) => {
         const notes = String(t.notes || '').trim()
         if (!notes) return null
-        const shown = notes.length > 320 ? notes.slice(0, 160) + ' … ' + notes.slice(-160) : notes
+            const shown = notes.length > 320 ? notes.slice(0, 160) + ' … ' + notes.slice(-160) : notes
         return h('div', { title: notes, style: { ...S.meta, marginTop: 6, padding: '6px 9px', borderRadius: 8, background: 'var(--dsw-alias-bg-layer-2)', borderLeft: '2px solid var(--dsw-alias-border-l2)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: 'var(--dsw-alias-label-secondary)' } }, `📝 备注：${shown}`)
       }
 
@@ -462,27 +462,84 @@ window.__ModuleLoader__.load({
         if (!list.length) return '无'
         const part = list.slice(0, max).map((tk) => {
           const title = String(tk.title || '').slice(0, 20)
-          if (stt === 'paused') return title + (tk.resumeWhen ? '（' + String(tk.resumeWhen).slice(0, 22) + '）' : '')
-          if (stt === 'done') return title
-          return title + (tk.nextStep ? ' — ' + String(tk.nextStep).slice(0, 24) : '')
+          const flag = (tk.syncConflict ? (tk.syncConflict.ambiguous ? '⚠ ' : '🔒 ') : '') + (tk.pendingOwnerSig ? '⏳ ' : '')
+          if (stt === 'paused') return flag + title + (tk.resumeWhen ? '（' + String(tk.resumeWhen).slice(0, 22) + '）' : '')
+          if (stt === 'done') return flag + title
+          return flag + title + (tk.nextStep ? ' — ' + String(tk.nextStep).slice(0, 24) : '')
         })
         return part.join(' · ') + (list.length > max ? ` 等 ${list.length} 项` : '')
       }
       const tdStyle = { padding: '11px 10px', borderTop: '1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2))', verticalAlign: 'top', fontSize: 12.5, lineHeight: 1.65 }
       const thStyle = { padding: '8px 10px', textAlign: 'left', fontWeight: 600, fontSize: 11, color: 'var(--dsw-alias-label-tertiary)', whiteSpace: 'nowrap', letterSpacing: '.02em' }
+      const agoText = (ms) => {
+        const n = Number(ms) || 0
+        if (!n) return ''
+        const diff = Date.now() - n
+        if (diff < 60000) return T('刚刚', 'just now')
+        const mins = Math.floor(diff / 60000)
+        if (mins < 60) return T(`${mins} 分钟前`, `${mins}m ago`)
+        const hrs = Math.floor(mins / 60)
+        if (hrs < 24) return T(`${hrs} 小时前`, `${hrs}h ago`)
+        return T(`${Math.floor(hrs / 24)} 天前`, `${Math.floor(hrs / 24)}d ago`)
+      }
+      const lastActivityOf = (tk) => Math.max(Number(tk.latestActivityAt) || 0, Number(tk.liveAt) || 0, Number(tk.observedAt) || 0, Number(tk.latestUserAt) || 0, Number(tk.latestAssistantAt) || 0, Number(tk.progressAt) || 0)
+      const liveStateLabel = (tk) => {
+        const live = { running: T('进行中', 'running'), ended: T('已结束', 'ended'), failed: T('失败', 'failed') }[tk.liveTurnState]
+        if (live) return live
+        return { continue: T('推进中', 'in progress'), waiting: T('等待中', 'waiting'), done: T('已完成', 'done') }[tk.observedState] || ''
+      }
+      const taskFlags = (tk) => {
+        const out = []
+        const sync = tk.syncConflict && typeof tk.syncConflict === 'object' ? tk.syncConflict : null
+        if (sync) {
+          if (sync.ambiguous) {
+            const sk = sync.sessionKey ? ` · ${String(sync.sessionKey).replace(/^[^:]+:/, '').slice(0, 28)}` : ''
+            out.push(h('div', { key: 'amb', style: { ...S.meta, color: '#B45309', fontWeight: 600, marginBottom: 3 } }, `⚠ ${T('看板待核实：同一会话关联多个未完成任务，只更新实况、不自动改卡', 'Needs review: several unfinished tasks share this session; evidence only, no auto board update')}${sk}`))
+          } else {
+            const fields = Array.isArray(sync.fields) ? sync.fields.join(' / ') : ''
+            out.push(h('div', { key: 'pin', style: { ...S.meta, color: '#B45309', fontWeight: 600, marginBottom: 3 } }, `🔒 ${T('锁定冲突待确认', 'Pinned-field conflict')}：${fields || T('已锁定字段', 'pinned fields')}${sync.observedNextStep ? ` · ${T('实况建议下一步', 'observed next step')}：${String(sync.observedNextStep).slice(0, 120)}` : ''}`))
+          }
+        }
+        if (tk.pendingOwnerSig) out.push(h('div', { key: 'pending', style: { ...S.meta, color: '#6b4fa0', marginBottom: 3 } }, `⏳ ${T('待重放老板消息', 'Pending owner message')}${tk.pendingOwnerText ? `：${String(tk.pendingOwnerText).slice(0, 140)}` : ''}${tk.pendingOwnerAt ? ` · ${fmtTime(tk.pendingOwnerAt)}` : ''}`))
+        if (Array.isArray(tk.pinnedFields) && tk.pinnedFields.length) out.push(h('div', { key: 'locks', style: S.meta }, `🔒 ${T('已锁定字段', 'Pinned fields')}：${tk.pinnedFields.join(' / ')}`))
+        return out.length ? h('div', { style: { marginBottom: 3 } }, out) : null
+      }
+      const evidenceView = (tk) => {
+        const observedResult = String(tk.observedResult || tk.progressNote || '').trim()
+        const observedNextStep = String(tk.observedNextStep || '').trim()
+        const latestUserText = String(tk.latestUserText || '').trim()
+        const latestAssistantText = String(tk.latestAssistantText || '').trim()
+        const updatedAt = lastActivityOf(tk)
+        const state = liveStateLabel(tk)
+        const showNext = observedNextStep && observedNextStep !== String(tk.nextStep || '').trim()
+        if (!observedResult && !showNext && !latestUserText && !latestAssistantText && !updatedAt && !state) return null
+        const blocks = []
+        blocks.push(h('div', { key: 'head', style: { ...S.meta, fontWeight: 600 } }, `📡 ${T('实况', 'Live')}${updatedAt ? ` · ${T('更新', 'updated')} ${fmtTime(updatedAt)}（${agoText(updatedAt)}）` : ''}${state ? ` · ${state}` : ''}`))
+        if (observedResult) blocks.push(h('div', { key: 'obs', style: S.meta }, `${T('最新实况', 'Latest evidence')}：${observedResult.slice(0, 240)}`))
+        if (showNext) blocks.push(h('div', { key: 'obsNext', style: S.meta }, `${T('实况建议下一步', 'Observed next step')}：${observedNextStep.slice(0, 180)}`))
+        if (latestUserText) blocks.push(h('div', { key: 'user', style: S.meta }, `👤 ${T('老板最新说', 'Owner latest')}${tk.latestUserAt ? `（${fmtTime(tk.latestUserAt)}）` : ''}：${latestUserText.slice(0, 180)}`))
+        if (latestAssistantText) blocks.push(h('div', { key: 'assistant', style: S.meta }, `🤖 ${T('助手最新', 'Assistant latest')}${tk.latestAssistantAt ? `（${fmtTime(tk.latestAssistantAt)}）` : ''}：${latestAssistantText.slice(0, 220)}`))
+        return h('div', { style: { marginTop: 5, padding: '5px 8px', borderRadius: 7, background: 'var(--dsw-alias-bg-layer-2)', borderLeft: '2px solid var(--dsw-alias-border-l2)' } }, blocks)
+      }
       const goCell = (tk) => {
         const review = tk.reviewNeeded ? h('div', { style: { ...S.meta, color: '#B45309', fontWeight: 600, marginBottom: 3 } }, `⚠ ${T('待老板核对', 'Needs review')}：${String(tk.reviewNote || '').slice(0, 180) || T('昨晚盘点发现疑点', 'Nightly inventory doubt')}`) : null
-        if (tk.status === 'paused') return h('div', null, review, h('div', { style: { color: '#8a6d00', fontWeight: 600 } }, `⏸ ${tk.resumeWhen || '恢复条件待大总管补'}`), tk.nextStep ? h('div', { style: S.meta }, `下一步建议：${tk.nextStep}`) : null)
-        if (tk.error) return h('div', null, review, h('div', { style: { ...S.err, whiteSpace: 'pre-wrap' } }, `失败：${tk.error}`))
-        if (tk.status === 'done') return h('div', null, review, tk.resultSummary ? h('div', { style: { whiteSpace: 'pre-wrap' } }, String(tk.resultSummary).slice(0, 400)) : h('div', { style: S.hint }, '无结果摘要'), tk.nextStep ? h('div', { style: S.meta }, tk.nextStep) : null)
-        return h('div', null, review, h('div', { style: { whiteSpace: 'pre-wrap' } }, tk.nextStep || '—'), tk.resultSummary ? h('div', { style: S.meta }, `最近结果：${String(tk.resultSummary).slice(0, 160)}`) : null)
+        let main = null
+        if (tk.status === 'paused') main = h('div', null, h('div', { style: { color: '#8a6d00', fontWeight: 600 } }, `⏸ ${tk.resumeWhen || '恢复条件待大总管补'}`), tk.nextStep ? h('div', { style: S.meta }, `下一步建议：${tk.nextStep}`) : null)
+        else if (tk.error) main = h('div', { style: { ...S.err, whiteSpace: 'pre-wrap' } }, `失败：${tk.error}`)
+        else if (tk.status === 'done') main = h('div', null, tk.resultSummary ? h('div', { style: { whiteSpace: 'pre-wrap' } }, String(tk.resultSummary).slice(0, 400)) : h('div', { style: S.hint }, '无结果摘要'), tk.nextStep ? h('div', { style: S.meta }, tk.nextStep) : null)
+        else main = h('div', null, h('div', { style: { whiteSpace: 'pre-wrap' } }, tk.nextStep || '—'), tk.resultSummary ? h('div', { style: S.meta }, `最近结果：${String(tk.resultSummary).slice(0, 160)}`) : null)
+        return h('div', null, taskFlags(tk), review, main, evidenceView(tk))
       }
-      const timeCell = (tk) => h('div', null,
+      const timeCell = (tk) => {
+        const last = lastActivityOf(tk)
+        return h('div', null,
         h('div', null, elapsedOf(tk) ? `⏱ ${tk.status === 'done' ? '共 ' : '已 '}${elapsedOf(tk)}` : '⏱ —'),
+        last ? h('div', { style: S.meta, title: new Date(last).toLocaleString() }, `${T('活动', 'Active')} ${fmtTime(last)} · ${agoText(last)}`) : null,
         tk.startedAt ? h('div', { style: S.meta }, `起 ${String(tk.startedAt).slice(0, 16)}`) : null,
         tk.nextAt ? h('div', { style: S.meta }, `节点 ${String(tk.nextAt).slice(0, 24)}`) : null,
         tk.nextNode && tk.status !== 'done' ? h('div', { style: S.meta }, String(tk.nextNode).slice(0, 40)) : null,
         tk.due ? h('div', { style: S.meta }, `截止 ${String(tk.due).slice(0, 24)}`) : null)
+      }
       const taskTable = (list) => {
         const cols = [['任务', 'Task'], ['负责', 'Owner'], ['进度 / 说明', 'Progress'], ['时间节点', 'Timeline']]
         return h('div', { style: { overflowX: 'auto', borderRadius: 11, border: '1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2))', background: 'var(--dsw-alias-bg-layer-1, transparent)' } },
@@ -497,7 +554,7 @@ window.__ModuleLoader__.load({
                     tk.source === 'dispatch' ? h('span', { style: S.badge }, T('派活', 'dispatch')) : null,
                     tk.source === 'watch-check' ? h('span', { style: S.badge }, T('关注查看', 'watch')) : null,
                     tk.source === 'proactive' ? h('span', { style: S.badge }, T('主动建议', 'proactive')) : null,
-                    h('select', { title: T('推进策略：自动推进=大总管可在需要时主动推；等用户手动=只更新实况、不自动推；只观察=只采集不提醒；默认跟随设置；dispatch 任务默认自动推进', 'Advance policy: auto = butler may push when needed; wait for user = evidence only, no auto-push; observe only = no reminders or pushes; default follows settings; dispatch tasks default to auto'), value: tk.advancePolicy || '', onChange: (e) => { const v = e.target.value; void (async () => { try { await rpc('tasks.policy', { id: tk.id, advancePolicy: v }); await load(); setNotice(v ? T(`已设置推进策略：${{ auto: '自动推进', manual: '等用户手动', observe: '只观察' }[v]}`, `Advance policy set: ${v}`) : T('已恢复跟随默认推进策略', 'Restored follow-default advance policy')) } catch (err) { setNotice(String(err && err.message ? err.message : err)) } })() }, style: { ...S.input, height: 24, width: 'auto', padding: '0 4px', fontSize: 11, marginLeft: 4 } },
+                    h('select', { title: T('推进策略：自动推进=大总管可在需要时主动推；等用户手动=只更新实况、不自动改状态/下一步；只观察=只采集不提醒；默认跟随设置；dispatch 来源任务仅在未显式指定时默认自动推进', 'Advance policy: auto = butler may push when needed; wait for user = evidence only, no automatic status/nextStep changes; observe only = no reminders or pushes; default follows settings; dispatch-sourced tasks default to auto only when not explicitly set'), value: tk.advancePolicy || '', onChange: (e) => { const v = e.target.value; void (async () => { try { await rpc('tasks.policy', { id: tk.id, advancePolicy: v }); await load(); setNotice(v ? T(`已设置推进策略：${{ auto: '自动推进', manual: '等用户手动', observe: '只观察' }[v]}`, `Advance policy set: ${v}`) : T('已恢复跟随默认推进策略', 'Restored follow-default advance policy')) } catch (err) { setNotice(String(err && err.message ? err.message : err)) } })() }, style: { ...S.input, height: 24, width: 'auto', padding: '0 4px', fontSize: 11, marginLeft: 4 } },
                       h('option', { value: '' }, T(`默认（${{ auto: '自动推进', manual: '等用户手动', observe: '只观察' }[tk.effectiveAdvancePolicy] || '等用户手动'}）`, `Default (${{ auto: 'auto', manual: 'wait for user', observe: 'observe' }[tk.effectiveAdvancePolicy] || 'wait for user'})`)),
                       h('option', { value: 'auto' }, T('自动推进', 'Auto')),
                       h('option', { value: 'manual' }, T('等用户手动', 'Wait for user')),
@@ -516,7 +573,7 @@ window.__ModuleLoader__.load({
           h('div', { style: S.row },
             h('div', null,
               h('div', { style: { fontSize: 15.5, fontWeight: 700, letterSpacing: '.1px' } }, T('项目进度表', 'Project progress board')),
-              h('div', { style: { ...S.hint, marginTop: 3 } }, T('按阶段分类，可展开收起；收起看汇总，展开看详情（点任务可看档案）。状态与下一步由大总管维护。', 'Grouped by stage; expand for details; click a task for its dossier.'))),
+              h('div', { style: { ...S.hint, marginTop: 3 } }, T('按阶段分类，可展开收起；状态与下一步由大总管/老板维护；默认等用户手动推进，只有有效 auto 任务自动推进；展开可看实况、锁定与待核实信息（点任务可看档案）。', 'Grouped by stage; status and nextStep are maintained by the butler/owner; default is wait-for-user, only effective-auto tasks auto-advance; expand to see live evidence, locks and review notices.'))),
             h('div', { style: { ...S.row, marginLeft: 'auto' } },
               tasksBy.done.length ? h('button', { type: 'button', style: { ...S.btnGhost, height: 30, fontSize: 12, padding: '0 10px' }, disabled: busy, onClick: () => { void archiveAllDone(tasksBy.done) } }, `${T('归档全部已完成', 'Archive all done')}（${tasksBy.done.length}）`) : null,
               h('button', { type: 'button', style: { ...S.btnGhost, height: 30, fontSize: 12, padding: '0 10px' }, onClick: () => setAllTasks(true) }, T('全部展开', 'Expand all')),
