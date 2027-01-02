@@ -5,12 +5,13 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { AGENT_ONBOARDING_PROMPT, buildAgentOnboardingPrompt, unonboardedAgents, buildAgentOnboardingGuide } from '../lib/agent-onboarding.js'
+import { AGENT_ONBOARDING_PROMPT, BUILTIN_AGENT_IDS, buildAgentOnboardingPrompt, unonboardedAgents, buildAgentOnboardingGuide } from '../lib/agent-onboarding.js'
 import { resolveHermesDbPath, resolveHermesSoulPath, MIGRATED_HERMES_DB } from '../lib/source-paths.js'
 import { readHermesSessions, readArchivedSessionKeys, collectInsightSessions } from '../lib/insight.js'
 import { collectDiscoverySources } from '../lib/session-discovery.js'
 import { planDispatchRoute, formatDispatchSessions } from '../lib/dispatch-route.js'
 import { TOOL_HELP } from '../lib/tool-help.js'
+import { buildAgentsActionText } from '../index.js'
 
 let passed = 0
 async function ok(name, fn) {
@@ -29,31 +30,71 @@ await ok('通用首次接入提示词：只读自检、不改数据/不发消息
 })
 
 await ok('未接入 agent 识别：只提示 mesh 新出现且台账/任务都无归口记录的 agent；有任务卡/会话绑定后不再重复提示', () => {
-  const meshAgents = [{ id: 'dsh' }, { id: 'new-agent', cwd: 'D:/new-agent' }, { id: 'workbuddy-desktop', cwd: 'D:/wb' }]
+  const meshAgents = [{ id: 'dsh' }, { id: 'opencode' }, { id: 'hermes' }, { id: 'new-agent', cwd: 'D:/new-agent' }, { id: 'workbuddy-desktop', cwd: 'D:/wb' }]
   const tasks = [
     { id: 't1', agent: 'workbuddy-desktop', status: 'doing', sessionId: 's-wb' },
     { id: 't2', agent: 'new-agent', status: 'todo' },
   ]
+  assert.deepEqual(BUILTIN_AGENT_IDS, ['dsh', 'opencode', 'hermes'])
+  const empty = unonboardedAgents({ meshAgents, ledger: {}, tasks: [] })
+  assert.deepEqual(empty.map((x) => x.id), ['new-agent', 'workbuddy-desktop'], 'built-in DSH/opencode/Hermes never prompt on empty ledger/tasks')
   const got = unonboardedAgents({ meshAgents, ledger: { roster: { agents: [{ id: 'dsh' }] } }, tasks })
   assert.deepEqual(got.map((x) => x.id), ['new-agent'], 'task without session binding does not count as onboarded')
   const bound = unonboardedAgents({ meshAgents, ledger: { roster: { agents: [{ id: 'dsh' }] } }, tasks: [...tasks, { id: 't3', agent: 'new-agent', status: 'doing', sessionKeys: ['new-agent:s1'] }] })
   assert.equal(bound.length, 0)
-  const byMeta = unonboardedAgents({ meshAgents: [{ id: 'opencode' }], ledger: { sessionMeta: { 'opencode:x': { agent: 'opencode' } } }, tasks: [] })
+  const byMeta = unonboardedAgents({ meshAgents: [{ id: 'custom-meta' }], ledger: { sessionMeta: { 'custom-meta:x': { agent: 'custom-meta' } } }, tasks: [] })
   assert.equal(byMeta.length, 0)
-  const byItem = unonboardedAgents({ meshAgents: [{ id: 'hermes' }], ledger: { items: [{ agents: ['hermes'] }] }, tasks: [] })
+  const byItem = unonboardedAgents({ meshAgents: [{ id: 'custom-item' }], ledger: { items: [{ agents: ['custom-item'] }] }, tasks: [] })
   assert.equal(byItem.length, 0)
-  const archivedOnly = unonboardedAgents({ meshAgents: [{ id: 'workbuddy-desktop' }], ledger: {}, tasks: [{ id: 'old', agent: 'workbuddy-desktop', archived: true, sessionId: 's' }] })
-  assert.equal(archivedOnly.length, 1)
+  const archivedBound = unonboardedAgents({ meshAgents: [{ id: 'workbuddy-desktop' }], ledger: {}, tasks: [{ id: 'old', agent: 'workbuddy-desktop', archived: true, sessionId: 's' }] })
+  assert.equal(archivedBound.length, 0, 'archived task with a real session binding still counts as historically onboarded')
+  const archivedUnbound = unonboardedAgents({ meshAgents: [{ id: 'workbuddy-desktop' }], ledger: {}, tasks: [{ id: 'old2', agent: 'workbuddy-desktop', archived: true }] })
+  assert.equal(archivedUnbound.length, 1, 'archived task without any session binding does not count')
 })
 
 await ok('首次接入引导：无新 agent 返回空；有新 agent 时引导用现有 dazongguan_dispatch 新建会话发一次自检，后续由大总管自己跟踪且不写本地读取器', () => {
   assert.equal(buildAgentOnboardingGuide({ meshAgents: [{ id: 'dsh' }], ledger: { roster: { agents: [{ id: 'dsh' }] } }, tasks: [] }), '')
+  assert.equal(buildAgentOnboardingGuide({ meshAgents: [{ id: 'dsh' }, { id: 'opencode' }, { id: 'hermes' }], ledger: {}, tasks: [] }), '', 'empty ledger still treats built-in sources as onboarded')
   const g = buildAgentOnboardingGuide({ meshAgents: [{ id: 'new-agent', cwd: 'D:/new-agent' }], ledger: {}, tasks: [] })
   assert.ok(g.includes('首次接入') && g.includes('new-agent') && g.includes('D:/new-agent'))
   assert.ok(g.includes('dazongguan_dispatch') && g.includes('newSession:true'))
   assert.ok(g.includes('reminders') && g.includes('只读展示') && g.includes('不改'))
   assert.ok(g.includes('后续跟踪、派活、续聊、推进一律由大总管') && g.includes('不需要该 agent 再定期自检') && g.includes('不要为它写本地读取器'))
   assert.ok(g.includes('你是 agent「new-agent」'))
+})
+
+await ok('边界清理与单次占位符替换：mesh id/cwd/type 去换行控制符与反引号并限长，{agent}/{days} 字面不被二次替换', () => {
+  const tricky = 'evil\nagent`{days}\t{agent}\u0007'
+  const p = buildAgentOnboardingPrompt(tricky, { days: 14 })
+  assert.ok(p.includes('你是 agent「evil agent{days} {agent}」。'), 'agent name cleaned once; inner placeholders kept literally')
+  assert.ok(p.includes('最近 14 天左右'), 'template days placeholder still filled')
+  const longAgent = 'a'.repeat(120)
+  const cleaned = unonboardedAgents({ meshAgents: [{ id: tricky + longAgent, cwd: 'C:/x\n第二行`cmd`\u0001' + 'c'.repeat(250), type: 'x\ny' }], ledger: {}, tasks: [] })
+  assert.equal(cleaned.length, 1)
+  const a = cleaned[0]
+  assert.ok(!/[\r\n\t\u0000-\u001f\u007f`´｀]/.test(a.id) && a.id.length <= 80)
+  assert.ok(!/[\r\n\t\u0000-\u001f\u007f`´｀]/.test(a.cwd) && a.cwd.length <= 200)
+  assert.ok(!/[\r\n\t\u0000-\u001f\u007f`´｀]/.test(a.type) && a.type.length <= 80)
+  assert.ok(a.id.startsWith('evil agent{days} {agent}'))
+  const g = buildAgentOnboardingGuide({ meshAgents: [{ id: tricky + longAgent, cwd: 'C:/x\n第二行`cmd`\u0001' + 'c'.repeat(250), type: 'x\ny' }], ledger: {}, tasks: [] })
+  assert.ok(!g.includes('`') && !g.includes('\u0007') && !g.includes('evil\nagent'))
+  const benign = buildAgentOnboardingGuide({ meshAgents: [{ id: 'new-agent', cwd: 'D:/x' }], ledger: {}, tasks: [] })
+  assert.equal(g.split('\n').length, benign.split('\n').length, 'cleaned id/cwd cannot inject extra guide lines')
+  assert.ok(g.includes('你是 agent「evil agent{days} {agent}'))
+})
+
+await ok('action=agents 实际拼接：无新 agent 不拼引导；有新 agent 时在派活规则后追加重试引导；网关未连接文案保持', () => {
+  const base = buildAgentsActionText({ meshData: { agents: [{ id: 'dsh', type: 'dsh', cwd: 'D:/x' }] }, directory: 'DIR', ledger: {}, tasks: [] })
+  assert.ok(base.text.startsWith('可派活的 agent（mesh）：dsh（dsh，D:/x）'))
+  assert.ok(base.text.includes('\n\nDIR\n\n【派活前核对原会话（防错派）】'))
+  assert.ok(!base.text.includes('【首次接入'))
+  const withNew = buildAgentsActionText({ meshData: { agents: [{ id: 'new-agent', type: 'custom', cwd: 'D:/n' }] }, directory: 'DIR', ledger: {}, tasks: [] })
+  assert.ok(withNew.text.includes('可派活的 agent（mesh）：new-agent（custom，D:/n）'))
+  assert.ok(withNew.text.includes('\n\n【首次接入 · 通用自检提示词（只做一次）】\n'))
+  assert.ok(withNew.text.includes('你是 agent「new-agent」'))
+  const offline = buildAgentsActionText({ meshData: null, meshError: 'gateway down', directory: 'DIR', ledger: {}, tasks: [] })
+  assert.ok(offline.text.includes('agent-mesh 网关未连接，暂时不能派活：gateway down'))
+  assert.ok(offline.text.includes('【派活前核对原会话（防错派）】') && !offline.text.includes('【首次接入'))
 })
 
 function makeHermesDb(file, nowSec) {
