@@ -2,7 +2,7 @@ import './isolate-env.mjs'
 // dzg-card 对话卡片：客户端围栏 HOC 解析/渲染/回退 + 首次了解报告原生卡片输出。
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { buildLearningReport } from '../lib/plain.js'
+import { buildLearningReport, PLAIN_GUIDE } from '../lib/plain.js'
 
 let passed = 0
 async function ok(name, fn) {
@@ -40,6 +40,21 @@ await ok('valid dzg-card JSON renders a styled card with title/meta/body/next/ac
   assert.ok(s.includes('22 个新音效已接好，试听页已恢复。'))
   assert.ok(s.includes('👉 等你拍板'))
   assert.ok(s.includes('A 满意就定稿提交') && s.includes('B 告诉我要换哪类音效'))
+  const findNode = (n, pred) => {
+    if (!n || typeof n !== 'object') return null
+    if (Array.isArray(n)) { if (pred(n)) return n; for (const x of n) { const f = findNode(x, pred); if (f) return f } return null }
+    for (const v of Object.values(n)) { const f = findNode(v, pred); if (f) return f }
+    return null
+  }
+  const actionsNode = findNode(tree, (n) => n[0] === 'div' && n[1] && n[1].className === 'dzg-card-actions')
+  assert.ok(actionsNode, 'actions render as a plain reply-suggestion row')
+  const actionsText = String(actionsNode[2] || '')
+  assert.ok(actionsText.startsWith('可直接回复：'), 'actions labelled as direct-reply text, not buttons')
+  assert.ok(actionsText.includes('“A 满意就定稿提交”') && actionsText.includes('“B 告诉我要换哪类音效”'))
+  const actionStyle = actionsNode[1].style || {}
+  assert.equal(actionStyle.userSelect, 'text')
+  assert.ok(!actionStyle.background && !actionStyle.border && !actionStyle.borderRadius && !actionStyle.cursor, 'actions must not carry capsule/button styling')
+  assert.equal(findNode(tree, (n) => n[0] === 'button'), null, 'actions are not button elements')
 })
 
 await ok('invalid/incomplete JSON falls back to children (original code block), unknown kind becomes note, text sanitizes backticks', () => {
@@ -53,7 +68,7 @@ await ok('invalid/incomplete JSON falls back to children (original code block), 
   const many = Card({ code: JSON.stringify({ kind: 'done', title: 'T```x', actions: ['1', '2', '3', '4', '5', '6'] }) })
   const s = JSON.stringify(many)
   assert.ok(s.includes('｀｀｀'), 'backticks in card text are sanitized')
-  assert.ok(s.includes('"1"') && s.includes('"4"') && !s.includes('"5"') && !s.includes('"6"'), 'actions capped at 4')
+  assert.ok(s.includes('“1”') && s.includes('“4”') && !s.includes('“5”') && !s.includes('“6”'), 'actions capped at 4')
 })
 
 await ok('buildLearningReport emits valid dzg-card JSON fences for items, bullet lists for habits/agents, and no table syntax', () => {
@@ -74,6 +89,8 @@ await ok('REPORT_GUIDE_BODY / owner guidance instruct dzg-card + list with plain
   const src = fs.readFileSync(new URL('../lib/engine.js', import.meta.url), 'utf8')
   assert.ok(src.includes('```dzg-card') && src.includes('"kind":"decision"') && src.includes('清单卡片版式'))
   assert.ok(src.includes('不要默认输出大段 Markdown 表格') && src.includes('输出不了合法 dzg-card 时') && src.includes('绝不能退回大表格'))
+  assert.ok(src.includes('actions 只是给老板直接回复的建议短句，不是可点击按钮'), 'report guide clarifies actions are not clickable buttons')
+  assert.ok(PLAIN_GUIDE.includes('卡片里的 actions/选项只是建议回复文字（不是按钮、不能点击）'), 'plain guide clarifies suggested replies are not buttons')
   assert.ok(!src.includes('| 任务 | 负责 | 现状 | 要你定 | 时间节点 | 变化 |'), 'old default big-table template removed from prompts')
 })
 

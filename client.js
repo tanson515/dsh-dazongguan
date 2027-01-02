@@ -1105,14 +1105,11 @@ window.__ModuleLoader__.load({
         card.meta ? h('span', { style: { marginLeft: 'auto', fontSize: 11.5, color: 'var(--dsw-alias-label-tertiary)', overflowWrap: 'anywhere' } }, card.meta) : null),
       card.body ? h('div', { style: { fontSize: 12.5, color: 'var(--dsw-alias-label-secondary)', overflowWrap: 'anywhere' } }, card.body) : null,
       card.next ? h('div', { style: { fontSize: 12.5, color: 'var(--dsw-alias-label-secondary)', overflowWrap: 'anywhere' } }, '👉 ' + card.next) : null,
-      card.actions.length ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 1 } },
-        ...card.actions.map((x, i) => h('span', {
-          key: String(i),
-          style: {
-            fontSize: 12, fontWeight: 500, lineHeight: 1.5, padding: '3px 9px', borderRadius: 8,
-            background: tone.bg, color: 'var(--dsw-alias-label-primary)', border: '1px solid ' + tone.bg, overflowWrap: 'anywhere',
-          },
-        }, x))) : null)
+      card.actions.length ? h('div', {
+        className: 'dzg-card-actions',
+        title: T('这些是建议回复文字，不是按钮；直接在下方输入框回复即可', 'These are suggested replies, not buttons; type your reply in the composer below'),
+        style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)', overflowWrap: 'anywhere', userSelect: 'text' },
+      }, T('可直接回复：', 'Reply with: ') + card.actions.map((x) => '“' + x + '”').join(' / ')) : null)
     }
     return {
       inject: ['slots'],
