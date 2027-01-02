@@ -24,6 +24,7 @@ import { PROGRESS_PINNABLE_FIELDS, consumePendingOwner, PENDING_OWNER_FIELDS, pe
 import { taskAdvancePolicy } from './lib/heartbeat.js'
 import { prepareDispatchExistingTask, linkedSessionKeys, isTaskClosedByArchivedSession, ARCHIVED_CLOSED_SUMMARY, ARCHIVED_CLOSED_PENDING_NOTICE } from './lib/archived-sessions.js'
 import { normalizeCardTaskAction, buildCardTaskActionPatch } from './lib/card-actions.js'
+import { readWorkbuddyAutomations, workbuddyAutomationLines } from './lib/workbuddy.js'
 
 export const name = 'dazongguan'
 
@@ -258,20 +259,21 @@ export function apply(ctx, config = {}) {
   const tools = [
     {
       name: 'dazongguan_status',
-      description: '查看大总管的状态：启用与否、上次巡检、事件记录、用户习惯、LLM 用量。',
+      description: '查看大总管的状态：启用与否、上次巡检、事件记录、用户习惯、LLM 用量、WorkBuddy 定时提醒（只读列出名称/下次时间/启用状态，不改动）。',
       parameters: { type: 'object', properties: {}, additionalProperties: false },
       output: textOut, timeoutMs: 5000, isConcurrencySafe: () => true,
       async execute() {
         const s = store.loadSettings()
         const st = store.loadState()
         const events = store.loadEvents()
+        const wbAuto = await readWorkbuddyAutomations().catch((e) => ({ ok: false, items: [], error: String(e?.message || e).slice(0, 100) }))
         const fresh = events.filter((x) => x.status === 'new')
         const awaiting = events.filter((x) => x.status === 'awaiting_confirm')
         const last = st.lastRunAt ? new Date(st.lastRunAt).toLocaleString('zh-CN') : '还没跑过'
         const sel = engine.llm.resolveModel(s)
         const hb = store.loadHabits()
         const ah = (hb.habits || []).filter((x) => x.status !== 'retired')
-        return { text: [`大总管：${s.enabled ? '已开启' : '已暂停'}；LLM：${sel.provider}/${sel.model}，今日 ${st.llmTokensToday || 0} tokens。`, `上次巡检：${last}${st.lastRunSummary ? `（${st.lastRunSummary}）` : ''}`, `事件记录：未读 ${fresh.length} 条，待确认 ${awaiting.length} 条，共 ${events.length} 条。`, `用户习惯：${ah.length} 条${ah.length ? `（${ah.slice(0, 3).map((x) => x.statement).join('；')}）` : ''}`, fresh.length ? `最近几条：\n${fresh.slice(0, 8).map((x) => `- [${x.kind}] ${x.title}（${x.source}）`).join('\n')}` : ''].filter(Boolean).join('\n') }
+        return { text: [`大总管：${s.enabled ? '已开启' : '已暂停'}；LLM：${sel.provider}/${sel.model}，今日 ${st.llmTokensToday || 0} tokens。`, `上次巡检：${last}${st.lastRunSummary ? `（${st.lastRunSummary}）` : ''}`, `事件记录：未读 ${fresh.length} 条，待确认 ${awaiting.length} 条，共 ${events.length} 条。`, `用户习惯：${ah.length} 条${ah.length ? `（${ah.slice(0, 3).map((x) => x.statement).join('；')}）` : ''}`, fresh.length ? `最近几条：\n${fresh.slice(0, 8).map((x) => `- [${x.kind}] ${x.title}（${x.source}）`).join('\n')}` : '', ...workbuddyAutomationLines(wbAuto)].filter(Boolean).join('\n') }
       },
     },
     {
@@ -713,8 +715,8 @@ export function apply(ctx, config = {}) {
     },
     {
       name: 'dazongguan_dispatch',
-      description: "派活/续接给其他 agent（agent-mesh）：action=send（agent=opencode/hermes/dsh/antigravity/antigravity-desktop/d70/opencode；带 session 续接原会话，明确要新开会话才传 newSession:true；d70 跨机）；另有 sessions/status/agents/tasks/cancel。action=cancel taskId=<mesh任务id或带meshTaskId的本地任务id> 可取消运行中的本地 headless 派活任务（需 agent-mesh 0.3.0+；只支持其启动的本地 headless 子进程任务，不支持桌面 IPC 注入/opencode/antigravity-desktop；旧版网关会明确报不支持）。action=sessions agent=dsh 优先用 agent-mesh 0.3.0+ 原生会话列表，旧网关自动回退了解你索引。续接优先：同一任务先回原负责 agent 原会话；带 existingTaskId 时工具会自动沿用任务记录的原会话（dispatchSession/sessionId/sessionIds/sessionKeys），传错 session 或改派其他 agent 会被拒绝；dsh 不带 session 默认拒绝——先 action=sessions agent=dsh 查原维护/负责会话，再带 session；确需新开会话（仅原会话过长/不可用）必须显式 newSession:true 并带 cwd、message 附总结/目录/已有文档。reply 会明确写明“续接原会话 X”还是“⚠ 新建会话（不是续接）”；显式新开会话的 id 由跟踪自动回写任务（DSH headless 按时间+cwd+首条消息 hash 认领日志）。send 必须带 taskTitle（≤30字说人话）和 taskSummary（一两句白话），message 只给执行 agent 技术说明，别把原文铺到看板；完整目标/规则见 dazongguan_help topic=dispatch。未启用 mesh 会自动加载；网关不可用不算派活成功。",
-      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['send', 'status', 'agents', 'tasks', 'sessions', 'cancel'] }, agent: { type: 'string', description: '目标 agent：opencode / hermes / dsh / antigravity / antigravity-desktop / d70/opencode' }, message: { type: 'string', description: '任务说明（含目录/文件/目标/验收）' }, taskTitle: { type: 'string', description: '要显示在任务页的标题（必须说人话：≤30字，写清做什么，不堆技术指令/代码/编号）' }, taskSummary: { type: 'string', description: '要显示在任务页的备注（一两句大白话：做什么/当前到哪一步/要不要老板做什么）' }, session: { type: 'string' }, cwd: { type: 'string' }, wait: { type: 'boolean', description: 'true = 等这一轮跑完再返回结果（长任务别用）' }, newSession: { type: 'boolean', description: '仅原负责 agent 的原会话过长/不可用时显式新开会话：传 true 且不要传 session；dsh 还必须带 cwd；message 附交接总结/目录/已有文档。默认 false（优先续接原会话/由工具自动沿用）；新开会话的 id 会由任务跟踪自动回写' }, taskId: { type: 'string' }, existingTaskId: { type: 'string', description: '续接/恢复已有看板任务时传该任务 id：不新建派活卡片，把 mesh 任务关联回原任务并保持 doing，结果自动跟踪' } }, required: ['action'], additionalProperties: false },
+      description: "派活/续接给其他 agent（agent-mesh）：action=send（agent=opencode/hermes/dsh/antigravity/antigravity-desktop/workbuddy-desktop/workbuddy/d70/opencode；workbuddy-desktop=推荐的真实桌面会话，workbuddy=CLI headless；带 session 续接原会话，明确要新开会话才传 newSession:true；d70 跨机）；另有 sessions/status/agents/tasks/cancel。action=cancel taskId=<mesh任务id或带meshTaskId的本地任务id> 可取消运行中的本地 headless 派活任务（需 agent-mesh 0.3.0+；只支持其启动的本地 headless 子进程任务，不支持桌面 IPC 注入/opencode/antigravity-desktop；旧版网关会明确报不支持）。action=sessions agent=dsh 优先用 agent-mesh 0.3.0+ 原生会话列表，旧网关自动回退了解你索引。续接优先：同一任务先回原负责 agent 原会话；带 existingTaskId 时工具会自动沿用任务记录的原会话（dispatchSession/sessionId/sessionIds/sessionKeys），传错 session 或改派其他 agent 会被拒绝；dsh 不带 session 默认拒绝——先 action=sessions agent=dsh 查原维护/负责会话，再带 session；确需新开会话（仅原会话过长/不可用）必须显式 newSession:true 并带 cwd、message 附总结/目录/已有文档。reply 会明确写明“续接原会话 X”还是“⚠ 新建会话（不是续接）”；显式新开会话的 id 由跟踪自动回写任务（DSH headless 按时间+cwd+首条消息 hash 认领日志）。send 必须带 taskTitle（≤30字说人话）和 taskSummary（一两句白话），message 只给执行 agent 技术说明，别把原文铺到看板；完整目标/规则见 dazongguan_help topic=dispatch。未启用 mesh 会自动加载；网关不可用不算派活成功。",
+      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['send', 'status', 'agents', 'tasks', 'sessions', 'cancel'] }, agent: { type: 'string', description: '目标 agent：opencode / hermes / dsh / antigravity / antigravity-desktop / workbuddy-desktop（推荐桌面会话）/ workbuddy（CLI headless）/ d70/opencode' }, message: { type: 'string', description: '任务说明（含目录/文件/目标/验收）' }, taskTitle: { type: 'string', description: '要显示在任务页的标题（必须说人话：≤30字，写清做什么，不堆技术指令/代码/编号）' }, taskSummary: { type: 'string', description: '要显示在任务页的备注（一两句大白话：做什么/当前到哪一步/要不要老板做什么）' }, session: { type: 'string' }, cwd: { type: 'string' }, wait: { type: 'boolean', description: 'true = 等这一轮跑完再返回结果（长任务别用）' }, newSession: { type: 'boolean', description: '仅原负责 agent 的原会话过长/不可用时显式新开会话：传 true 且不要传 session；dsh 还必须带 cwd；message 附交接总结/目录/已有文档。默认 false（优先续接原会话/由工具自动沿用）；新开会话的 id 会由任务跟踪自动回写' }, taskId: { type: 'string' }, existingTaskId: { type: 'string', description: '续接/恢复已有看板任务时传该任务 id：不新建派活卡片，把 mesh 任务关联回原任务并保持 doing，结果自动跟踪' } }, required: ['action'], additionalProperties: false },
       output: textOut, timeoutMs: 60000, isConcurrencySafe: () => false,
       async execute(args = {}) {
         try {
@@ -752,7 +754,7 @@ export function apply(ctx, config = {}) {
                   rows.push(s); seen.add(String(s.id))
                 }
               }
-              const note = args.agent === 'dsh' ? 'agent-mesh 原生列表优先 + 了解你索引补足；已剔除 mnemon 内部运行会话，最多 12 条' : ''
+              const note = args.agent === 'dsh' ? 'agent-mesh 原生列表优先 + 了解你索引补足；已剔除 mnemon 内部运行会话，最多 12 条' : (args.agent === 'workbuddy-desktop' ? '桌面桥真实会话；运行中显示「运行中」，空闲显示「空闲」' : '')
               return { text: `近期 ${args.agent} 会话（agent-mesh 原生列表${note ? `；${note}` : ''}）：\n` + (formatDispatchSessions(rows) || '没有会话') + '\n（带 session=<上面的 id> 才是续接该会话；不带 session 会新建会话。）' }
             }
             // agent-mesh 的 DSH 适配器不支持列会话：用本地「了解你」会话索引兜底，避免大总管找不到原维护会话。

@@ -17,6 +17,8 @@ process.env.LOCALAPPDATA = local
 process.env.APPDATA = roaming
 process.env.DZG_OPENCODE_DB = path.join(root, 'no-opencode.db')
 process.env.DZG_HERMES_DB = path.join(root, 'no-hermes.db')
+process.env.DZG_WORKBUDDY_DB = path.join(root, 'no-workbuddy.db')
+process.env.DZG_WORKBUDDY_PROJECTS = path.join(root, 'no-workbuddy-projects')
 
 process.on('exit', () => {
   try { fs.rmSync(root, { recursive: true, force: true }) } catch { /* ignore */ }

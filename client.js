@@ -103,7 +103,7 @@ window.__ModuleLoader__.load({
     }
     const TRIGGER_INFO = {
       E2: ['心跳巡检', '唤醒大总管并运行智能心跳/巡检；自动运行的暂停/工作单复查块只带有效 auto 且非歧义的暂停任务与到期工作单，手动触发保留全量复查', 'Heartbeat — wakes the butler and runs smart patrols; automatic paused/runtime-work review blocks only include effective-auto, non-ambiguous tasks and due work, while manual runs keep the full review'],
-      E5: ['了解你', '看 DSH / opencode / Hermes 的会话 → 工作项 / 习惯 / 助手一览；新任务交大总管深入调研写任务档案', 'Getting to know you — scan sessions and hand new tasks to 大总管 for dossiers'],
+      E5: ['了解你', '看 DSH / opencode / Hermes / WorkBuddy 桌面的会话 → 工作项 / 习惯 / 助手一览；新任务交大总管深入调研写任务档案', 'Getting to know you — scan DSH / opencode / Hermes / WorkBuddy desktop sessions and hand new tasks to 大总管 for dossiers'],
       E6: ['任务与会话巡检', '合并检查：会话发现、会话卡住/未收尾、任务结果、看板到期/卡住、白天新会话进展同步（原 E6/E7/E9 + 新增进展核对）；看板提醒只针对有效 auto 且非歧义的待办/进行中任务', 'Merged task & session patrol (discovery / pending / job results / board) + daytime progress sync; board reminders apply only to effective-auto, non-ambiguous todo/doing tasks'],
       E7: ['任务完成 / 失败', '跟踪的会话与 DSH 定时任务结果', 'Job results check'],
       E9: ['任务看板巡检（已并入 E6）', '历史名称；现由 E6 看板子检查处理到期 / 卡住提醒，仅针对有效 auto 且非歧义的待办/进行中任务', 'Legacy name; merged into E6 board check for effective-auto, non-ambiguous todo/doing tasks'],
@@ -626,14 +626,14 @@ window.__ModuleLoader__.load({
         done: lgItems.filter((x) => boardState(x) === 'done'),
       }
       const LG_LABEL = { doing: T('在跑 / 待办', 'Doing / To do'), waiting: T('等你决定 / 待验收', 'Needs you / Review'), paused: T('已暂停（等条件/等硬件/等结果）', 'Paused'), done: T('已完成（可归档）', 'Done') }
-      const AGENT_NAME = { dsh: 'DSH', opencode: 'opencode', hermes: 'Hermes' }
+      const AGENT_NAME = { dsh: 'DSH', opencode: 'opencode', hermes: 'Hermes', 'workbuddy-desktop': 'WorkBuddy 桌面', workbuddy: 'WorkBuddy CLI' }
       const habits = (data.habits && data.habits.habits || []).filter((x) => x.status !== 'retired')
       const insightTab = h('div', null,
         h('div', { style: S.card },
           h('div', { style: S.row }, h('span', { style: { ...S.h2, margin: 0 } }, T('了解你', 'Getting to know you')),
             h('span', { style: { ...S.hint, marginLeft: 'auto' } }, lg.generatedAt ? `${T('更新', 'Updated')} ${fmtTime(lg.generatedAt)} · ${lg.days || 7} 天 · ${lg.sessionCount || 0} 个会话` : T('还没有分析结果', 'No insight yet')),
             h('button', { style: S.btn, disabled: busy, onClick: () => { void run('E5') } }, busy ? T('开始中…', 'Starting…') : T('重新了解你', 'Get to know you again'))),
-          h('div', { style: { ...S.hint, marginTop: 4 } }, T('扫 DSH / opencode / Hermes 会话 → 工作项 + 用户习惯 + Agent 一览。发现新任务或有变动时，会交给大总管深入调研并写任务档案（任务页可看）。', 'Scans sessions for work items, user habits and the agent roster; new/changed tasks are handed to 大总管 for dossiers.')),
+          h('div', { style: { ...S.hint, marginTop: 4 } }, T('扫 DSH / opencode / Hermes / WorkBuddy 桌面会话 → 工作项 + 用户习惯 + Agent 一览。发现新任务或有变动时，会交给大总管深入调研并写任务档案（任务页可看）。', 'Scans DSH / opencode / Hermes / WorkBuddy desktop sessions for work items, user habits and the agent roster; new/changed tasks are handed to 大总管 for dossiers.')),
           h('div', { style: { ...S.row, marginTop: 6 } },
             h('span', { style: S.hint }, T('看多久的会话', 'Range')),
             h('select', { style: { ...S.input, width: 140 }, value: (data.settings && data.settings.analysisRange) || '7d', onChange: (e) => { void setInsightRange(e.target.value) } },
