@@ -24,7 +24,7 @@ import { PROGRESS_PINNABLE_FIELDS, consumePendingOwner, PENDING_OWNER_FIELDS, pe
 import { taskAdvancePolicy } from './lib/heartbeat.js'
 import { prepareDispatchExistingTask, linkedSessionKeys, isTaskClosedByArchivedSession, ARCHIVED_CLOSED_SUMMARY, ARCHIVED_CLOSED_PENDING_NOTICE } from './lib/archived-sessions.js'
 import { normalizeCardTaskAction, buildCardTaskActionPatch } from './lib/card-actions.js'
-import { readWorkbuddyAutomations, workbuddyAutomationLines } from './lib/workbuddy.js'
+import { buildAgentOnboardingGuide } from './lib/agent-onboarding.js'
 
 export const name = 'dazongguan'
 
@@ -259,21 +259,20 @@ export function apply(ctx, config = {}) {
   const tools = [
     {
       name: 'dazongguan_status',
-      description: '查看大总管的状态：启用与否、上次巡检、事件记录、用户习惯、LLM 用量、WorkBuddy 定时提醒（只读列出名称/下次时间/启用状态，不改动）。',
+      description: '查看大总管的状态：启用与否、上次巡检、事件记录、用户习惯、LLM 用量。',
       parameters: { type: 'object', properties: {}, additionalProperties: false },
       output: textOut, timeoutMs: 5000, isConcurrencySafe: () => true,
       async execute() {
         const s = store.loadSettings()
         const st = store.loadState()
         const events = store.loadEvents()
-        const wbAuto = await readWorkbuddyAutomations().catch((e) => ({ ok: false, items: [], error: String(e?.message || e).slice(0, 100) }))
         const fresh = events.filter((x) => x.status === 'new')
         const awaiting = events.filter((x) => x.status === 'awaiting_confirm')
         const last = st.lastRunAt ? new Date(st.lastRunAt).toLocaleString('zh-CN') : '还没跑过'
         const sel = engine.llm.resolveModel(s)
         const hb = store.loadHabits()
         const ah = (hb.habits || []).filter((x) => x.status !== 'retired')
-        return { text: [`大总管：${s.enabled ? '已开启' : '已暂停'}；LLM：${sel.provider}/${sel.model}，今日 ${st.llmTokensToday || 0} tokens。`, `上次巡检：${last}${st.lastRunSummary ? `（${st.lastRunSummary}）` : ''}`, `事件记录：未读 ${fresh.length} 条，待确认 ${awaiting.length} 条，共 ${events.length} 条。`, `用户习惯：${ah.length} 条${ah.length ? `（${ah.slice(0, 3).map((x) => x.statement).join('；')}）` : ''}`, fresh.length ? `最近几条：\n${fresh.slice(0, 8).map((x) => `- [${x.kind}] ${x.title}（${x.source}）`).join('\n')}` : '', ...workbuddyAutomationLines(wbAuto)].filter(Boolean).join('\n') }
+        return { text: [`大总管：${s.enabled ? '已开启' : '已暂停'}；LLM：${sel.provider}/${sel.model}，今日 ${st.llmTokensToday || 0} tokens。`, `上次巡检：${last}${st.lastRunSummary ? `（${st.lastRunSummary}）` : ''}`, `事件记录：未读 ${fresh.length} 条，待确认 ${awaiting.length} 条，共 ${events.length} 条。`, `用户习惯：${ah.length} 条${ah.length ? `（${ah.slice(0, 3).map((x) => x.statement).join('；')}）` : ''}`, fresh.length ? `最近几条：\n${fresh.slice(0, 8).map((x) => `- [${x.kind}] ${x.title}（${x.source}）`).join('\n')}` : ''].filter(Boolean).join('\n') }
       },
     },
     {
@@ -726,11 +725,11 @@ export function apply(ctx, config = {}) {
             try { d = await meshFetch('/agents') } catch (e) { d = null; meshError = String(e?.message || e) }
             const local = (d?.agents || []).map((a) => `${a.id}（${a.type}${a.cwd ? '，' + a.cwd : ''}）`).join('、')
             const rem = (d?.remotes || []).map((r) => `${r.name || r.id || r.machine || '?'}:${r.online === false ? '离线' : '在线'}`).join('、')
-            const dir = buildAgentDirectory(store.loadLedger(), store.loadTasks(), Date.now())
+            const ledgerNow = store.loadLedger(); const tasksNow = store.loadTasks(); const dir = buildAgentDirectory(ledgerNow, tasksNow, Date.now()); const onboarding = buildAgentOnboardingGuide({ meshAgents: d?.agents || [], ledger: ledgerNow, tasks: tasksNow })
             const live = d
               ? `可派活的 agent（mesh）：${local || '无'}${rem ? `；远端：${rem}` : ''}`
               : `agent-mesh 网关未连接，暂时不能派活：${meshError}\n（下面仍是大总管记下的静态分工和任务归口；请检查随包 agent-mesh 是否加载成功，或在插件管理器单独安装并启用后重试。）`
-            return { text: `${live}\n\n${dir}\n\n【派活前核对原会话（防错派）】继续已有任务/项目必须回原负责 agent 的原会话。先查会话：dazongguan_dispatch action=sessions agent=<agent>（agent-mesh 0.3.0+ 原生列 DSH 会话；旧网关回退了解你会话索引列出标题/工作区/id），再带 session 续接；带 existingTaskId 时工具会自动沿用任务记录的原会话。不要不带 session 直接派 dsh（会新建 headless 会话）；同一任务也不得改派给别的 agent。` }
+            return { text: `${live}\n\n${dir}\n\n【派活前核对原会话（防错派）】继续已有任务/项目必须回原负责 agent 的原会话。先查会话：dazongguan_dispatch action=sessions agent=<agent>（agent-mesh 0.3.0+ 原生列 DSH 会话；旧网关回退了解你会话索引列出标题/工作区/id），再带 session 续接；带 existingTaskId 时工具会自动沿用任务记录的原会话。不要不带 session 直接派 dsh（会新建 headless 会话）；同一任务也不得改派给别的 agent。${onboarding ? '\n\n' + onboarding : ''}` }
           }
           if (args.action === 'tasks') {
             const d = await meshFetch('/tasks?limit=10')

@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { createBackupService, nextDailyAt, sanitizeBackupSettings, runRestoreWorkerProcess, BACKUP_CATEGORIES, backupSnapshotSizeLabel } from '../lib/backup.js'
+import { createBackupService, nextDailyAt, sanitizeBackupSettings, runRestoreWorkerProcess, resolveBackupInventory, BACKUP_CATEGORIES, backupSnapshotSizeLabel } from '../lib/backup.js'
 import { defaultSettings, sanitizeSettings } from '../lib/store.js'
 
 let passed = 0
@@ -21,7 +21,8 @@ const localAppData = path.join(home, 'AppData', 'Local')
 const hermesRoot = path.join(localAppData, 'hermes')
 const backupDir = path.join(root, 'backups')
 const pluginDir = path.join(root, 'local-plugins', 'demo-plugin')
-const env = { DSH_HOME: dshHome, LOCALAPPDATA: localAppData, XDG_CONFIG_HOME: path.join(home, '.config') }
+// DZG_HERMES_MIGRATED_DB 指向不存在的测试路径：默认走旧 LOCALAPPDATA 兼容分支，同时避免探测真实 D:/hermes。
+const env = { DSH_HOME: dshHome, LOCALAPPDATA: localAppData, XDG_CONFIG_HOME: path.join(home, '.config'), DZG_HERMES_MIGRATED_DB: path.join(root, 'no-migrated-hermes', 'state.db') }
 const makeDb = (file, rows) => {
   fs.mkdirSync(path.dirname(file), { recursive: true })
   const db = new DatabaseSync(file)
@@ -262,6 +263,61 @@ try {
     assert.equal(saved.ok, false)
     assert.equal(saved.rollback.ok, true)
     assert.equal(JSON.parse(fs.readFileSync(reconcileMarker, 'utf8')).jobId, job.jobId, 'failed restore must not overwrite the marker from last successful restore')
+  })
+
+  await ok('Hermes backup/restore follows migrated D:/hermes-style path (state.db + SOUL.md) with legacy fallback and worker env propagation', async () => {
+    const migratedRoot = path.join(root, 'hermes-migrated')
+    const legacyRoot = path.join(localAppData, 'hermes')
+    put(path.join(migratedRoot, 'attachments', 'm.txt'), 'migrated-attachment')
+    put(path.join(migratedRoot, 'SOUL.md'), 'migrated-soul')
+    put(path.join(migratedRoot, 'tools', 'skip.bin'), 'excluded-migrated-tools')
+    makeDb(path.join(migratedRoot, 'state.db'), ['migrated-one'])
+    // 旧路径兼容：默认 env 的迁移位置不存在、旧 LOCALAPPDATA/hermes/state.db 存在 → 备份旧根。
+    const invLegacy = resolveBackupInventory({ home, env, dataDir })
+    assert.equal(path.resolve(invLegacy.find((c) => c.id === 'hermes').roots[0].path), path.resolve(legacyRoot))
+    const envMigrated = { ...env, DZG_HERMES_MIGRATED_DB: path.join(migratedRoot, 'state.db') }
+    const invMigrated = resolveBackupInventory({ home, env: envMigrated, dataDir })
+    assert.equal(path.resolve(invMigrated.find((c) => c.id === 'hermes').roots[0].path), path.resolve(migratedRoot))
+
+    const backupDirMig = path.join(root, 'backups-hermes-migrated')
+    const settingsMig = { backup: { enabled: true, dir: backupDirMig, dailyAt: '03:00' } }
+    const svcMig = createBackupService({
+      store, home, env: envMigrated, dataDir, secure: false, autoRestartSupported: true,
+      audit: (a) => audits.push(a),
+      launchRestoreWorker: (jobPath, job) => { launched = { jobPath, job }; return true },
+    })
+    const migBackup = await svcMig.runNow('enable', { settings: settingsMig, force: true })
+    assert.equal(migBackup.ok, true)
+    const migKeys = new Set(migBackup.manifest.files.map((f) => `${f.cat}:${f.root}:${f.rel}`))
+    assert.ok(migKeys.has('hermes:hermes:state.db'), 'migrated state.db must be backed up')
+    assert.ok(migKeys.has('hermes:hermes:SOUL.md'), 'migrated SOUL.md must be backed up')
+    assert.ok(migKeys.has('hermes:hermes:attachments/m.txt'))
+    assert.ok(!migKeys.has('hermes:hermes:attachments/a.txt'), 'legacy-only file must not come from old root when migrated exists')
+    assert.ok(!migKeys.has('hermes:hermes:tools/skip.bin'))
+    const migRootEntry = migBackup.manifest.roots.find((r) => r.cat === 'hermes' && r.kind === 'hermes')
+    assert.equal(path.resolve(migRootEntry.path), path.resolve(migratedRoot))
+    assert.equal(migBackup.manifest.files.filter((f) => f.cat === 'hermes' && f.sqlite).map((f) => f.rel).sort().includes('state.db'), true)
+
+    // 改动现网并新增文件，经还原助手（携带 job.env.DZG_HERMES_DB）恢复到迁移后的根目录。
+    makeDb(path.join(migratedRoot, 'state.db'), ['migrated-two'])
+    put(path.join(migratedRoot, 'SOUL.md'), 'changed-soul')
+    put(path.join(migratedRoot, 'new-after-backup.txt'), 'new-after')
+    launched = null
+    const req = svcMig.requestRestore({ snapshotId: migBackup.snapshot.id, categories: ['hermes'], settings: settingsMig, now: Date.now() })
+    assert.equal(req.ok, true)
+    assert.ok(launched && fs.existsSync(launched.jobPath))
+    const jobMig = JSON.parse(fs.readFileSync(launched.jobPath, 'utf8'))
+    assert.equal(path.resolve(jobMig.env.DZG_HERMES_DB), path.resolve(path.join(migratedRoot, 'state.db')))
+    const restoredMig = await runRestoreWorkerProcess(launched.jobPath, {
+      waitMs: 0, secure: false,
+      stopDsh: async () => {}, startDsh: async () => {},
+    })
+    assert.equal(restoredMig.ok, true, JSON.stringify(restoredMig))
+    assert.deepEqual(rowsOf(path.join(migratedRoot, 'state.db')), ['migrated-one'])
+    assert.equal(fs.readFileSync(path.join(migratedRoot, 'SOUL.md'), 'utf8'), 'migrated-soul')
+    assert.equal(fs.existsSync(path.join(migratedRoot, 'new-after-backup.txt')), false)
+    assert.deepEqual(rowsOf(path.join(legacyRoot, 'state.db')), ['hermes-one'], 'legacy Hermes root must stay untouched when migrated path is active')
+    assert.equal(fs.readFileSync(path.join(legacyRoot, 'attachments', 'a.txt'), 'utf8'), 'hermes-attachment')
   })
 
   await ok('schedule: first launch is due, next run waits until configured daily time after latest success', async () => {
