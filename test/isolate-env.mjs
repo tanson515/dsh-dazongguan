@@ -18,6 +18,7 @@ process.env.APPDATA = roaming
 process.env.DZG_OPENCODE_DB = path.join(root, 'no-opencode.db')
 process.env.DZG_HERMES_DB = path.join(root, 'no-hermes.db')
 process.env.DZG_HERMES_MIGRATED_DB = path.join(root, 'no-hermes-migrated', 'state.db')
+process.env.DZG_MESH_DISABLED = '1'
 
 process.on('exit', () => {
   try { fs.rmSync(root, { recursive: true, force: true }) } catch { /* ignore */ }

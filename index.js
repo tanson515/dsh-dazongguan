@@ -25,6 +25,7 @@ import { taskAdvancePolicy } from './lib/heartbeat.js'
 import { prepareDispatchExistingTask, linkedSessionKeys, isTaskClosedByArchivedSession, ARCHIVED_CLOSED_SUMMARY, ARCHIVED_CLOSED_PENDING_NOTICE } from './lib/archived-sessions.js'
 import { normalizeCardTaskAction, buildCardTaskActionPatch } from './lib/card-actions.js'
 import { buildAgentOnboardingGuide } from './lib/agent-onboarding.js'
+import { readMeshReminders, formatMeshReminderLines } from './lib/mesh-observe.js'
 
 export const name = 'dazongguan'
 
@@ -272,20 +273,21 @@ export function apply(ctx, config = {}) {
   const tools = [
     {
       name: 'dazongguan_status',
-      description: '查看大总管的状态：启用与否、上次巡检、事件记录、用户习惯、LLM 用量。',
+      description: '查看大总管的状态：启用与否、上次巡检、事件记录、用户习惯、LLM 用量、助手只读定时提醒（经 agent-mesh 统一观测，不改动）。',
       parameters: { type: 'object', properties: {}, additionalProperties: false },
-      output: textOut, timeoutMs: 5000, isConcurrencySafe: () => true,
+      output: textOut, timeoutMs: 10000, isConcurrencySafe: () => true,
       async execute() {
         const s = store.loadSettings()
         const st = store.loadState()
         const events = store.loadEvents()
+        const reminders = await readMeshReminders().catch((e) => ({ disabled: false, ok: false, items: [], errors: [String(e?.message || e)], error: String(e?.message || e) }))
         const fresh = events.filter((x) => x.status === 'new')
         const awaiting = events.filter((x) => x.status === 'awaiting_confirm')
         const last = st.lastRunAt ? new Date(st.lastRunAt).toLocaleString('zh-CN') : '还没跑过'
         const sel = engine.llm.resolveModel(s)
         const hb = store.loadHabits()
         const ah = (hb.habits || []).filter((x) => x.status !== 'retired')
-        return { text: [`大总管：${s.enabled ? '已开启' : '已暂停'}；LLM：${sel.provider}/${sel.model}，今日 ${st.llmTokensToday || 0} tokens。`, `上次巡检：${last}${st.lastRunSummary ? `（${st.lastRunSummary}）` : ''}`, `事件记录：未读 ${fresh.length} 条，待确认 ${awaiting.length} 条，共 ${events.length} 条。`, `用户习惯：${ah.length} 条${ah.length ? `（${ah.slice(0, 3).map((x) => x.statement).join('；')}）` : ''}`, fresh.length ? `最近几条：\n${fresh.slice(0, 8).map((x) => `- [${x.kind}] ${x.title}（${x.source}）`).join('\n')}` : ''].filter(Boolean).join('\n') }
+        return { text: [`大总管：${s.enabled ? '已开启' : '已暂停'}；LLM：${sel.provider}/${sel.model}，今日 ${st.llmTokensToday || 0} tokens。`, `上次巡检：${last}${st.lastRunSummary ? `（${st.lastRunSummary}）` : ''}`, `事件记录：未读 ${fresh.length} 条，待确认 ${awaiting.length} 条，共 ${events.length} 条。`, `用户习惯：${ah.length} 条${ah.length ? `（${ah.slice(0, 3).map((x) => x.statement).join('；')}）` : ''}`, fresh.length ? `最近几条：\n${fresh.slice(0, 8).map((x) => `- [${x.kind}] ${x.title}（${x.source}）`).join('\n')}` : '', ...formatMeshReminderLines(reminders)].filter(Boolean).join('\n') }
       },
     },
     {
