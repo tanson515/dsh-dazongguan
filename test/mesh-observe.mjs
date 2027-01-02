@@ -9,9 +9,9 @@ import path from 'node:path'
 import { createStore } from '../lib/store.js'
 import {
   readMeshObservations, readMeshArchivedKeys, readMeshReminders, readMeshBoundSessions,
-  formatMeshReminderLines, formatMeshReminderSummary, isMeshObserveEnabled,
+  formatMeshReminderLines, formatMeshReminderSummary, isMeshObserveEnabled, clearMeshObserveCaches,
 } from '../lib/mesh-observe.js'
-import { collectInsightSessions, readArchivedSessionKeys } from '../lib/insight.js'
+import { collectInsightSessions, readArchivedSessionKeys, prepareInsight } from '../lib/insight.js'
 import { collectDiscoverySources, discoverSessionChanges } from '../lib/session-discovery.js'
 import { runLiveEvidenceSync, liveTurnStateOfSession } from '../lib/progress.js'
 
@@ -52,28 +52,28 @@ function baseState() {
       'workbuddy-desktop': [
         { id: 'wb-run', title: '做一份真实报告', cwd: 'D:/wb', createdAt: NOW - 3600000, updatedAt: NOW - 60000, lastActivityAt: NOW - 60000, running: true, state: 'running', archived: false, deleted: false },
         { id: 'wb-wait', title: '等授权的查询', cwd: 'D:/wb', createdAt: NOW - 2 * 3600000, updatedAt: NOW - 120000, lastActivityAt: NOW - 120000, running: false, state: 'waiting', archived: false, deleted: false },
-        { id: 'wb-done', title: '已完成的会话', cwd: 'D:/wb', createdAt: NOW - 3 * 3600000, updatedAt: NOW - 180000, lastActivityAt: NOW - 180000, running: false, state: 'completed', archived: false, deleted: false },
+        { id: 'wb-done', title: '已完成 sk-1234567890abcdefghij', cwd: 'D:/wb', createdAt: NOW - 3 * 3600000, updatedAt: NOW - 180000, lastActivityAt: NOW - 180000, running: false, state: 'completed', archived: false, deleted: false },
         { id: 'wb-arch', title: '归档会话', cwd: 'D:/wb', createdAt: NOW - 7200000, updatedAt: NOW - 60000, running: false, state: 'archived', archived: true, deleted: false },
         { id: 'wb-del', title: '删除会话', cwd: 'D:/wb', createdAt: NOW - 7200000, updatedAt: NOW - 60000, running: false, state: 'deleted', archived: false, deleted: true },
         { id: 'wb-old', title: '很久以前', cwd: 'D:/wb', createdAt: NOW - 20 * DAY, updatedAt: NOW - 20 * DAY, lastActivityAt: NOW - 20 * DAY, running: false, state: 'completed', archived: false, deleted: false },
       ],
       'antigravity-desktop': [
-        { id: 'ag-1', title: 'AG 会话', cwd: 'D:/ag', createdAt: NOW - 1800000, updatedAt: NOW - 120000, running: false, state: 'unknown', archived: null, deleted: null },
+        { id: 'ag-1', title: 'AG 会话', cwd: 'D:/ag?token=secret123456', createdAt: NOW - 1800000, updatedAt: NOW - 120000, running: false, state: 'unknown', archived: null, deleted: null },
       ],
     },
     messages: {
       'workbuddy-desktop:wb-run': { supported: true, total: 4, truncated: false, waiting: { known: true, pending: false, inputType: null }, messages: [{ role: 'user', text: '<system-reminder data-role="user-context">内部上下文</system-reminder><user_query>帮我看报告</user_query>', timestamp: NOW - 90000 }, { role: 'assistant', text: '正在处理报告', timestamp: NOW - 60000 }] },
       'workbuddy-desktop:wb-wait': { supported: true, total: 2, truncated: false, waiting: { known: true, pending: true, inputType: 'approval' }, messages: [{ role: 'user', text: '查询企业信息', timestamp: NOW - 200000 }, { role: 'assistant', text: '需要连接 tyc-mcp 授权后继续，等你授权 token=abcdef123456', timestamp: NOW - 120000 }] },
-      'workbuddy-desktop:wb-done': { supported: true, total: 2, truncated: false, waiting: { known: true, pending: false, inputType: null }, messages: [{ role: 'user', text: '整理资料', timestamp: NOW - 300000 }, { role: 'assistant', text: '全部整理完成', timestamp: NOW - 180000 }] },
+      'workbuddy-desktop:wb-done': { supported: true, total: 2, truncated: false, waiting: { known: true, pending: false, inputType: null }, messages: [{ role: 'user', text: '整理资料', timestamp: NOW - 300000 }, { role: 'assistant', text: '全部整理完成 <system-reminder data-role="late">内部尾部不能出现', timestamp: NOW - 180000 }] },
       'antigravity-desktop:ag-1': { supported: true, total: 1, truncated: false, waiting: { known: false, reason: 'no waiting' }, messages: [{ role: 'user', text: 'AG 问题', timestamp: NOW - 120000 }] },
     },
     reminders: {
-      'workbuddy-desktop': { supported: true, reminders: [{ id: 'r1', name: '晚间提醒', status: 'ACTIVE', nextRunAt: NOW + 3600000, lastRunAt: null }, { id: 'r2', name: '早间提醒', status: 'ACTIVE', nextRunAt: NOW + 7200000, lastRunAt: null }] },
+      'workbuddy-desktop': { supported: true, reminders: [{ id: 'r1', name: '晚间提醒', status: 'ACTIVE', nextRunAt: NOW + 3600000, lastRunAt: null }, { id: 'r2', name: '早间提醒 token=abcdef123456', status: 'ACTIVE', nextRunAt: NOW + 7200000, lastRunAt: null }] },
     },
   }
 }
 let state = baseState()
-function resetState() { state = baseState(); REQUESTS.length = 0 }
+function resetState() { state = baseState(); REQUESTS.length = 0; clearMeshObserveCaches() }
 
 function sendJson(res, status, body) { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)) }
 
@@ -140,7 +140,9 @@ await ok('readMeshObservations：读取非本地助手（跳过 dsh/opencode/her
   assert.equal(wait.stateHint, 'waiting'); assert.equal(wait.meshWaiting.pending, true); assert.equal(wait.meshWaiting.inputType, 'approval')
   assert.ok(wait.lastAssistantText.includes('等你授权') && wait.lastAssistantText.includes('token=[REDACTED]') && !wait.lastAssistantText.includes('abcdef123456'))
   const done = r.sessions.find((s) => s.key === 'workbuddy-desktop:wb-done'); assert.equal(done.outcome, 'done'); assert.equal(done.stateHint, 'done')
+  assert.equal(done.title, '已完成 [REDACTED]'); assert.equal(done.lastAssistantText, '全部整理完成'); assert.ok(!done.lastAssistantText.includes('内部尾部'))
   const ag = r.sessions.find((s) => s.key === 'antigravity-desktop:ag-1'); assert.equal(ag.lastUserText, 'AG 问题'); assert.equal(ag.meshState, 'unknown')
+  assert.equal(ag.cwd, 'D:/ag?token=[REDACTED]')
   assert.deepEqual(r.sources.map((s) => [s.agent, s.ok, s.read]).sort(), [['antigravity-desktop', true, 1], ['broken-agent', false, 0], ['workbuddy-desktop', true, 3]])
   assert.equal(r.errors['broken-agent'], 'listing disabled for test'); assert.ok(!r.errors['workbuddy-desktop'])
   assert.ok(!JSON.stringify(r.sessions).includes('内部上下文') && !JSON.stringify(r.sessions).includes('<user_query>') && !JSON.stringify(r.sessions).includes('system-reminder'))
@@ -164,7 +166,7 @@ await ok('collectInsightSessions 与 readArchivedSessionKeys 接入 mesh 来源�
   const meshKeys = res.sessions.filter((s) => s.mesh === true).map((s) => s.key).sort()
   assert.deepEqual(meshKeys, ['antigravity-desktop:ag-1', 'workbuddy-desktop:wb-done', 'workbuddy-desktop:wb-run', 'workbuddy-desktop:wb-wait'])
   assert.equal(res.sessions.filter((s) => s.agent === 'workbuddy-desktop').length, 3)
-  assert.ok(res.errors['broken-agent'])
+  assert.ok(res.warnings && res.warnings['mesh:broken-agent'])
   assert.ok(!res.errors['workbuddy-desktop'])
   const arc = await readArchivedSessionKeys({ dshWorkspaceFile: path.join(TMP, 'no-ws.json'), opencodeDb: path.join(TMP, 'no-oc.db'), hermesDb: path.join(TMP, 'no-h.db') })
   assert.ok(arc.has('workbuddy-desktop:wb-arch') && arc.has('workbuddy-desktop:wb-del'))
@@ -261,11 +263,12 @@ await ok('readMeshReminders/格式化：只读展示启用中提醒；无能力�
   resetState()
   const r = await readMeshReminders()
   assert.equal(r.ok, true); assert.equal(r.disabled, false)
-  assert.deepEqual(r.items.map((x) => x.name), ['晚间提醒', '早间提醒'])
+  assert.deepEqual(r.items.map((x) => x.name), ['晚间提醒', '早间提醒 token=[REDACTED]'])
   assert.ok(r.items.every((x) => x.status === 'ACTIVE' && x.agentId === 'workbuddy-desktop' && x.nextRunAt > NOW))
   const lines = formatMeshReminderLines(r); const summary = formatMeshReminderSummary(r)
   assert.ok(lines[0].includes('只读') && lines.some((x) => x.includes('晚间提醒') && x.includes('启用中') && x.includes('下次')))
-  assert.ok(summary.includes('只读') && summary.includes('2 条启用中') && summary.includes('早间提醒'))
+  assert.ok(summary.includes('只读') && summary.includes('2 条启用中') && summary.includes('早间提醒 token=[REDACTED]'))
+  assert.ok(!JSON.stringify(r).includes('abcdef123456'))
   state.hideCapabilities = true
   const old = await readMeshReminders()
   assert.equal(old.ok, false); assert.ok(formatMeshReminderLines(old)[0].includes('读取不可用')); assert.ok(formatMeshReminderSummary(old).includes('读取不可用'))
@@ -275,6 +278,10 @@ await ok('readMeshReminders/格式化：只读展示启用中提醒；无能力�
   assert.equal(bad.ok, false); assert.ok(formatMeshReminderLines(bad)[0].includes('读取不可用'))
   state.failAgents = false
   assert.equal(formatMeshReminderSummary({ disabled: true, items: [] }), '')
+  // 仅配置本地三源（全部跳过）时不应误报“需更新网关”
+  state = baseState(); state.agents = state.agents.filter((a) => ['dsh', 'opencode', 'hermes'].includes(a.id)); clearMeshObserveCaches()
+  const localOnly = await readMeshReminders()
+  assert.equal(localOnly.ok, true); assert.equal(localOnly.disabled, false); assert.deepEqual(localOnly.items, []); assert.ok(!formatMeshReminderSummary(localOnly).includes('不可用'))
 })
 
 await ok('降级与隔离：网关不可用时盲区且不抛；DZG_MESH_DISABLED=1 时保持旧行为（旧 Antigravity 静态盲区）、不请求 mesh', async () => {
@@ -301,6 +308,28 @@ await ok('降级与隔离：网关不可用时盲区且不抛；DZG_MESH_DISABLE
   assert.ok(!REQUESTS.some((x) => x.startsWith('/agents')))
   assert.deepEqual(formatMeshReminderLines(await readMeshReminders()), [])
   delete process.env.DZG_MESH_DISABLED
+})
+
+await ok('P1：mesh 观测失败/某助手不支持只记 warnings，不进入 errors，不阻断 prepareInsight 与 E5/夜间维护', async () => {
+  resetState()
+  const store = createStore(path.join(TMP, 'store-insight-warning'))
+  const settings = store.loadSettings()
+  const r1 = await collectInsightSessions(settings, NOW, 0)
+  assert.deepEqual(r1.errors, {}, 'unsupported mesh agent must not be a fatal insight error')
+  assert.ok(r1.warnings && r1.warnings['mesh:broken-agent'])
+  const p1 = await prepareInsight(store, settings, NOW)
+  assert.deepEqual(p1.errors, {}, 'prepareInsight must not fail because a mesh agent is unsupported')
+  assert.ok(p1.warnings && p1.warnings['mesh:broken-agent'])
+  const old = process.env.AGENT_MESH_URL
+  process.env.AGENT_MESH_URL = 'http://127.0.0.1:1'
+  try {
+    const r2 = await collectInsightSessions(settings, NOW, 0)
+    assert.deepEqual(r2.errors, {}, 'mesh unavailable must not be a fatal insight error')
+    assert.ok(r2.warnings && r2.warnings.mesh)
+    const p2 = await prepareInsight(store, settings, NOW)
+    assert.deepEqual(p2.errors, {}, 'mesh unavailable must not block insight/maintenance/E5')
+    assert.ok(p2.warnings && p2.warnings.mesh)
+  } finally { process.env.AGENT_MESH_URL = old }
 })
 
 await new Promise((resolve) => server.close(resolve))
