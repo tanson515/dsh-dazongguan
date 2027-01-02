@@ -23,6 +23,7 @@ import { compactToolSchemas } from './lib/tool-schema-compact.js'
 import { PROGRESS_PINNABLE_FIELDS, consumePendingOwner, PENDING_OWNER_FIELDS, pendingOwnerClearPatch } from './lib/progress.js'
 import { taskAdvancePolicy } from './lib/heartbeat.js'
 import { prepareDispatchExistingTask, linkedSessionKeys, isTaskClosedByArchivedSession, ARCHIVED_CLOSED_SUMMARY, ARCHIVED_CLOSED_PENDING_NOTICE } from './lib/archived-sessions.js'
+import { normalizeCardTaskAction, buildCardTaskActionPatch } from './lib/card-actions.js'
 
 export const name = 'dazongguan'
 
@@ -65,6 +66,35 @@ export function persistTaskUpdate(store, cur, patch, { clearPending = false } = 
   if (clearPending) store.patchTask(cur.id, pendingOwnerClearPatch(), { touch: false })
   else if (updated && updated.pendingOwnerSig) store.patchTask(cur.id, { pendingOwnerAt: Number(updated.updatedAt) || Date.now() }, { touch: false })
   return store.loadTasks().find((t) => t.id === cur.id) || updated
+}
+
+// 对话卡片按钮：直接改任务状态（零 LLM、零会话消息）。RPC tasks.cardAction 与测试共用。
+export function applyCardTaskAction(store, input = {}, now = Date.now()) {
+  const norm = normalizeCardTaskAction(input || {})
+  if (!norm.ok) throw new Error(norm.error)
+  const action = norm.value
+  const cur = store.loadTasks().find((t) => t.id === action.taskId)
+  if (!cur) throw new Error('没有找到这个任务（可能已删除）：' + action.taskId)
+  if (cur.archived) throw new Error('任务已归档，不能再改状态：' + action.taskId)
+  const patch = buildCardTaskActionPatch(cur, action, now)
+  if (cur.archivedSessionClosedAt) {
+    if (action.status !== 'done') {
+      patch.archivedSessionManualOverrideAt = now
+      patch.archivedSessionOverrideKeys = linkedSessionKeys(cur)
+      patch.archivedSessionPendingConfirm = false
+      if (cur.resultSummary === ARCHIVED_CLOSED_SUMMARY || cur.resultSummary === ARCHIVED_CLOSED_PENDING_NOTICE) patch.resultSummary = action.resultSummary || ''
+    } else {
+      patch.archivedSessionPendingConfirm = undefined
+    }
+  }
+  const updated = persistTaskUpdate(store, cur, patch, { clearPending: true })
+  store.appendAudit({
+    type: 'task_card_action', taskId: cur.id, title: cur.title, label: action.label,
+    fromStatus: cur.status, toStatus: action.status, via: 'card',
+    nextStepChanged: String(updated.nextStep || '') !== String(cur.nextStep || ''),
+    resultSummaryChanged: String(updated.resultSummary || '') !== String(cur.resultSummary || ''),
+  })
+  return { ok: true, taskId: updated.id, title: updated.title, status: updated.status, label: action.label }
 }
 
 export function apply(ctx, config = {}) {
@@ -194,6 +224,9 @@ export function apply(ctx, config = {}) {
       }
       case 'tasks.policy': {
         return applyTaskPolicy(store, String(payload.id || ''), payload.advancePolicy ?? '', 'panel')
+      }
+      case 'tasks.cardAction': {
+        return applyCardTaskAction(store, payload, Date.now())
       }
       case 'watches.save': {
         const w = payload.watch && typeof payload.watch === 'object' ? payload.watch : payload

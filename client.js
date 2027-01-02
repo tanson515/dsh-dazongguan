@@ -1061,24 +1061,35 @@ window.__ModuleLoader__.load({
       if (value == null) return ''
       return String(value).replace(/```/g, '｀｀｀').replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max)
     }
+    const CARD_ACTION_STATUSES = ['todo', 'doing', 'waiting', 'review', 'paused', 'done']
     function parseDzgCard(raw) {
       let o
       try { o = JSON.parse(String(raw || '').trim()) } catch { return null }
       if (!o || typeof o !== 'object' || Array.isArray(o)) return null
       const rawKind = String(o.kind || '').toLowerCase()
       const kind = Object.prototype.hasOwnProperty.call(CARD_KINDS, rawKind) ? rawKind : 'note'
+      const taskId = dzgCardText(o.taskId, 160)
       const title = dzgCardText(o.title, 140)
       const meta = dzgCardText(o.meta, 100)
       const body = dzgCardText(o.body, 600)
       const next = dzgCardText(o.next, 240)
       const rawActions = Array.isArray(o.actions) ? o.actions : (typeof o.actions === 'string' && o.actions.trim() ? [o.actions] : [])
-      const actions = rawActions.map((x) => dzgCardText(x, 120)).filter(Boolean).slice(0, 4)
+      const actions = rawActions.map((x) => {
+        if (x && typeof x === 'object' && !Array.isArray(x)) {
+          const label = dzgCardText(x.label, 120)
+          const status = String(x.status || '').trim()
+          if (!label || !CARD_ACTION_STATUSES.includes(status)) return null
+          return { label, status, nextStep: dzgCardText(x.nextStep, 240), resultSummary: dzgCardText(x.resultSummary, 240), actionable: true }
+        }
+        const label = dzgCardText(x, 120)
+        return label ? { label, status: '', nextStep: '', resultSummary: '', actionable: false } : null
+      }).filter(Boolean).slice(0, 4)
       if (!title && !body) return null
-      return { kind, title, meta, body, next, actions }
+      return { kind, taskId, title, meta, body, next, actions }
     }
-    function DzgCardFence({ code, children, sessionId, streaming }) {
+    function DzgCardFence({ code, children, streaming }) {
       const card = parseDzgCard(code)
-      const [actionState, setActionState] = useState({ pendingIndex: -1, sentIndex: -1, error: '' })
+      const [actionState, setActionState] = useState({ pendingIndex: -1, appliedIndex: -1, appliedStatus: '', error: '' })
       const pendingRef = useRef(false)
       const mountedRef = useRef(true)
       useEffect(() => {
@@ -1087,33 +1098,40 @@ window.__ModuleLoader__.load({
       }, [])
       useEffect(() => {
         pendingRef.current = false
-        setActionState({ pendingIndex: -1, sentIndex: -1, error: '' })
-      }, [sessionId])
+        setActionState({ pendingIndex: -1, appliedIndex: -1, appliedStatus: '', error: '' })
+      }, [card?.taskId || ''])
       if (!card) return children != null ? children : null
       const tone = CARD_KINDS[card.kind] || CARD_KINDS.note
-      const sendAction = (text, index) => {
-        if (pendingRef.current || actionState.sentIndex >= 0) return
-        const sid = String(sessionId || '')
-        const ctx = ctxRef
-        const sessions = ctx && ((typeof ctx.get === 'function' ? ctx.get('sessions') : null) || ctx.sessions)
-        const binding = sessions && typeof sessions.binding === 'function' && sid ? sessions.binding(sid) : null
-        const conversation = binding && binding.ctx && typeof binding.ctx.get === 'function' ? binding.ctx.get('conversation') : null
-        if (!sid || !conversation || typeof conversation.send !== 'function') {
-          if (mountedRef.current) setActionState((prev) => ({ ...prev, pendingIndex: -1, error: T('当前会话暂时无法发送，请直接在下方输入框回复', 'Sending is unavailable right now; please reply in the composer below') }))
+      const updateTask = (action, index) => {
+        if (pendingRef.current || actionState.appliedIndex >= 0 || !action.actionable) return
+        if (!card.taskId) {
+          if (mountedRef.current) setActionState((prev) => ({ ...prev, pendingIndex: -1, error: T('这张卡片缺少任务 id，无法直接改任务状态', 'This card has no task id, so it cannot update a task') }))
+          return
+        }
+        const conn = ctxRef && typeof ctxRef.get === 'function' ? ctxRef.get('connection') : undefined
+        if (!conn || !conn.rpc || typeof conn.rpc.call !== 'function') {
+          if (mountedRef.current) setActionState((prev) => ({ ...prev, pendingIndex: -1, error: T('宿主连接不可用，请刷新后再试', 'Host connection unavailable; please refresh and retry') }))
           return
         }
         pendingRef.current = true
-        setActionState({ pendingIndex: index, sentIndex: -1, error: '' })
-        Promise.resolve().then(() => conversation.send(String(text))).then(() => {
+        setActionState({ pendingIndex: index, appliedIndex: -1, appliedStatus: '', error: '' })
+        Promise.resolve().then(() => conn.rpc.call('/api', 'dazongguan', {
+          endpoint: 'tasks.cardAction', taskId: card.taskId, label: action.label, status: action.status,
+          nextStep: action.nextStep || '', resultSummary: action.resultSummary || '',
+        }, undefined)).then((result) => {
+          if (!result || result.ok !== true) throw new Error((result && result.error && result.error.message) || T('更新任务失败', 'Task update failed'))
           pendingRef.current = false
-          if (mountedRef.current) setActionState({ pendingIndex: -1, sentIndex: index, error: '' })
+          const value = result.value || {}
+          if (mountedRef.current) setActionState({ pendingIndex: -1, appliedIndex: index, appliedStatus: String(value.status || action.status), error: '' })
         }).catch((e) => {
           pendingRef.current = false
-          const raw = String(e && e.message ? e.message : e || '').replace(/^conversation\.send failed:\s*/i, '').trim().slice(0, 140)
-          if (mountedRef.current) setActionState({ pendingIndex: -1, sentIndex: -1, error: T('发送失败：', 'Send failed: ') + (raw || T('请重试', 'please try again')) })
+          const raw = String(e && e.message ? e.message : e || '').trim().slice(0, 140)
+          if (mountedRef.current) setActionState({ pendingIndex: -1, appliedIndex: -1, appliedStatus: '', error: T('更新失败：', 'Update failed: ') + (raw || T('请重试', 'please try again')) })
         })
       }
-      const actionDisabled = !!streaming || !sessionId || actionState.pendingIndex >= 0 || actionState.sentIndex >= 0
+      const statusText = (s) => ({ todo: T('待办', 'To do'), doing: T('进行中', 'In progress'), waiting: T('等待中', 'Waiting'), review: T('待验收', 'In review'), paused: T('已暂停', 'Paused'), done: T('已完成', 'Done') }[s] || s)
+      const clickable = card.actions.some((a) => a.actionable)
+      const actionDisabled = !!streaming || !card.taskId || actionState.pendingIndex >= 0 || actionState.appliedIndex >= 0
       return h('div', {
         className: 'dzg-chat-card',
         'data-kind': card.kind,
@@ -1140,33 +1158,36 @@ window.__ModuleLoader__.load({
       card.body ? h('div', { style: { fontSize: 12.5, color: 'var(--dsw-alias-label-secondary)', overflowWrap: 'anywhere' } }, card.body) : null,
       card.next ? h('div', { style: { fontSize: 12.5, color: 'var(--dsw-alias-label-secondary)', overflowWrap: 'anywhere' } }, '👉 ' + card.next) : null,
       card.actions.length ? h('div', { className: 'dzg-card-actions', style: { display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', marginTop: 1 } },
-        h('span', { style: { fontSize: 11.5, color: 'var(--dsw-alias-label-tertiary)' } }, T('点击直接发送：', 'Click to send: ')),
-        ...card.actions.map((x, i) => {
-          const sent = actionState.sentIndex === i
+        h('span', { style: { fontSize: 11.5, color: 'var(--dsw-alias-label-tertiary)' } }, clickable ? T('点击直接改任务状态：', 'Click to update task status: ') : T('建议回复：', 'Suggested reply: ')),
+        ...card.actions.map((a, i) => {
+          if (!a.actionable) {
+            return h('span', { key: String(i), style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)', overflowWrap: 'anywhere' } }, '“' + a.label + '”')
+          }
           const pending = actionState.pendingIndex === i
+          const applied = actionState.appliedIndex === i
           return h('button', {
             key: String(i),
             type: 'button',
             className: 'dzg-card-action',
             disabled: actionDisabled,
             title: actionDisabled
-              ? (streaming ? T('回复生成中，请稍候再点', 'Reply is still streaming; please wait') : (sent || actionState.sentIndex >= 0 ? T('已发送', 'Sent') : (actionState.pendingIndex >= 0 ? T('发送中…', 'Sending…') : T('当前会话不可发送', 'Sending unavailable'))))
-              : T('点击直接发送这条回复给大总管', 'Click to send this reply to the Butler'),
-            onClick: () => sendAction(x, i),
+              ? (streaming ? T('回复生成中，请稍候再点', 'Reply is still streaming; please wait') : (!card.taskId ? T('卡片缺少任务 id，无法改任务状态', 'Card has no task id; cannot update task') : (actionState.appliedIndex >= 0 ? T('任务状态已更新', 'Task status updated') : T('正在更新任务状态…', 'Updating task status…'))))
+              : T('点击直接更新任务状态，不发消息、不耗 token', 'Click to update task status directly; no message or tokens'),
+            onClick: () => updateTask(a, i),
             style: {
               fontSize: 12, fontWeight: 600, lineHeight: 1.5, padding: '4px 10px', borderRadius: 8,
               background: tone.bg, color: 'var(--dsw-alias-label-primary)', border: '1px solid ' + tone.color + '55',
-              cursor: actionDisabled ? (sent ? 'default' : 'not-allowed') : 'pointer',
-              opacity: actionDisabled && !sent ? 0.62 : 1,
+              cursor: actionDisabled ? (applied ? 'default' : 'not-allowed') : 'pointer',
+              opacity: actionDisabled && !applied ? 0.62 : 1,
               fontFamily: 'inherit', textAlign: 'left', overflowWrap: 'anywhere',
             },
-          }, pending ? T('发送中…', 'Sending…') : (sent ? '✓ ' + x : x))
+          }, pending ? T('更新中…', 'Updating…') : (applied ? '✓ ' + a.label : a.label))
         }),
-        actionState.sentIndex >= 0 ? h('span', { style: { fontSize: 11.5, color: tone.color, fontWeight: 600 } }, T('已发送，等待大总管回复', 'Sent; waiting for the Butler')) : null,
+        actionState.appliedIndex >= 0 ? h('span', { style: { fontSize: 11.5, color: tone.color, fontWeight: 600 } }, T('已更新任务：', 'Task updated: ') + statusText(actionState.appliedStatus)) : null,
         actionState.error ? h('div', { role: 'alert', style: { flexBasis: '100%', fontSize: 11.5, color: 'var(--dsw-alias-state-error-primary, #d9534f)' } }, actionState.error) : null) : null)
     }
     return {
-      inject: ['slots', 'sessions'],
+      inject: ['slots'],
       apply(ctx) {
         ctxRef = ctx
         for (const key of ['dsh-dazongguan']) {
