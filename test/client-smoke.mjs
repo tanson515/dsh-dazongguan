@@ -23,7 +23,7 @@ const mod = loaded.factory((name) => {
   return fakeReact
 })
 assert.ok(mod && typeof mod.apply === 'function')
-assert.deepEqual(mod.inject, ['slots'])
+assert.deepEqual(mod.inject, ['slots', 'sessions'])
 
 const registered = []
 mod.apply({

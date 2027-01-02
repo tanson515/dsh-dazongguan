@@ -14,12 +14,24 @@ let loaded = null
 globalThis.window = { __ModuleLoader__: { load(def) { loaded = def } } }
 Object.defineProperty(globalThis, 'navigator', { value: { language: 'zh-CN' }, configurable: true })
 await import('../client.js')
-const fakeReact = { createElement: (...args) => args, useState: (v) => [v, () => {}], useEffect: () => {}, useCallback: (fn) => fn }
+const fakeReact = { createElement: (...args) => args, useState: (v) => [v, () => {}], useEffect: () => {}, useCallback: (fn) => fn, useRef: (v) => ({ current: v }) }
 const mod = loaded.factory(() => fakeReact)
 const registered = []
-mod.apply({ get: () => undefined, slots: { inject: (_slot, cb) => cb(), register: (opts, comp) => { registered.push({ opts, comp }); return () => {} } } })
+const hostCtx = { sessions: null, get: (name) => (name === 'sessions' ? hostCtx.sessions : undefined), slots: { inject: (_slot, cb) => cb(), register: (opts, comp) => { registered.push({ opts, comp }); return () => {} } } }
+mod.apply(hostCtx)
 const fence = registered.find((r) => r.opts.name === 'conversation.chat.markdown.fence')
 const Card = fence?.comp
+function findNodes(node, pred, out = []) {
+  if (!node || typeof node !== 'object') return out
+  if (Array.isArray(node)) {
+    if (pred(node)) out.push(node)
+    for (const x of node) findNodes(x, pred, out)
+    return out
+  }
+  for (const v of Object.values(node)) findNodes(v, pred, out)
+  return out
+}
+const findNode = (node, pred) => findNodes(node, pred)[0] || null
 
 await ok('client registers dzg-card layer on conversation.chat.markdown.fence (id/order/key correct)', () => {
   assert.ok(fence, 'fence slot registration exists alongside panels')
@@ -30,7 +42,7 @@ await ok('client registers dzg-card layer on conversation.chat.markdown.fence (i
 })
 
 await ok('valid dzg-card JSON renders a styled card with title/meta/body/next/actions and no raw JSON fence', () => {
-  const tree = Card({ lang: 'dzg-card', streaming: false, code: JSON.stringify({ kind: 'decision', title: '3D 游戏画面音效与联机测试', meta: ['opencode', '已 19 天 3 小时'], body: '22 个新音效已接好，试听页已恢复。', next: '等你拍板', actions: ['A 满意就定稿提交', 'B 告诉我要换哪类音效'] }) })
+  const tree = Card({ sessionId: 'session-test', lang: 'dzg-card', streaming: false, code: JSON.stringify({ kind: 'decision', title: '3D 游戏画面音效与联机测试', meta: ['opencode', '已 19 天 3 小时'], body: '22 个新音效已接好，试听页已恢复。', next: '等你拍板', actions: ['A 满意就定稿提交', 'B 告诉我要换哪类音效'] }) })
   const s = JSON.stringify(tree)
   assert.ok(Array.isArray(tree) && tree[1].className === 'dzg-chat-card')
   assert.equal(tree[1]['data-kind'], 'decision')
@@ -40,21 +52,17 @@ await ok('valid dzg-card JSON renders a styled card with title/meta/body/next/ac
   assert.ok(s.includes('22 个新音效已接好，试听页已恢复。'))
   assert.ok(s.includes('👉 等你拍板'))
   assert.ok(s.includes('A 满意就定稿提交') && s.includes('B 告诉我要换哪类音效'))
-  const findNode = (n, pred) => {
-    if (!n || typeof n !== 'object') return null
-    if (Array.isArray(n)) { if (pred(n)) return n; for (const x of n) { const f = findNode(x, pred); if (f) return f } return null }
-    for (const v of Object.values(n)) { const f = findNode(v, pred); if (f) return f }
-    return null
-  }
   const actionsNode = findNode(tree, (n) => n[0] === 'div' && n[1] && n[1].className === 'dzg-card-actions')
-  assert.ok(actionsNode, 'actions render as a plain reply-suggestion row')
-  const actionsText = String(actionsNode[2] || '')
-  assert.ok(actionsText.startsWith('可直接回复：'), 'actions labelled as direct-reply text, not buttons')
-  assert.ok(actionsText.includes('“A 满意就定稿提交”') && actionsText.includes('“B 告诉我要换哪类音效”'))
-  const actionStyle = actionsNode[1].style || {}
-  assert.equal(actionStyle.userSelect, 'text')
-  assert.ok(!actionStyle.background && !actionStyle.border && !actionStyle.borderRadius && !actionStyle.cursor, 'actions must not carry capsule/button styling')
-  assert.equal(findNode(tree, (n) => n[0] === 'button'), null, 'actions are not button elements')
+  assert.ok(actionsNode, 'actions render as a clickable button row')
+  assert.ok(JSON.stringify(actionsNode).includes('点击直接发送：'), 'actions row says clicking sends directly')
+  const actionButtons = findNodes(tree, (n) => n[0] === 'button')
+  assert.equal(actionButtons.length, 2, 'each action renders as a real button')
+  assert.equal(actionButtons[0][1].type, 'button')
+  assert.equal(actionButtons[0][1].disabled, false)
+  assert.ok(actionButtons[0][1].title.includes('点击直接发送'))
+  assert.equal(actionButtons[0][1].style.cursor, 'pointer')
+  assert.ok(actionButtons[0][1].style.background && actionButtons[0][1].style.borderRadius)
+  assert.ok(actionButtons[0][2].includes('A 满意就定稿提交') && actionButtons[1][2].includes('B 告诉我要换哪类音效'))
 })
 
 await ok('invalid/incomplete JSON falls back to children (original code block), unknown kind becomes note, text sanitizes backticks', () => {
@@ -68,7 +76,43 @@ await ok('invalid/incomplete JSON falls back to children (original code block), 
   const many = Card({ code: JSON.stringify({ kind: 'done', title: 'T```x', actions: ['1', '2', '3', '4', '5', '6'] }) })
   const s = JSON.stringify(many)
   assert.ok(s.includes('｀｀｀'), 'backticks in card text are sanitized')
-  assert.ok(s.includes('“1”') && s.includes('“4”') && !s.includes('“5”') && !s.includes('“6”'), 'actions capped at 4')
+  const manyButtons = findNodes(many, (n) => n[0] === 'button')
+  assert.equal(manyButtons.length, 4, 'actions capped at 4')
+  assert.ok(manyButtons.every((b) => b[1].disabled === true), 'buttons without a sessionId are disabled')
+  assert.ok(manyButtons.some((b) => b[2] === '1') && manyButtons.some((b) => b[2] === '4') && !manyButtons.some((b) => b[2] === '5' || b[2] === '6'))
+})
+
+await ok('clicking an action button sends the exact option text through the bound session conversation.send', async () => {
+  const sent = []
+  hostCtx.sessions = {
+    binding(sessionId) {
+      assert.equal(sessionId, 'session-click')
+      return { ctx: { get: (name) => (name === 'conversation' ? { async send(text) { sent.push({ sessionId, text }) } } : undefined) } }
+    },
+  }
+  try {
+    const tree = Card({ sessionId: 'session-click', lang: 'dzg-card', streaming: false, code: JSON.stringify({ kind: 'decision', title: '等待确认', body: '请选一项', actions: ['试过了，能正常用', '新聊天有问题'] }) })
+    const buttons = findNodes(tree, (n) => n[0] === 'button')
+    assert.equal(buttons.length, 2)
+    assert.equal(buttons[0][1].disabled, false)
+    buttons[0][1].onClick()
+    await new Promise((r) => setTimeout(r, 5))
+    assert.deepEqual(sent, [{ sessionId: 'session-click', text: '试过了，能正常用' }], 'sends the clicked option verbatim to the card session')
+  } finally { hostCtx.sessions = null }
+})
+
+await ok('missing session/conversation or rejected conversation.send is handled without throwing (retryable error path)', async () => {
+  const treeNoSession = Card({ lang: 'dzg-card', streaming: false, code: JSON.stringify({ kind: 'decision', title: '无会话', actions: ['A'] }) })
+  const noSessionButtons = findNodes(treeNoSession, (n) => n[0] === 'button')
+  assert.equal(noSessionButtons[0][1].disabled, true, 'button disabled when sessionId is missing')
+  hostCtx.sessions = { binding: () => ({ ctx: { get: () => ({ async send() { throw new Error('conversation.send failed: session/forbidden: denied') } }) } }) }
+  try {
+    const tree = Card({ sessionId: 'session-err', lang: 'dzg-card', streaming: false, code: JSON.stringify({ kind: 'decision', title: '发送失败', actions: ['重试选项'] }) })
+    const button = findNodes(tree, (n) => n[0] === 'button')[0]
+    assert.equal(button[1].disabled, false)
+    button[1].onClick()
+    await new Promise((r) => setTimeout(r, 5))
+  } finally { hostCtx.sessions = null }
 })
 
 await ok('buildLearningReport emits valid dzg-card JSON fences for items, bullet lists for habits/agents, and no table syntax', () => {
@@ -89,8 +133,8 @@ await ok('REPORT_GUIDE_BODY / owner guidance instruct dzg-card + list with plain
   const src = fs.readFileSync(new URL('../lib/engine.js', import.meta.url), 'utf8')
   assert.ok(src.includes('```dzg-card') && src.includes('"kind":"decision"') && src.includes('清单卡片版式'))
   assert.ok(src.includes('不要默认输出大段 Markdown 表格') && src.includes('输出不了合法 dzg-card 时') && src.includes('绝不能退回大表格'))
-  assert.ok(src.includes('actions 只是给老板直接回复的建议短句，不是可点击按钮'), 'report guide clarifies actions are not clickable buttons')
-  assert.ok(PLAIN_GUIDE.includes('卡片里的 actions/选项只是建议回复文字（不是按钮、不能点击）'), 'plain guide clarifies suggested replies are not buttons')
+  assert.ok(src.includes('会渲染为可点击按钮、点击后直接把该短句发送到当前会话'), 'report guide says actions are clickable send buttons')
+  assert.ok(PLAIN_GUIDE.includes('卡片里的 actions/选项是可点击按钮，点击后会直接把该短句发送到当前会话'), 'plain guide says actions are clickable send buttons')
   assert.ok(!src.includes('| 任务 | 负责 | 现状 | 要你定 | 时间节点 | 变化 |'), 'old default big-table template removed from prompts')
 })
 

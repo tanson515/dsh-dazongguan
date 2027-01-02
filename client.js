@@ -6,7 +6,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const { useState, useEffect, useCallback } = React
+    const { useState, useEffect, useCallback, useRef } = React
     const T = (zh, en) => (typeof navigator !== 'undefined' && navigator.language && navigator.language.toLowerCase().startsWith('zh') ? zh : en)
     const clip = (value, max) => {
       const s = String(value ?? '').replace(/\s+/g, ' ').trim()
@@ -1076,10 +1076,44 @@ window.__ModuleLoader__.load({
       if (!title && !body) return null
       return { kind, title, meta, body, next, actions }
     }
-    function DzgCardFence({ code, children }) {
+    function DzgCardFence({ code, children, sessionId, streaming }) {
       const card = parseDzgCard(code)
+      const [actionState, setActionState] = useState({ pendingIndex: -1, sentIndex: -1, error: '' })
+      const pendingRef = useRef(false)
+      const mountedRef = useRef(true)
+      useEffect(() => {
+        mountedRef.current = true
+        return () => { mountedRef.current = false }
+      }, [])
+      useEffect(() => {
+        pendingRef.current = false
+        setActionState({ pendingIndex: -1, sentIndex: -1, error: '' })
+      }, [sessionId])
       if (!card) return children != null ? children : null
       const tone = CARD_KINDS[card.kind] || CARD_KINDS.note
+      const sendAction = (text, index) => {
+        if (pendingRef.current || actionState.sentIndex >= 0) return
+        const sid = String(sessionId || '')
+        const ctx = ctxRef
+        const sessions = ctx && ((typeof ctx.get === 'function' ? ctx.get('sessions') : null) || ctx.sessions)
+        const binding = sessions && typeof sessions.binding === 'function' && sid ? sessions.binding(sid) : null
+        const conversation = binding && binding.ctx && typeof binding.ctx.get === 'function' ? binding.ctx.get('conversation') : null
+        if (!sid || !conversation || typeof conversation.send !== 'function') {
+          if (mountedRef.current) setActionState((prev) => ({ ...prev, pendingIndex: -1, error: T('当前会话暂时无法发送，请直接在下方输入框回复', 'Sending is unavailable right now; please reply in the composer below') }))
+          return
+        }
+        pendingRef.current = true
+        setActionState({ pendingIndex: index, sentIndex: -1, error: '' })
+        Promise.resolve().then(() => conversation.send(String(text))).then(() => {
+          pendingRef.current = false
+          if (mountedRef.current) setActionState({ pendingIndex: -1, sentIndex: index, error: '' })
+        }).catch((e) => {
+          pendingRef.current = false
+          const raw = String(e && e.message ? e.message : e || '').replace(/^conversation\.send failed:\s*/i, '').trim().slice(0, 140)
+          if (mountedRef.current) setActionState({ pendingIndex: -1, sentIndex: -1, error: T('发送失败：', 'Send failed: ') + (raw || T('请重试', 'please try again')) })
+        })
+      }
+      const actionDisabled = !!streaming || !sessionId || actionState.pendingIndex >= 0 || actionState.sentIndex >= 0
       return h('div', {
         className: 'dzg-chat-card',
         'data-kind': card.kind,
@@ -1105,14 +1139,34 @@ window.__ModuleLoader__.load({
         card.meta ? h('span', { style: { marginLeft: 'auto', fontSize: 11.5, color: 'var(--dsw-alias-label-tertiary)', overflowWrap: 'anywhere' } }, card.meta) : null),
       card.body ? h('div', { style: { fontSize: 12.5, color: 'var(--dsw-alias-label-secondary)', overflowWrap: 'anywhere' } }, card.body) : null,
       card.next ? h('div', { style: { fontSize: 12.5, color: 'var(--dsw-alias-label-secondary)', overflowWrap: 'anywhere' } }, '👉 ' + card.next) : null,
-      card.actions.length ? h('div', {
-        className: 'dzg-card-actions',
-        title: T('这些是建议回复文字，不是按钮；直接在下方输入框回复即可', 'These are suggested replies, not buttons; type your reply in the composer below'),
-        style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)', overflowWrap: 'anywhere', userSelect: 'text' },
-      }, T('可直接回复：', 'Reply with: ') + card.actions.map((x) => '“' + x + '”').join(' / ')) : null)
+      card.actions.length ? h('div', { className: 'dzg-card-actions', style: { display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', marginTop: 1 } },
+        h('span', { style: { fontSize: 11.5, color: 'var(--dsw-alias-label-tertiary)' } }, T('点击直接发送：', 'Click to send: ')),
+        ...card.actions.map((x, i) => {
+          const sent = actionState.sentIndex === i
+          const pending = actionState.pendingIndex === i
+          return h('button', {
+            key: String(i),
+            type: 'button',
+            className: 'dzg-card-action',
+            disabled: actionDisabled,
+            title: actionDisabled
+              ? (streaming ? T('回复生成中，请稍候再点', 'Reply is still streaming; please wait') : (sent || actionState.sentIndex >= 0 ? T('已发送', 'Sent') : (actionState.pendingIndex >= 0 ? T('发送中…', 'Sending…') : T('当前会话不可发送', 'Sending unavailable'))))
+              : T('点击直接发送这条回复给大总管', 'Click to send this reply to the Butler'),
+            onClick: () => sendAction(x, i),
+            style: {
+              fontSize: 12, fontWeight: 600, lineHeight: 1.5, padding: '4px 10px', borderRadius: 8,
+              background: tone.bg, color: 'var(--dsw-alias-label-primary)', border: '1px solid ' + tone.color + '55',
+              cursor: actionDisabled ? (sent ? 'default' : 'not-allowed') : 'pointer',
+              opacity: actionDisabled && !sent ? 0.62 : 1,
+              fontFamily: 'inherit', textAlign: 'left', overflowWrap: 'anywhere',
+            },
+          }, pending ? T('发送中…', 'Sending…') : (sent ? '✓ ' + x : x))
+        }),
+        actionState.sentIndex >= 0 ? h('span', { style: { fontSize: 11.5, color: tone.color, fontWeight: 600 } }, T('已发送，等待大总管回复', 'Sent; waiting for the Butler')) : null,
+        actionState.error ? h('div', { role: 'alert', style: { flexBasis: '100%', fontSize: 11.5, color: 'var(--dsw-alias-state-error-primary, #d9534f)' } }, actionState.error) : null) : null)
     }
     return {
-      inject: ['slots'],
+      inject: ['slots', 'sessions'],
       apply(ctx) {
         ctxRef = ctx
         for (const key of ['dsh-dazongguan']) {
